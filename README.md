@@ -95,12 +95,14 @@ jobs:
       - uses: coherera/schema-breakcheck@v0.1.0
 ```
 
+The job fails when something is breaking. When nothing is breaking but a change is `unknown`, the job passes with a warning annotation, and the comment says what could not be judged. The command line tool exits with 2 there.
+
 It writes the result to the job summary and keeps one comment on the pull request up to date. A pull request from a fork has a read-only token, so there the comment is left out and the check result stays the same.
 
 | Input | Default | |
 |---|---|---|
 | `base` | base commit of the pull request | compared through the merge base |
-| `strict` | `false` | fail on warnings too |
+| `strict` | `false` | fail on warnings and on `unknown` too |
 | `schemas`, `dbt` | the files listed above | globs, one per line |
 | `comment` | `true` | create or update the comment |
 | `github-token` | `${{ github.token }}` | used for the comment |

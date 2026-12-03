@@ -19,7 +19,7 @@ function flag(name: string, fallback: boolean): boolean {
 }
 
 /** A workflow command. The data is escaped the way the runner expects, so it cannot start another one. */
-function say(level: 'notice' | 'error', message: string): void {
+function say(level: 'notice' | 'warning' | 'error', message: string): void {
   const data = message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A').replaceAll('##[', '##\\[');
   process.stdout.write(`::${level}::${data}\n`);
 }
@@ -106,7 +106,11 @@ async function main(): Promise<number> {
       say('notice', `schema-breakcheck could not comment on the pull request (${e instanceof Error ? e.message : String(e)}). A pull request from a fork has a read-only token. The check result is not affected.`);
     }
   }
-  return exitCode(report, strict);
+  const code = exitCode(report, strict);
+  if (code !== 2) return code;
+  const n = report.counts.unknown ?? 0;
+  say(strict ? 'error' : 'warning', `schema-breakcheck could not judge ${n} change(s). Nothing is known to be breaking; look at the changes marked unknown.${strict ? ' This fails because strict is on.' : ''}`);
+  return strict ? code : 0;
 }
 
 main().then(

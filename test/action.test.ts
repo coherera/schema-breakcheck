@@ -106,6 +106,26 @@ it('a refused comment leaves the result unchanged', async () => {
   expect([offline.code, offline.outputs]).toEqual([1, got.outputs]);
 });
 
+it('unknown passes with a warning, and fails with strict', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', { not: {} }).commit();
+  r.write('a.schema.json', { not: { type: 'null' } }).commit();
+  const gh = await github();
+  const got = await act(r, base, gh.url);
+  expect([got.code, got.outputs]).toEqual([0, 'result=unknown\nbreaking=0\nwarnings=0\nunknown=1\n']);
+  expect(got.out).toMatch(/^::warning::.*could not judge 1 change/m);
+  expect(gh.comments[0]?.body).toContain('could not be judged');
+  expect(gh.comments[0]?.body).toContain('JS900');
+  const strict = await act(r, base, gh.url, { INPUT_STRICT: 'true' });
+  expect(strict.code).toBe(2);
+  expect(strict.out).toMatch(/^::error::.*strict/m);
+  // Breaking still fails, without the warning about unknown.
+  r.write('a.schema.json', { not: { type: 'null' }, type: 'null' }).commit();
+  const both = await act(r, base, gh.url);
+  expect(both.code).toBe(1);
+  expect(both.out).not.toMatch(/^::/m);
+});
+
 it('comment: false and other events make no call', async () => {
   const r = new Repo();
   const base = r.write('a.schema.json', props('x')).commit();

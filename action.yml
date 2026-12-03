@@ -10,7 +10,7 @@ inputs:
     required: false
     default: ${{ github.event.pull_request.base.sha }}
   strict:
-    description: Fail on warnings too.
+    description: Fail on warnings and on changes the tool could not judge, not only on breaking changes.
     required: false
     default: 'false'
   schemas:
