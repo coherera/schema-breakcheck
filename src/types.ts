@@ -58,7 +58,13 @@ export const RULES: Readonly<Record<string, ChangeClass>> = {
   DBT010: 'safe',
   DBT011: 'safe',
   DBT012: 'safe',
+  DBT013: 'breaking',
+  DBT014: 'breaking',
+  DBT015: 'breaking',
+  DBT016: 'warning',
+  DBT017: 'safe',
   DBT900: 'unknown',
+  DBT901: 'unknown',
   DBT902: 'unknown',
 };
 

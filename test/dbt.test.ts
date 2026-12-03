@@ -45,7 +45,7 @@ describe('dbt rules', () => {
     const loose = one(a, b);
     expect(brief(loose)).toEqual(['DBT006 /models/m/columns/id/data_type']);
     expect(loose[0]?.message).toContain('contract: not stated here');
-    expect(one(a, col({ data_type: ' INT ' }))).toEqual([]);
+    expect(brief(one(a, col({ data_type: 'INT' })))).toEqual(['DBT011 /models/m/columns/id/data_type']);
     expect(brief(one(a, col()))).toEqual(['DBT006 /models/m/columns/id/data_type']);
   });
   it('DBT007 contract turned off', () => {
@@ -58,7 +58,7 @@ describe('dbt rules', () => {
     expect(brief(one(col({ constraints: [{ type: 'unique' }] }), col()))).toEqual(['DBT008 /models/m/columns/id/unique']);
     expect(brief(one({ constraints: [{ type: 'primary_key', columns: ['a', 'b'] }] }, {}))).toEqual(['DBT008 /models/m/not_null', 'DBT008 /models/m/not_null', 'DBT008 /models/m/unique']);
     expect(one(col({ tests: ['not_null'] }), col({ constraints: [{ type: 'not_null' }] }))).toEqual([]);
-    expect(one(col({ tests: ['not_null'] }), col({ data_tests: [{ name: 'x', test_name: 'not_null' }] }))).toEqual([]);
+    expect(one(col({ tests: ['not_null'] }), col({ data_tests: [{ test_name: 'not_null' }] }))).toEqual([]);
     expect(brief(one(col({ tests: ['not_null'] }), col({ tests: [{ not_null: { config: { where: 'x > 1' } } }] })))).toEqual(['DBT008 /models/m/columns/id/not_null']);
     expect(brief(one(col({ tests: ['not_null'] }), col({ tests: [{ not_null: { config: { enabled: false } } }] })))).toEqual(['DBT008 /models/m/columns/id/not_null']);
   });
@@ -83,8 +83,6 @@ describe('dbt rules', () => {
   it('DBT012 a check added', () => {
     expect(brief(one(col(), col({ tests: ['unique'] })))).toEqual(['DBT012 /models/m/columns/id/unique']);
     expect(brief(one({}, { constraints: [{ type: 'check', expression: 'a > 1' }] }))).toEqual(['DBT012 /models/m/check']);
-    // An edited check is not an addition.
-    expect(one({ constraints: [{ type: 'check', expression: 'a > 1' }] }, { constraints: [{ type: 'check', expression: 'a > 2' }] })).toEqual([]);
   });
   it('DBT900 versions changed', () => {
     expect(brief(one({ versions: [{ v: 1 }] }, { versions: [{ v: 1 }, { v: 2 }] }))).toEqual(['DBT900 /models/m/versions']);
@@ -96,5 +94,86 @@ describe('dbt rules', () => {
     expect(brief(diffDbt(files('models:\n  a: 1\n'), files(yml({ name: 'm' }))))).toContain('DBT902');
     expect(diffDbt(files(bad), files(bad))).toEqual([]);
     expect(brief(diffDbt(files(yml({ name: 'm' }, { name: 'm', description: 'x' })), files(yml({ name: 'm' }))))).toEqual(['DBT902 /models/m']);
+  });
+
+  /** The same setting at the top level and under config. */
+  const both = (key: string, from: unknown, to: unknown): string[][] =>
+    [(v: unknown): S => (v === undefined ? {} : { [key]: v }), (v: unknown): S => (v === undefined ? {} : { config: { [key]: v } })].map((f) => one(f(from), f(to)).map((c) => c.rule));
+  const twice = (...rules: string[]): string[][] => [rules, rules];
+
+  it('DBT013 alias, schema or database', () => {
+    for (const key of ['alias', 'schema', 'database']) {
+      expect(both(key, 'a', 'b')).toEqual(twice('DBT013'));
+      expect(both(key, undefined, 'b')).toEqual(twice('DBT013'));
+      expect(both(key, 'a', undefined)).toEqual(twice('DBT013'));
+    }
+    expect(both('alias', undefined, 'm')).toEqual(twice());
+    expect(one({ config: { schema: 'a' } }, { config: { dataset: 'a' } })).toEqual([]);
+  });
+  it('DBT014 disabled, DBT017 enabled', () => {
+    expect(both('enabled', undefined, false)).toEqual(twice('DBT014'));
+    expect(both('enabled', true, false)).toEqual(twice('DBT014'));
+    expect(both('enabled', false, true)).toEqual(twice('DBT017'));
+    expect(both('enabled', false, undefined)).toEqual(twice('DBT017'));
+    expect(both('enabled', undefined, true)).toEqual(twice());
+    expect(both('enabled', true, "{{ target.name == 'x' }}")).toEqual(twice('DBT901'));
+    expect(both('enabled', "{{ target.name == 'x' }}", false)).toEqual(twice('DBT014'));
+  });
+  it('DBT015 access narrowed, DBT017 access widened', () => {
+    for (const [a, b] of [['public', 'protected'], ['public', 'private'], ['protected', 'private'], ['public', undefined], [undefined, 'private']]) {
+      expect(both('access', a, b)).toEqual(twice('DBT015'));
+      expect(both('access', b, a)).toEqual(twice('DBT017'));
+    }
+    expect(both('access', undefined, 'protected')).toEqual(twice());
+    expect(both('access', 'public', 'other')).toEqual(twice('DBT901'));
+  });
+  it('DBT016 another check removed or weakened', () => {
+    const rel = (more: S = {}): S => ({ relationships: { to: "ref('x')", field: 'id', ...more } });
+    for (const key of ['tests', 'data_tests']) {
+      const r = (...t: unknown[]): S => col({ [key]: t });
+      expect(brief(one(r(rel()), r()))).toEqual(['DBT016 /models/m/columns/id/relationships']);
+      expect(brief(one(r(rel()), r(rel({ field: 'other' }))))).toEqual(['DBT016 /models/m/columns/id/relationships']);
+      expect(brief(one(r(rel()), r(rel({ severity: 'warn' }))))).toEqual(['DBT016 /models/m/columns/id/relationships']);
+      expect(brief(one(r(rel()), r(rel({ config: { where: 'a' } }))))).toEqual(['DBT016 /models/m/columns/id/relationships']);
+      expect(brief(one(r(rel()), r(rel({ config: { enabled: false } }))))).toEqual(['DBT016 /models/m/columns/id/relationships']);
+      expect(brief(one(r(rel({ severity: 'warn' })), r(rel())))).toEqual(['DBT012 /models/m/columns/id/relationships']);
+      expect(brief(one(r('my_test'), r()))).toEqual(['DBT016 /models/m/columns/id/my_test']);
+      expect(brief(one({ [key]: ['pkg.my_test'] }, {}))).toEqual(['DBT016 /models/m/pkg.my_test']);
+    }
+    // Spellings of one test.
+    const spelled = [rel(), { relationships: { arguments: { to: "ref('x')", field: 'id' } } }, { test_name: 'relationships', to: "ref('x')", field: 'id' }];
+    for (const a of spelled) for (const b of spelled) expect(one(col({ tests: [a] }), col({ data_tests: [b] }))).toEqual([]);
+    const c = (expression: string): S => ({ constraints: [{ type: 'check', expression }] });
+    expect(brief(one(c('a > 1'), {}))).toEqual(['DBT016 /models/m/check']);
+    expect(brief(one(c('a > 1'), c('a > 2')))).toEqual(['DBT016 /models/m/check']);
+    expect(brief(one({ ...col(c('a > 1')) }, col()))).toEqual(['DBT016 /models/m/columns/id/check']);
+  });
+  it('DBT017 settings that readers do not notice', () => {
+    for (const key of ['materialized', 'docs', 'group', 'persist_docs', 'indexes', 'cluster_by', 'partition_by', 'pre-hook', 'post_hook']) expect(both(key, 'a', 'b')).toEqual(twice('DBT017'));
+  });
+  it('DBT901 any other key on a model or a column', () => {
+    for (const key of ['deprecation_date', 'unique_key', 'on_schema_change', 'made_up', 'latest_version']) {
+      expect(both(key, 'a', 'b')).toEqual(twice('DBT901'));
+      expect(both(key, undefined, 'b')).toEqual(twice('DBT901'));
+      expect(both(key, 'a', undefined)).toEqual(twice('DBT901'));
+    }
+    for (const key of ['quote', 'policy_tags', 'made_up', 'alias', 'enabled', 'contract', 'columns', 'versions']) {
+      expect(brief(one(col(), col({ [key]: 'x' })))).toEqual([`DBT901 /models/m/columns/id/${key}`]);
+      expect(brief(one(col({ config: { [key]: 'x' } }), col()))).toEqual([`DBT901 /models/m/columns/id/config/${key}`]);
+    }
+    const rules = (a: S, b: S): string[] => one(a, b).map((c) => c.rule);
+    expect(rules({}, { config: { contract: { enforced: false } } })).toEqual(['DBT901']);
+    expect(rules(on, { config: { contract: { enforced: true, alias_types: false } } })).toEqual(['DBT901']);
+    expect(rules({ columns: { a: 1 } }, { columns: { a: 2 } })).toEqual(['DBT901']);
+    expect(rules({ config: 'a' }, { config: 'b' })).toEqual(['DBT901']);
+    expect(rules(col({ tests: 'unique' }), col())).toEqual(['DBT901']);
+    expect(rules(col({ tests: ['unique'] }), col({ tests: [{ unique: { name: 'x' } }] }))).toEqual(['DBT901']);
+    expect(rules(col({ tests: ['unique'] }), col({ tests: [{ unique: { config: { store_failures: true } } }] }))).toEqual(['DBT901']);
+    expect(rules(col(), col({ tests: [{ unique: { config: { enabled: false } } }] }))).toEqual(['DBT901']);
+    expect(rules(col({ tests: ['unique'] }), col({ tests: [{ unique: { description: 'x' } }] }))).toEqual(['DBT011']);
+  });
+  it('a setting that moves between the top level and config is not a change', () => {
+    const s = { alias: 'a', enabled: false, access: 'public', docs: { show: false }, made_up: 1, meta: { a: 1 }, tags: ['t'], contract: { enforced: true } };
+    expect(one(s, { config: s })).toEqual([]);
   });
 });

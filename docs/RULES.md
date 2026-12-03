@@ -39,6 +39,8 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | JS901 | a `$ref` that cannot be resolved inside the repository, when its text changed | unknown |
 | JS902 | a file that cannot be parsed | unknown |
 
+**One convention to know.** Adding an optional property is `safe`. In a schema that allows extra properties, data that already carried an undeclared property with that name and another type would now be rejected. Schemas are almost never read that way, and flagging every new field would make the tool useless, so it is not reported.
+
 The same rules apply inside `properties`, `items` and a schema-valued `additionalProperties`. Local and relative-file `$ref`s are resolved in their own revision, so a change in a shared definition is reported where it is used. Moving an identical schema behind a `$ref` is safe.
 
 ## dbt (property YAML only: no dbt install, no manifest, no warehouse)
@@ -57,6 +59,12 @@ The same rules apply inside `properties`, `items` and a schema-valued `additiona
 | DBT010 | `accepted_values` values removed | safe |
 | DBT011 | model or column added, contract turned on, description changed, `meta` or `tags` changed | safe |
 | DBT012 | a test or constraint added | safe |
+| DBT013 | `alias`, `schema` or `database` changed (readers query the old name) | breaking |
+| DBT014 | `enabled` set to false | breaking |
+| DBT015 | `access` narrowed (`public` to `protected` or `private`, `protected` to `private`) | breaking |
+| DBT016 | any other test or constraint removed or weakened (`relationships`, `check`, a custom test) | warning |
+| DBT017 | `materialized`, `docs`, `group`, `persist_docs`, indexes, clustering, partitioning or hooks changed; `access` widened; `enabled` set to true | safe |
+| DBT901 | any other key changed on a model or a column that exists in both revisions | unknown |
 | DBT900 | a model with `versions:` whose `versions` block changed | unknown |
 | DBT902 | YAML that cannot be parsed | unknown |
 

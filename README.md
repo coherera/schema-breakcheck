@@ -115,7 +115,8 @@ When something is breaking, the comment ends with one line that links to CoreMod
 - It does not compare data, and it does not connect to a warehouse.
 - It does not read Avro, SQL or OpenAPI.
 - It does not see a dbt contract that is inherited from `dbt_project.yml`. Only a contract stated on the model counts.
-- In dbt YAML it looks only at what RULES.md lists. A changed `alias`, `schema`, `enabled` or `access`, or a removed `relationships` test, is not reported.
+- In dbt YAML it looks only at `models:`. Sources, seeds and snapshots are not checked, and neither is a model that has no YAML entry.
+- It does not read SQL. A setting in a `config()` block of a model file is not seen.
 - It does not fetch a remote `$ref`. If the text of one changes, the result is `unknown`.
 
 ## How it differs

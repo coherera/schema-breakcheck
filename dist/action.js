@@ -7430,7 +7430,13 @@ var RULES = {
   DBT010: "safe",
   DBT011: "safe",
   DBT012: "safe",
+  DBT013: "breaking",
+  DBT014: "breaking",
+  DBT015: "breaking",
+  DBT016: "warning",
+  DBT017: "safe",
   DBT900: "unknown",
+  DBT901: "unknown",
   DBT902: "unknown"
 };
 function change(rule, file, pointer, message) {
@@ -7625,52 +7631,144 @@ function diffDbt(oldFiles, newFiles) {
   }
   return out;
 }
-function contract(def) {
+function contractValue(def) {
   for (const c of [own(own(def, "config"), "contract"), own(def, "contract")]) {
     const v = isObj(c) ? own(c, "enforced") : c;
-    if (v === void 0 || v === null) continue;
-    return v === true || typeof v === "string" && /^(true|yes|on)$|\{[{%]/i.test(v.trim()) ? "on" : "off";
+    if (v !== void 0 && v !== null) return v;
   }
-  return "absent";
+  return void 0;
 }
+function contract(def) {
+  const v = contractValue(def);
+  if (v === void 0) return "absent";
+  return isTrue(v) || isJinja(v) ? "on" : "off";
+}
+var isJinja = (v) => typeof v === "string" && /\{[{%]/.test(v);
+var isTrue = (v) => v === true || typeof v === "string" && /^(true|yes|on)$/i.test(v.trim());
+var isFalse = (v) => v === false || typeof v === "string" && /^(false|no|off)$/i.test(v.trim());
 function columns(def) {
   const cols = own(def, "columns");
-  const out = /* @__PURE__ */ new Map();
+  const named = /* @__PURE__ */ new Map();
+  const odd = [];
+  if (cols !== void 0 && cols !== null && !Array.isArray(cols)) odd.push(cols);
   for (const c of Array.isArray(cols) ? cols : []) {
     const name = own(c, "name");
-    if (isObj(c) && name !== void 0 && name !== null) out.set(String(name), c);
+    if (!isObj(c) || name === void 0 || name === null) odd.push(c);
+    else {
+      const before = named.get(String(name));
+      if (before) odd.push(before);
+      named.set(String(name), c);
+    }
   }
-  return out;
+  return { named, odd };
 }
+var filled = (v) => v !== void 0 && v !== null;
 function docs(def) {
   const config = own(def, "config");
-  const meta = [own(def, "meta"), own(config, "meta")].filter(isObj);
-  const tags = [own(def, "tags"), own(config, "tags")].flat().filter((t) => t !== void 0 && t !== null);
+  const meta = [own(def, "meta"), own(config, "meta")].filter(filled);
+  const tags = [own(def, "tags"), own(config, "tags")].flat().filter(filled);
   return {
     description: canon(own(def, "description") ?? ""),
-    meta: canon(Object.assign({}, ...meta)),
-    tags: canon(tags.map(canon).sort())
+    meta: canon(meta.every(isObj) ? Object.assign({}, ...meta) : meta),
+    tags: canon([...new Set(tags.map(canon))].sort())
   };
+}
+var TOP_HANDLED = /* @__PURE__ */ new Set(["name", "description", "columns", "versions", "latest_version", "tests", "data_tests", "constraints", "contract", "meta", "tags", "config"]);
+var CONFIG_HANDLED = /* @__PURE__ */ new Set(["contract", "meta", "tags"]);
+var SYNONYMS = { dataset: "schema", project: "database", catalog: "database", "pre-hook": "pre_hook", "post-hook": "post_hook" };
+var LOCATION = /* @__PURE__ */ new Set(["alias", "schema", "database"]);
+var HARMLESS = /* @__PURE__ */ new Set([
+  "materialized",
+  "docs",
+  "group",
+  "persist_docs",
+  "indexes",
+  "pre_hook",
+  "post_hook",
+  "cluster_by",
+  "clustered_by",
+  "automatic_clustering",
+  "liquid_clustered_by",
+  "auto_liquid_cluster",
+  "buckets",
+  "partition_by",
+  "partitioned_by"
+]);
+var ACCESS = ["private", "protected", "public"];
+function settings(def, extraHandled) {
+  const out = /* @__PURE__ */ new Map();
+  const config = own(def, "config");
+  const put = (key, value, at) => {
+    if (!filled(value)) return;
+    const name = Object.hasOwn(SYNONYMS, key) ? SYNONYMS[key] : key;
+    const before = out.get(name);
+    const all = before && before.all !== canon(value) ? `${before.all}|${canon(value)}` : canon(value);
+    out.set(name, { value, at, all });
+  };
+  for (const [k, v] of Object.entries(def)) if (!TOP_HANDLED.has(k) && !extraHandled.includes(k)) put(k, v, ptr(k));
+  if (isObj(config)) {
+    for (const [k, v] of Object.entries(config)) if (!CONFIG_HANDLED.has(k)) put(k, v, ptr("config", k));
+  } else put("config", config, "/config");
+  return out;
+}
+function diffSettings(was, now, what, model, handled, at, add) {
+  const [a, b] = [settings(was, handled), settings(now, handled)];
+  for (const key of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) {
+    const [x, y] = [a.get(key), b.get(key)];
+    if (x?.all === y?.all) continue;
+    const where = at + (y ?? x).at;
+    const went = `${key} of ${what} went from ${x ? show(x.value) : "not stated"} to ${y ? show(y.value) : "not stated"}`;
+    const unknown = () => add("DBT901", where, `${went}. The tool cannot say what this means for readers.`);
+    if (model === void 0 || canon(x?.value) === canon(y?.value)) {
+      unknown();
+    } else if (LOCATION.has(key)) {
+      const name = (s) => canon(s?.value ?? (key === "alias" ? model : void 0));
+      if (name(x) !== name(y)) add("DBT013", where, `${went}, so readers query a name that is no longer updated.`);
+    } else if (key === "enabled") {
+      const state = (s) => !s || isTrue(s.value) ? true : isFalse(s.value) ? false : void 0;
+      const [p, q] = [state(x), state(y)];
+      if (q === false && p !== false) add("DBT014", where, `${what} is now disabled, so it is no longer built.`);
+      else if (p === false && q === true) add("DBT017", where, `${what} is now enabled.`);
+      else if (p !== q || q === void 0) unknown();
+    } else if (key === "access") {
+      const level = (s) => s ? ACCESS.indexOf(String(s.value).toLowerCase()) : 1;
+      const [p, q] = [level(x), level(y)];
+      if (p < 0 || q < 0) unknown();
+      else if (q < p) add("DBT015", where, `${went}${x ? "" : " (dbt uses protected when nothing is stated)"}.`);
+      else if (q > p) add("DBT017", where, `${went}.`);
+    } else if (HARMLESS.has(key)) add("DBT017", where, `${went}.`);
+    else unknown();
+  }
 }
 function diffModel(was, now, out) {
   const at = ptr("models", now.name);
   const add = (rule, pointer, message) => void out.push(change(rule, now.file, at + pointer, message));
   const model = show(now.name);
-  if (canon(own(was.def, "versions")) !== canon(own(now.def, "versions"))) {
-    add("DBT900", "/versions", `The versions block of model ${model} changed. The tool does not analyse versions.`);
-  } else if (own(now.def, "versions") !== void 0 && canon(own(was.def, "latest_version")) !== canon(own(now.def, "latest_version"))) {
-    add("DBT900", "/latest_version", `latest_version of model ${model} changed, so an unpinned ref now reads another version.`);
+  const same = (key) => canon(own(was.def, key) ?? void 0) === canon(own(now.def, key) ?? void 0);
+  const versioned = filled(own(was.def, "versions")) || filled(own(now.def, "versions"));
+  if (!same("versions")) add("DBT900", "/versions", `The versions block of model ${model} changed. The tool does not analyse versions.`);
+  if (!same("latest_version")) {
+    if (versioned) add("DBT900", "/latest_version", `latest_version of model ${model} changed, so an unpinned ref now reads another version.`);
+    else add("DBT901", "/latest_version", `latest_version of model ${model} changed, but the model has no versions.`);
   }
   const [before, after] = [contract(was.def), contract(now.def)];
   if (before === "on" && after !== "on") {
     add("DBT007", "/config/contract", `The contract of model ${model} is no longer ${after === "off" ? "enforced" : "stated as enforced here"}.`);
   } else if (before !== "on" && after === "on") add("DBT011", "/config/contract", `The contract of model ${model} is now enforced.`);
+  else if (before !== after) {
+    add("DBT901", "/config/contract", `The contract of model ${model} was ${before === "off" ? "stated as not enforced and is now not stated" : "not stated and is now stated as not enforced"}. dbt_project.yml decides when nothing is stated, and the tool does not read it.`);
+  } else if (before === "on" && (isJinja(contractValue(was.def)) || isJinja(contractValue(now.def))) && canon(contractValue(was.def)) !== canon(contractValue(now.def))) {
+    add("DBT901", "/config/contract", `The expression that enforces the contract of model ${model} changed.`);
+  }
+  const contractRest = (def) => canon([own(def, "contract"), own(own(def, "config"), "contract")].filter(isObj).map((c) => Object.entries(c).filter(([k, v]) => k !== "enforced" && filled(v))).flat().map(canon).sort());
+  if (contractRest(was.def) !== contractRest(now.def)) add("DBT901", "/config/contract", `A contract setting other than enforced changed on model ${model}.`);
   const enforced = before === "on";
   const note = before === "absent" ? "contract: not stated here" : "contract: stated as not enforced";
-  for (const [what, value] of Object.entries(docs(was.def))) {
-    if (docs(now.def)[what] !== value) add("DBT011", ptr(what), `The ${what} of model ${model} changed.`);
-  }
-  const [ca, cb] = [columns(was.def), columns(now.def)];
+  const [docsA, docsB] = [docs(was.def), docs(now.def)];
+  for (const what of Object.keys(docsA)) if (docsA[what] !== docsB[what]) add("DBT011", ptr(what), `The ${what} of model ${model} changed.`);
+  diffSettings(was.def, now.def, `model ${model}`, now.name, [], "", add);
+  const [{ named: ca, odd: oddA }, { named: cb, odd: oddB }] = [columns(was.def), columns(now.def)];
+  if (canon(oddA) !== canon(oddB)) add("DBT901", "/columns", `Columns of model ${model} that are repeated or have no name changed.`);
   for (const [name, a] of ca) {
     const here = ptr("columns", name);
     const b = cb.get(name);
@@ -7679,110 +7777,161 @@ function diffModel(was, now, out) {
       else add("DBT004", here, `Column ${show(name)} was removed from the YAML of model ${model} (${note}).`);
       continue;
     }
-    const type = (c) => {
-      const t = own(c, "data_type");
-      return t === void 0 || t === null ? "" : String(t).trim().replace(/\s+/g, " ").toLowerCase();
-    };
+    const stated = (c) => filled(own(c, "data_type")) ? typeof own(c, "data_type") === "object" ? canon(own(c, "data_type")) : String(own(c, "data_type")) : "";
+    const type = (c) => stated(c).trim().replace(/\s+/g, " ").toLowerCase();
     const [x, y] = [type(a), type(b)];
     if (x !== y) {
-      const text = `data_type of column ${show(name)} in model ${model} went from ${x ? show(String(own(a, "data_type"))) : "not stated"} to ${y ? show(String(own(b, "data_type"))) : "not stated"}`;
+      const text = `data_type of column ${show(name)} in model ${model} went from ${x ? show(stated(a)) : "not stated"} to ${y ? show(stated(b)) : "not stated"}`;
       if (enforced) add("DBT005", `${here}/data_type`, `${text}; the contract was enforced.`);
-      else if (x === "") add("DBT011", `${here}/data_type`, `data_type of column ${show(name)} in model ${model} is now described as ${show(String(own(b, "data_type")))}.`);
+      else if (x === "") add("DBT011", `${here}/data_type`, `data_type of column ${show(name)} in model ${model} is now described as ${show(stated(b))}.`);
       else add("DBT006", `${here}/data_type`, `${text} (${note}).`);
+    } else if (stated(a) !== stated(b)) add("DBT011", `${here}/data_type`, `data_type of column ${show(name)} in model ${model} is the same type in another spelling, ${show(stated(b))}.`);
+    const [da, db] = [docs(a), docs(b)];
+    for (const what of Object.keys(da)) if (da[what] !== db[what]) add("DBT011", here + ptr(what), `The ${what} of column ${show(name)} in model ${model} changed.`);
+    diffSettings(a, b, `column ${show(name)} in model ${model}`, void 0, ["data_type"], here, add);
+    for (const key of ["contract", "versions", "latest_version", "columns"]) {
+      if (canon(own(a, key) ?? void 0) !== canon(own(b, key) ?? void 0)) add("DBT901", here + ptr(key), `${key} of column ${show(name)} in model ${model} changed.`);
     }
-    for (const [what, value] of Object.entries(docs(a))) {
-      if (docs(b)[what] !== value) add("DBT011", here + ptr(what), `The ${what} of column ${show(name)} in model ${model} changed.`);
-    }
+    if (canon(own(own(a, "config"), "contract") ?? void 0) !== canon(own(own(b, "config"), "contract") ?? void 0)) add("DBT901", `${here}/config/contract`, `config.contract of column ${show(name)} in model ${model} changed.`);
   }
   for (const name of cb.keys()) if (!ca.has(name)) add("DBT011", ptr("columns", name), `Column ${show(name)} was added to model ${model}.`);
-  diffChecks(checks(was.def), checks(now.def), ca, cb, add);
+  diffChecks(was.def, now.def, ca, cb, add);
 }
+var LIMITS = ["where", "severity", "limit", "warn_if", "error_if", "fail_calc", "enabled"];
+var CHECK_NOTES = ["description", "meta", "tags"];
+var CHECK_SETTINGS = ["name", "store_failures", "store_failures_as", "alias", "schema", "database", "group", "docs", "warn_unenforced", "warn_unsupported"];
+var KNOWN = /* @__PURE__ */ new Set(["not_null", "unique", "accepted_values"]);
 function checks(def) {
-  const out = [];
+  const list = [];
+  const odd = [];
   const scan = (owner, column) => {
     for (const key of ["tests", "data_tests", "constraints"]) {
-      const list = own(owner, key);
-      for (const entry of Array.isArray(list) ? list : []) {
+      const entries = own(owner, key);
+      if (filled(entries) && !Array.isArray(entries)) odd.push([column, key, entries]);
+      for (const entry of Array.isArray(entries) ? entries : []) {
         let kind;
-        let args;
-        if (key === "constraints") {
-          if (!isObj(entry)) continue;
-          kind = String(own(entry, "type") ?? "");
-          args = entry;
-        } else if (typeof entry === "string") [kind, args] = [entry, {}];
-        else if (isObj(entry) && own(entry, "test_name") !== void 0) [kind, args] = [String(entry.test_name), entry];
-        else if (isObj(entry) && Object.keys(entry).length > 0) {
+        let args = {};
+        if (typeof entry === "string") kind = entry;
+        else if (!isObj(entry) || Object.keys(entry).length === 0) {
+          odd.push([column, key, entry]);
+          continue;
+        } else if (key === "constraints") {
+          kind = String(entry.type ?? "");
+          args = Object.fromEntries(Object.entries(entry).filter(([k]) => k !== "type"));
+        } else if (filled(own(entry, "test_name"))) {
+          kind = String(entry.test_name);
+          args = Object.fromEntries(Object.entries(entry).filter(([k]) => k !== "test_name"));
+        } else {
           kind = Object.keys(entry)[0];
-          const inner2 = entry[kind];
-          args = isObj(inner2) ? inner2 : {};
-        } else continue;
-        kind = kind.trim().replace(/^dbt\./, "").toLowerCase();
-        const inner = own(args, "arguments");
-        if (isObj(inner)) args = { ...args, ...inner };
-        const config = { ...args, ...isObj(args.config) ? args.config : {} };
-        if (own(config, "enabled") === false) continue;
-        const limits = {};
-        for (const k of ["where", "severity", "limit", "warn_if", "error_if", "fail_calc", "enabled"]) {
-          const v = own(config, k);
-          if (v === void 0 || v === null || k === "enabled" && v === true) continue;
-          if (k === "severity" && String(v).toLowerCase() === "error") continue;
-          limits[k] = v;
+          const inner = entry[kind];
+          args = Object.fromEntries([...Object.entries(entry).slice(1), ...isObj(inner) ? Object.entries(inner) : filled(inner) ? [["", inner]] : []]);
         }
-        const named = own(args, "columns") ?? own(args, "column_name");
-        const cols = (named === void 0 || named === null ? column === void 0 ? [] : [column] : [named].flat().map(String)).sort();
-        const base = { cols, limits: Object.keys(limits).length > 0 ? canon(limits) : "", body: canon(entry) };
+        kind = kind.trim().replace(/^dbt\./, "").toLowerCase();
+        const { config, arguments: named, ...rest } = args;
+        const given = { ...rest, ...isObj(named) ? named : filled(named) ? { arguments: named } : {} };
+        const setting = { ...isObj(config) ? config : filled(config) ? { config } : {} };
+        for (const k of [...LIMITS, ...CHECK_NOTES, ...CHECK_SETTINGS]) {
+          if (!Object.hasOwn(given, k)) continue;
+          if (!Object.hasOwn(setting, k)) setting[k] = given[k];
+          delete given[k];
+        }
+        const take = (from, keys) => {
+          const got = {};
+          for (const k of keys) {
+            if (filled(own(from, k))) got[k] = from[k];
+            delete from[k];
+          }
+          return got;
+        };
+        const limits = take(setting, LIMITS);
+        const off = isFalse(limits.enabled);
+        if (filled(limits.enabled) && (off || isTrue(limits.enabled))) delete limits.enabled;
+        if (String(limits.severity ?? "").toLowerCase() === "error") delete limits.severity;
+        const notes = take(setting, CHECK_NOTES);
+        const { columns: many, column_name: single } = take(given, ["columns", "column_name"]);
+        const on = many ?? single;
+        const cols = (on === void 0 ? column === void 0 ? [] : [column] : [on].flat().map((c) => isObj(c) ? canon(c) : String(c))).sort();
+        const values = kind === "accepted_values" ? [take(given, ["values"]).values].flat().map((v) => isObj(v) ? canon(v) : String(v)) : [];
+        const isKnown = KNOWN.has(kind) || kind === "primary_key";
+        const left = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => filled(v)));
+        const text = (o) => Object.keys(o).length > 0 ? canon(o) : "";
+        const base = {
+          kind,
+          cols,
+          core: isKnown ? "" : text(left(given)),
+          limits: text(limits),
+          values,
+          notes: text(notes),
+          extra: text(left(isKnown ? { ...setting, ...given } : setting)),
+          off
+        };
         if (kind === "primary_key") {
-          for (const c of cols) out.push({ ...base, kind: "not_null", cols: [c] });
-          out.push({ ...base, kind: "unique" });
-        } else if (kind === "not_null" && cols.length > 1) for (const c of cols) out.push({ ...base, kind, cols: [c] });
-        else if (kind === "accepted_values") {
-          const values = own(args, "values");
-          out.push({ ...base, kind, values: [values].flat().map((v) => isObj(v) ? canon(v) : String(v)) });
-        } else out.push({ ...base, kind });
+          for (const c of cols) list.push({ ...base, kind: "not_null", cols: [c] });
+          list.push({ ...base, kind: "unique" });
+        } else if (kind === "not_null" && cols.length > 1) for (const c of cols) list.push({ ...base, cols: [c] });
+        else list.push(base);
       }
     }
   };
   scan(def, void 0);
-  for (const [name, c] of columns(def)) scan(c, name);
-  return out;
+  for (const [name, c] of columns(def).named) scan(c, name);
+  return { list, odd: canon(odd) };
 }
-function diffChecks(a, b, ca, cb, add) {
-  const id = (c) => canon([c.kind, c.cols]);
+function diffChecks(was, now, ca, cb, addAny) {
+  const [a, b] = [checks(was), checks(now)];
+  if (a.odd !== b.odd) addAny("DBT901", "/tests", "An entry under tests, data_tests or constraints that the tool cannot read changed.");
   const group = (list) => {
     const m = /* @__PURE__ */ new Map();
-    for (const c of list) m.set(id(c), [...m.get(id(c)) ?? [], c]);
+    for (const c of list) m.set(canon([c.kind, c.cols]), [...m.get(canon([c.kind, c.cols])) ?? [], c]);
     return m;
   };
-  const [ga, gb] = [group(a), group(b)];
+  const [ga, gb] = [group(a.list), group(b.list)];
   for (const key of /* @__PURE__ */ new Set([...ga.keys(), ...gb.keys()])) {
-    const x = ga.get(key) ?? [];
-    const y = gb.get(key) ?? [];
-    const { kind, cols } = x[0] ?? y[0];
+    const [allX, allY] = [ga.get(key) ?? [], gb.get(key) ?? []];
+    if (canon(allX.map(canon).sort()) === canon(allY.map(canon).sort())) continue;
+    const { kind, cols } = allX[0] ?? allY[0];
     const only = cols.length === 1 ? cols[0] : void 0;
     if (only !== void 0 && ca.has(only) !== cb.has(only)) continue;
     const at = only !== void 0 && cb.has(only) ? ptr("columns", only, kind) : ptr(kind);
     const where = cols.length > 0 ? `${kind} on ${showList(cols)}` : kind;
-    const known = kind === "not_null" || kind === "unique" || kind === "accepted_values";
-    if (!known) {
-      const left = new Set(y.map((c) => c.body));
-      if (y.length > x.length && x.every((c) => left.has(c.body))) add("DBT012", at, `Check ${where} was added.`);
-      continue;
+    const rules = /* @__PURE__ */ new Set();
+    const add = (rule, message) => {
+      rules.add(rule);
+      addAny(rule, at, message);
+    };
+    const [x, y] = [allX.filter((c) => !c.off), allY.filter((c) => !c.off)];
+    const loss = kind === "accepted_values" ? "DBT009" : KNOWN.has(kind) ? "DBT008" : "DBT016";
+    const cores = (list) => {
+      const m = /* @__PURE__ */ new Map();
+      for (const c of list) m.set(c.core, (m.get(c.core) ?? /* @__PURE__ */ new Set()).add(c.limits));
+      return m;
+    };
+    const [cx, cy] = [cores(x), cores(y)];
+    const gone = [...cx.keys()].filter((c) => !cy.has(c));
+    const fresh = [...cy.keys()].filter((c) => !cx.has(c));
+    if (gone.length > 0) add(loss, fresh.length > 0 ? `Check ${where} no longer checks the same thing: its arguments changed.` : `Check ${where} was removed.`);
+    else if (fresh.length > 0) add("DBT012", `Check ${where} was added.`);
+    for (const [core, sx] of cx) {
+      const sy = cy.get(core);
+      if (!sy) continue;
+      if (!sy.has("") && [...sx].some((s) => !sy.has(s))) add(loss, `Check ${where} no longer applies as it did: its settings changed, for example where or severity.`);
+      else if ([...sy].some((s) => !sx.has(s))) add("DBT012", sy.has("") ? `Check ${where} now applies in full.` : `Check ${where} was added with other settings.`);
     }
-    const loss = kind === "accepted_values" ? "DBT009" : "DBT008";
-    if (y.length === 0) add(loss, at, `Check ${where} was removed.`);
-    else if (x.length === 0) add("DBT012", at, `Check ${where} was added.`);
-    else {
-      const [sx, sy] = [new Set(x.map((c) => c.limits)), new Set(y.map((c) => c.limits))];
-      if (!sy.has("") && [...sx].some((s) => !sy.has(s))) add(loss, at, `Check ${where} no longer applies as it did: its settings changed, for example where or severity.`);
-      else if (sy.has("") && !sx.has("")) add("DBT012", at, `Check ${where} now applies in full.`);
-      if (kind !== "accepted_values") continue;
-      const allowed = (list) => (list[0]?.values ?? []).filter((v) => list.every((c) => c.values?.includes(v)));
+    if (kind === "accepted_values" && x.length > 0 && y.length > 0) {
+      const allowed = (list) => (list[0]?.values ?? []).filter((v) => list.every((c) => c.values.includes(v)));
       const [va, vb] = [allowed(x), allowed(y)];
       const gained = vb.filter((v) => !va.includes(v));
       const lost = va.filter((v) => !vb.includes(v));
-      if (gained.length > 0) add("DBT009", at, `accepted_values on ${showList(cols)} now also allows ${showList(gained)}.`);
-      if (lost.length > 0) add("DBT010", at, `accepted_values on ${showList(cols)} no longer allows ${showList(lost)}.`);
+      if (gained.length > 0) add("DBT009", `accepted_values on ${showList(cols)} now also allows ${showList(gained)}.`);
+      if (lost.length > 0) add("DBT010", `accepted_values on ${showList(cols)} no longer allows ${showList(lost)}.`);
+      if (canon([...va].sort()) === canon([...vb].sort()) && canon(va) !== canon(vb)) rules.add("order");
     }
+    if (x.length > 0 && y.length > 0) {
+      const set = (list, f) => canon([...new Set(list.map((c) => c[f]))].sort());
+      if (set(x, "notes") !== set(y, "notes")) add("DBT011", `The description, meta or tags of check ${where} changed.`);
+      if (set(x, "extra") !== set(y, "extra")) add("DBT901", `A setting of check ${where} changed that the tool does not know the effect of, for example name or store_failures.`);
+    }
+    if (rules.size === 0) add("DBT901", `Check ${where} changed in a way the tool cannot judge.`);
   }
 }
 
@@ -8132,6 +8281,9 @@ var Differ = class {
   ids = /* @__PURE__ */ new Map();
   cache = /* @__PURE__ */ new Map();
   active = /* @__PURE__ */ new Set();
+  /** Pairs `same` has settled, so each part of a large schema is walked once and not once per `anyOf`. */
+  equal = /* @__PURE__ */ new Set();
+  unequal = /* @__PURE__ */ new Set();
   pair(a, b) {
     const id = (v) => {
       const known = this.ids.get(v);
@@ -8167,7 +8319,7 @@ var Differ = class {
       return deepEqual(o.v, n.v) ? [] : [{ rule: "JS900", pointer: "", message: "This is not a JSON Schema in one of the revisions, so the change cannot be judged." }];
     }
     if (a.kind === "split" || b.kind === "split") {
-      if (this.same(o, n, /* @__PURE__ */ new Set())) return [];
+      if (this.equals(o, n)) return [];
       if (a.kind === "split" && b.kind === "split") return [...this.diff(a.target, b.target), ...this.diff(a.siblings, b.siblings)];
       return [{ rule: "JS900", pointer: "", message: "Keywords next to a $ref overlap with the schema it points to, so the change cannot be judged." }];
     }
@@ -8185,7 +8337,7 @@ var Differ = class {
       return b.kind === "false" ? [{ rule: "JS005", pointer: "", message: "The schema is now `false`: no value is allowed here." }] : [{ rule: "JS006", pointer: "", message: "The schema was `false` (no value allowed) and now allows values." }];
     }
     const out = this.keywords(a.kw, b.kw);
-    if (!this.same({ v: a.ignored ?? {}, ctx: a.ctx }, { v: b.ignored ?? {}, ctx: b.ctx }, /* @__PURE__ */ new Set())) {
+    if (!this.equals({ v: a.ignored ?? {}, ctx: a.ctx }, { v: b.ignored ?? {}, ctx: b.ctx })) {
       out.push({ rule: "JS900", pointer: "", message: "Keywords next to a $ref changed. Draft 7 says to ignore them, but some validators apply them." });
     }
     return out;
@@ -8200,7 +8352,7 @@ var Differ = class {
     const odd = (k) => {
       const [x, y] = [a.get(k), b.get(k)];
       if (!x && !y) return;
-      if (x && y && this.sameKeyword(k, x, y, /* @__PURE__ */ new Set())) return;
+      if (x && y && this.equals(x, y, k)) return;
       add("JS900", ptr(k), `${show(k)} was ${!x ? "added" : !y ? "removed" : "changed"}. The tool does not analyse this, so it cannot say whether the change breaks anything.`);
     };
     const done = /* @__PURE__ */ new Set();
@@ -8325,43 +8477,55 @@ var Differ = class {
     for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) if (!done.has(k)) odd(k);
     return out;
   }
-  /** Deep equality with every `$ref` followed, so a changed definition behind `allOf` is not missed. */
-  same(x, y, seen) {
-    const a = x.ctx.side.enter(x.v, x.ctx);
-    const b = y.ctx.side.enter(y.v, y.ctx);
-    if (!isObj(a.v) || !isObj(b.v)) {
-      const through = (n) => isObj(n.v) && Object.keys(n.v).length === 1 && typeof n.v.$ref === "string" ? n.ctx.side.resolve(n.v.$ref, n.ctx) : void 0;
-      const [ta, tb] = [through(a), through(b)];
-      if (!ta && !tb) return deepEqual(a.v, b.v);
-      const key2 = this.pair(a.v, b.v);
-      if (seen.has(key2)) return false;
-      seen.add(key2);
-      return this.same(ta ?? a, tb ?? b, seen);
-    }
-    const key = this.pair(a.v, b.v);
-    if (seen.has(key)) return true;
-    seen.add(key);
-    const [ra, rb] = [a.v.$ref, b.v.$ref];
-    const keys = (o) => Object.keys(o).filter((k) => k !== "$ref" && !DEFS.includes(k));
-    if (typeof ra === "string" || typeof rb === "string") {
-      const ta = typeof ra === "string" ? a.ctx.side.resolve(ra, a.ctx) : a;
-      const tb = typeof rb === "string" ? b.ctx.side.resolve(rb, b.ctx) : b;
-      if (typeof ra === "string" && typeof rb === "string") {
-        if (!ta || !tb ? ta !== tb || ra !== rb : !this.same(ta, tb, seen)) return false;
-      } else {
-        const withRef = typeof ra === "string" ? a.v : b.v;
-        return keys(withRef).length === 0 && !!ta && !!tb && this.same(ta, tb, seen);
+  /**
+   * Deep equality with every `$ref` followed, so a changed definition behind `allOf` is not missed.
+   * A loop over the pairs still to compare, not recursion: large schemas link thousands of definitions.
+   */
+  equals(x, y, keyword) {
+    const todo = [];
+    const parents = /* @__PURE__ */ new Map();
+    let current;
+    const later = (a, b) => {
+      todo.push({ a, b, parent: current });
+      return true;
+    };
+    let ok = keyword === void 0 ? later(x, y) : this.sameKeyword(keyword, x, y, later);
+    while (ok && todo.length > 0) {
+      const next = todo.pop();
+      const a = follow(next.a);
+      const b = follow(next.b);
+      if (!a || !b) {
+        ok = a === b;
+        current = next.parent;
+        continue;
       }
-    } else if (ra !== void 0 || rb !== void 0) {
-      if (!deepEqual(ra, rb)) return false;
+      const key = this.pair(a.v, b.v);
+      if (this.equal.has(key) || parents.has(key)) continue;
+      parents.set(key, next.parent);
+      current = key;
+      ok = !this.unequal.has(key) && this.sameNode(a, b, later);
     }
-    const [ka, kb] = [keys(a.v), keys(b.v)];
-    if (ka.length !== kb.length) return false;
-    return ka.every((k) => Object.hasOwn(b.v, k) && this.sameKeyword(k, { v: a.v[k], ctx: a.ctx }, { v: b.v[k], ctx: b.ctx }, seen));
+    if (ok) for (const key of parents.keys()) this.equal.add(key);
+    else for (let key = current; key !== void 0; key = parents.get(key)) this.unequal.add(key);
+    return ok;
   }
-  sameKeyword(k, x, y, seen) {
+  /** Compares one level and leaves the subschemas for `later`. */
+  sameNode(a, b, later) {
+    const [ra, rb] = [own(a.v, "$ref"), own(b.v, "$ref")];
+    if (typeof ra === "string" || typeof rb === "string") {
+      if (typeof ra !== "string" || typeof rb !== "string") return false;
+      const ta = a.ctx.side.resolve(ra, a.ctx);
+      const tb = b.ctx.side.resolve(rb, b.ctx);
+      if (ta && tb) later(ta, tb);
+      else if (ta || tb || ra !== rb) return false;
+    } else if (!isObj(a.v) || !isObj(b.v) || !deepEqual(ra, rb)) return deepEqual(a.v, b.v);
+    const [va, vb] = [a.v, b.v];
+    const [ka, kb] = [besidesRef(va), besidesRef(vb)];
+    return ka.length === kb.length && ka.every((k) => Object.hasOwn(vb, k) && this.sameKeyword(k, { v: va[k], ctx: a.ctx }, { v: vb[k], ctx: b.ctx }, later));
+  }
+  sameKeyword(k, x, y, later) {
     const [a, b] = [x.v, y.v];
-    const sub = (p, q) => this.same({ v: p, ctx: x.ctx }, { v: q, ctx: y.ctx }, seen);
+    const sub = (p, q) => later({ v: p, ctx: x.ctx }, { v: q, ctx: y.ctx });
     if (SCHEMA_MAPS.has(k) && isObj(a) && isObj(b)) {
       const ks = Object.keys(a);
       return ks.length === Object.keys(b).length && ks.every((name) => Object.hasOwn(b, name) && sub(a[name], b[name]));
@@ -8371,6 +8535,19 @@ var Differ = class {
     return deepEqual(a, b);
   }
 };
+var besidesRef = (o) => Object.keys(o).filter((k) => k !== "$ref" && !DEFS.includes(k));
+function follow(node) {
+  const seen = /* @__PURE__ */ new Set();
+  let n = node.ctx.side.enter(node.v, node.ctx);
+  while (isObj(n.v) && typeof n.v.$ref === "string" && besidesRef(n.v).length === 0) {
+    if (seen.has(n.v)) return void 0;
+    seen.add(n.v);
+    const target = n.ctx.side.resolve(n.v.$ref, n.ctx);
+    if (!target) break;
+    n = target;
+  }
+  return n;
+}
 var ANY = { v: {}, ctx: void 0 };
 ANY.ctx = new Side(ANY.v, "", void 0).rootDoc.root.ctx;
 function atoms(type) {
@@ -8409,12 +8586,26 @@ function reached(root) {
   }
   return seen;
 }
+function selfContained(schema) {
+  const stack = [schema];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (Array.isArray(v)) for (const x of v) stack.push(x);
+    else if (isObj(v)) {
+      const ref = own(v, "$ref");
+      if (typeof ref === "string" && !ref.startsWith("#")) return false;
+      for (const x of Object.values(v)) stack.push(x);
+    }
+  }
+  return true;
+}
 function diffSchemas(oldSchema, newSchema, opts = {}) {
   const file = opts.file ?? "";
   const label = opts.label ?? file;
   if (oldSchema === void 0) return [];
   if (newSchema === void 0) return [change("JS016", label, "", "The schema file was removed.")];
   try {
+    if (selfContained(oldSchema) && selfContained(newSchema) && deepEqual(oldSchema, newSchema)) return [];
     const old = new Side(oldSchema, opts.oldFile ?? file, opts.resolveOld).rootDoc.root;
     const now = new Side(newSchema, file, opts.resolveNew).rootDoc.root;
     const differ = new Differ();
