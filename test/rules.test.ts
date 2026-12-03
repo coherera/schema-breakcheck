@@ -1,0 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { RULES } from '../src/types.js';
+import { ROOT } from './helpers.js';
+
+const documented = Object.fromEntries([...readFileSync(join(ROOT, 'docs/RULES.md'), 'utf8').matchAll(/^\| ((?:JS|DBT)\d+) \|.*\| (\w+) \|$/gm)].map((m) => [m[1], m[2]]));
+
+it('the rules in the code are the rules in docs/RULES.md, with the same class', () => expect(RULES).toEqual(documented));
+
+it('every rule has a test', () => {
+  const tests = ['json-schema', 'dbt', 'cli'].map((f) => readFileSync(join(ROOT, `test/${f}.test.ts`), 'utf8')).join('\n');
+  expect(Object.keys(documented).filter((id) => !tests.includes(id))).toEqual([]);
+});
