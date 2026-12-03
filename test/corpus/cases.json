@@ -1,0 +1,1133 @@
+[
+  {
+    "id": "js-001-property-removed",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "integer"
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      }
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS001"
+    ],
+    "why": "Removing a property from properties rejects objects that only used that field as previously described."
+  },
+  {
+    "id": "js-002-optional-property-added",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        }
+      }
+    },
+    "expect": "safe",
+    "rules": [],
+    "why": "An optional new property does not reject old instances (JS002)."
+  },
+  {
+    "id": "js-003-required-name-added",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        },
+        "required": [
+          "b"
+        ]
+      },
+      "required": [
+        "b"
+      ]
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS003"
+    ],
+    "why": "Adding a name to required rejects objects that omit it."
+  },
+  {
+    "id": "js-004-required-name-removed",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "a"
+      ]
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      }
+    },
+    "expect": "warning",
+    "rules": [
+      "JS004"
+    ],
+    "why": "Dropping a required name lets readers meet objects without that property."
+  },
+  {
+    "id": "js-005-number-to-integer",
+    "kind": "jsonschema",
+    "old": {
+      "type": "number"
+    },
+    "new": {
+      "type": "integer"
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS005"
+    ],
+    "why": "integer is a subset of number, so the allowed type set loses non-integer numbers."
+  },
+  {
+    "id": "js-006-integer-to-number",
+    "kind": "jsonschema",
+    "old": {
+      "type": "integer"
+    },
+    "new": {
+      "type": "number"
+    },
+    "expect": "warning",
+    "rules": [
+      "JS006"
+    ],
+    "why": "Widening integer to number only gains members in the allowed type set."
+  },
+  {
+    "id": "js-007-type-string-vs-array-form",
+    "kind": "jsonschema",
+    "old": {
+      "type": "string"
+    },
+    "new": {
+      "type": [
+        "string"
+      ]
+    },
+    "expect": "safe",
+    "rules": [],
+    "why": "Scalar and one-element array spell the same allowed type set."
+  },
+  {
+    "id": "js-008-type-array-loses-member",
+    "kind": "jsonschema",
+    "old": {
+      "type": [
+        "string",
+        "number"
+      ]
+    },
+    "new": {
+      "type": [
+        "string"
+      ]
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS005"
+    ],
+    "why": "The allowed type set loses number."
+  },
+  {
+    "id": "js-009-missing-type-to-string",
+    "kind": "jsonschema",
+    "old": {
+      "minimum": 0
+    },
+    "new": {
+      "type": "string",
+      "minimum": 0
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS005"
+    ],
+    "why": "A missing type allows every type; asserting string loses all other types."
+  },
+  {
+    "id": "js-010-string-to-missing-type",
+    "kind": "jsonschema",
+    "old": {
+      "type": "string"
+    },
+    "new": {},
+    "expect": "warning",
+    "rules": [
+      "JS006"
+    ],
+    "why": "Removing type only gains members (every type becomes allowed)."
+  },
+  {
+    "id": "js-011-type-array-gains-null",
+    "kind": "jsonschema",
+    "old": {
+      "type": "string"
+    },
+    "new": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "expect": "warning",
+    "rules": [
+      "JS006"
+    ],
+    "why": "Adding null to the type set is a pure widening."
+  },
+  {
+    "id": "js-012-nullable-to-non-null",
+    "kind": "jsonschema",
+    "old": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "new": {
+      "type": "string"
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS005"
+    ],
+    "why": "Dropping null from the type set rejects previously valid null instances."
+  },
+  {
+    "id": "js-013-enum-value-removed",
+    "kind": "jsonschema",
+    "old": {
+      "enum": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    "new": {
+      "enum": [
+        "a",
+        "b"
+      ]
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS007"
+    ],
+    "why": "Removing an enum value rejects data that used it."
+  },
+  {
+    "id": "js-014-enum-value-added",
+    "kind": "jsonschema",
+    "old": {
+      "enum": [
+        "a",
+        "b"
+      ]
+    },
+    "new": {
+      "enum": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    "expect": "warning",
+    "rules": [
+      "JS008"
+    ],
+    "why": "Adding an enum value lets readers meet a value they did not meet before."
+  },
+  {
+    "id": "js-015-enum-keyword-added",
+    "kind": "jsonschema",
+    "old": {
+      "type": "string"
+    },
+    "new": {
+      "type": "string",
+      "enum": [
+        "a",
+        "b"
+      ]
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS007"
+    ],
+    "why": "Introducing enum restricts the value set."
+  },
+  {
+    "id": "js-016-enum-keyword-removed",
+    "kind": "jsonschema",
+    "old": {
+      "type": "string",
+      "enum": [
+        "a",
+        "b"
+      ]
+    },
+    "new": {
+      "type": "string"
+    },
+    "expect": "warning",
+    "rules": [
+      "JS008"
+    ],
+    "why": "Removing enum loosens the value set."
+  },
+  {
+    "id": "js-017-enum-order-only",
+    "kind": "jsonschema",
+    "old": {
+      "enum": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    "new": {
+      "enum": [
+        "c",
+        "a",
+        "b"
+      ]
+    },
+    "expect": "safe",
+    "rules": [],
+    "why": "Enum membership is unchanged; only order differs."
+  },
+  {
+    "id": "js-018-key-order-only",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a"
+      ]
+    },
+    "new": {
+      "required": [
+        "a"
+      ],
+      "properties": {
+        "b": {
+          "type": "integer"
+        },
+        "a": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "expect": "safe",
+    "rules": [],
+    "why": "Deep equality ignores key order, so this is a no-op."
+  },
+  {
+    "id": "js-019-minimum-raised",
+    "kind": "jsonschema",
+    "old": {
+      "type": "number",
+      "minimum": 0
+    },
+    "new": {
+      "type": "number",
+      "minimum": 1
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS009"
+    ],
+    "why": "Raising minimum tightens a numeric limit."
+  },
+  {
+    "id": "js-020-maximum-raised",
+    "kind": "jsonschema",
+    "old": {
+      "type": "number",
+      "maximum": 10
+    },
+    "new": {
+      "type": "number",
+      "maximum": 100
+    },
+    "expect": "warning",
+    "rules": [
+      "JS010"
+    ],
+    "why": "Raising maximum loosens the limit."
+  },
+  {
+    "id": "js-021-minLength-added",
+    "kind": "jsonschema",
+    "old": {
+      "type": "string"
+    },
+    "new": {
+      "type": "string",
+      "minLength": 1
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS009"
+    ],
+    "why": "Adding a lower-bound limit is a tightening."
+  },
+  {
+    "id": "js-022-uniqueItems-turned-on",
+    "kind": "jsonschema",
+    "old": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "new": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS009"
+    ],
+    "why": "Turning uniqueItems on rejects arrays with duplicates."
+  },
+  {
+    "id": "js-023-pattern-added",
+    "kind": "jsonschema",
+    "old": {
+      "type": "string"
+    },
+    "new": {
+      "type": "string",
+      "pattern": "^[a-z]+$"
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS011"
+    ],
+    "why": "Adding pattern rejects previously valid strings."
+  },
+  {
+    "id": "js-024-multipleOf-changed",
+    "kind": "jsonschema",
+    "old": {
+      "type": "number",
+      "multipleOf": 2
+    },
+    "new": {
+      "type": "number",
+      "multipleOf": 3
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS011"
+    ],
+    "why": "Changing multipleOf is classified breaking even when neither set contains the other."
+  },
+  {
+    "id": "js-025-format-added",
+    "kind": "jsonschema",
+    "old": {
+      "type": "string"
+    },
+    "new": {
+      "type": "string",
+      "format": "email"
+    },
+    "expect": "warning",
+    "rules": [
+      "JS013"
+    ],
+    "why": "format changes are warnings because many validators do not enforce it."
+  },
+  {
+    "id": "js-026-additionalProperties-to-false",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS014"
+    ],
+    "why": "Absent additionalProperties allows extras; false rejects them."
+  },
+  {
+    "id": "js-027-additionalProperties-to-schema",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS014"
+    ],
+    "why": "Going from true to a schema constrains additional properties."
+  },
+  {
+    "id": "js-028-title-description-default",
+    "kind": "jsonschema",
+    "old": {
+      "type": "string",
+      "title": "A",
+      "description": "old",
+      "default": "x"
+    },
+    "new": {
+      "type": "string",
+      "title": "B",
+      "description": "new",
+      "default": "y",
+      "examples": [
+        "y"
+      ]
+    },
+    "expect": "safe",
+    "rules": [],
+    "why": "Annotation-only keywords are safe under JS017."
+  },
+  {
+    "id": "js-029-allof-member-changed",
+    "kind": "jsonschema",
+    "old": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "new": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "integer"
+            }
+          }
+        }
+      ]
+    },
+    "expect": "unknown",
+    "rules": [
+      "JS900"
+    ],
+    "why": "Any change inside allOf is unknown by JS900."
+  },
+  {
+    "id": "js-030-required-without-property",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ghost"
+      ]
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS003"
+    ],
+    "why": "JS003 fires when a name is added to required even if it is absent from properties."
+  },
+  {
+    "id": "js-031-nested-items-type-narrow",
+    "kind": "jsonschema",
+    "old": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    },
+    "new": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS005"
+    ],
+    "why": "Rules apply inside items; number to integer loses type-set members."
+  },
+  {
+    "id": "js-032-shared-defs-two-refs",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "left": {
+          "$ref": "#/$defs/Id"
+        },
+        "right": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "$defs": {
+        "Id": {
+          "type": "string"
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "left": {
+          "$ref": "#/$defs/Id"
+        },
+        "right": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "$defs": {
+        "Id": {
+          "type": "integer"
+        }
+      }
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS005"
+    ],
+    "why": "A shared $defs change is resolved at each use; string to integer loses type-set members at both sites."
+  },
+  {
+    "id": "js-033-recursive-ref-field-narrow",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "child": {
+          "$ref": "#"
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "child": {
+          "$ref": "#"
+        }
+      }
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS009"
+    ],
+    "why": "Adding minLength under a recursively referenced object schema tightens a limit at every depth."
+  },
+  {
+    "id": "js-034-inline-moved-behind-ref",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "$defs": {
+        "Id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "expect": "safe",
+    "rules": [],
+    "why": "Moving an identical schema behind a local $ref is explicitly safe."
+  },
+  {
+    "id": "js-035-const-changed",
+    "kind": "jsonschema",
+    "old": {
+      "const": "open"
+    },
+    "new": {
+      "const": "closed"
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS007"
+    ],
+    "why": "Changing const rejects the previous sole allowed value."
+  },
+  {
+    "id": "js-036-unresolved-ref-text-changed",
+    "kind": "jsonschema",
+    "old": {
+      "$ref": "https://example.com/schemas/foo.json"
+    },
+    "new": {
+      "$ref": "https://example.com/schemas/bar.json"
+    },
+    "expect": "unknown",
+    "rules": [
+      "JS901"
+    ],
+    "why": "An external $ref cannot be resolved in-repo and its text changed."
+  },
+  {
+    "id": "js-037-prefixItems-changed",
+    "kind": "jsonschema",
+    "old": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
+    "new": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        }
+      ]
+    },
+    "expect": "unknown",
+    "rules": [
+      "JS900"
+    ],
+    "why": "Changes inside prefixItems are listed under JS900."
+  },
+  {
+    "id": "js-038-property-removed-still-required",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "a",
+        "b"
+      ]
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "a",
+        "b"
+      ]
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS001"
+    ],
+    "why": "Property b is removed from properties; required still naming b does not cancel JS001."
+  },
+  {
+    "id": "js-039-new-property-also-required",
+    "kind": "jsonschema",
+    "old": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "b"
+      ]
+    },
+    "expect": "breaking",
+    "rules": [
+      "JS003"
+    ],
+    "why": "JS002 would be safe alone, but adding b to required makes the change breaking via JS003."
+  },
+  {
+    "id": "dbt-001-model-removed-no-file",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    columns:\n      - name: id\n        data_type: integer\n",
+    "new": "models: []\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [],
+    "expect": "breaking",
+    "rules": [
+      "DBT001"
+    ],
+    "why": "Model leaves YAML and no orders.sql/py remains."
+  },
+  {
+    "id": "dbt-002-yaml-removed-file-remains",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    columns:\n      - name: id\n",
+    "new": "models: []\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "warning",
+    "rules": [
+      "DBT002"
+    ],
+    "why": "YAML entry is gone but the model file remains, so it is undocumented."
+  },
+  {
+    "id": "dbt-003-column-removed-contract-on",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    config:\n      contract:\n        enforced: true\n    columns:\n      - name: id\n        data_type: integer\n      - name: email\n        data_type: string\n",
+    "new": "models:\n  - name: orders\n    config:\n      contract:\n        enforced: true\n    columns:\n      - name: id\n        data_type: integer\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "breaking",
+    "rules": [
+      "DBT003"
+    ],
+    "why": "Removing a column while contract was enforced is breaking."
+  },
+  {
+    "id": "dbt-004-column-removed-contract-off",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    config:\n      contract:\n        enforced: false\n    columns:\n      - name: id\n      - name: email\n",
+    "new": "models:\n  - name: orders\n    config:\n      contract:\n        enforced: false\n    columns:\n      - name: id\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "warning",
+    "rules": [
+      "DBT004"
+    ],
+    "why": "Without enforcement, YAML is documentation-only, so column removal is a warning."
+  },
+  {
+    "id": "dbt-005-column-removed-contract-absent",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    columns:\n      - name: id\n      - name: email\n",
+    "new": "models:\n  - name: orders\n    columns:\n      - name: id\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "warning",
+    "rules": [
+      "DBT004"
+    ],
+    "why": "Inherited contract is not seen; absent local enforcement yields DBT004 with contract not stated here."
+  },
+  {
+    "id": "dbt-006-datatype-changed-contract-on",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    config:\n      contract:\n        enforced: true\n    columns:\n      - name: amount\n        data_type: integer\n",
+    "new": "models:\n  - name: orders\n    config:\n      contract:\n        enforced: true\n    columns:\n      - name: amount\n        data_type: string\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "breaking",
+    "rules": [
+      "DBT005"
+    ],
+    "why": "data_type change with contract enforced is breaking."
+  },
+  {
+    "id": "dbt-007-datatype-changed-contract-absent",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    columns:\n      - name: amount\n        data_type: integer\n",
+    "new": "models:\n  - name: orders\n    columns:\n      - name: amount\n        data_type: number\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "warning",
+    "rules": [
+      "DBT006"
+    ],
+    "why": "data_type change without local contract enforcement is DBT006 warning."
+  },
+  {
+    "id": "dbt-008-contract-turned-off",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    config:\n      contract:\n        enforced: true\n    columns:\n      - name: id\n        data_type: integer\n",
+    "new": "models:\n  - name: orders\n    config:\n      contract:\n        enforced: false\n    columns:\n      - name: id\n        data_type: integer\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "breaking",
+    "rules": [
+      "DBT007"
+    ],
+    "why": "As written, turning contract enforcement off is breaking."
+  },
+  {
+    "id": "dbt-009-not-null-removed-under-tests",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    columns:\n      - name: id\n        tests:\n          - not_null\n          - unique\n",
+    "new": "models:\n  - name: orders\n    columns:\n      - name: id\n        tests:\n          - unique\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "warning",
+    "rules": [
+      "DBT008"
+    ],
+    "why": "Removing not_null under tests is DBT008 warning (nullable values may appear)."
+  },
+  {
+    "id": "dbt-010-not-null-removed-under-data-tests",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    columns:\n      - name: email\n        data_tests:\n          - not_null\n",
+    "new": "models:\n  - name: orders\n    columns:\n      - name: email\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "warning",
+    "rules": [
+      "DBT008"
+    ],
+    "why": "Same removal under data_tests must match tests; both are DBT008."
+  },
+  {
+    "id": "dbt-011-accepted-values-value-removed",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    columns:\n      - name: status\n        tests:\n          - accepted_values:\n              values: ['new', 'paid', 'cancelled']\n",
+    "new": "models:\n  - name: orders\n    columns:\n      - name: status\n        tests:\n          - accepted_values:\n              values: ['new', 'paid']\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "safe",
+    "rules": [],
+    "why": "As written, removing an accepted_values entry is safe (DBT010), even though it tightens the test."
+  },
+  {
+    "id": "dbt-012-accepted-values-value-added",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    columns:\n      - name: status\n        data_tests:\n          - accepted_values:\n              values: ['new', 'paid']\n",
+    "new": "models:\n  - name: orders\n    columns:\n      - name: status\n        data_tests:\n          - accepted_values:\n              values: ['new', 'paid', 'refunded']\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "warning",
+    "rules": [
+      "DBT009"
+    ],
+    "why": "Adding an accepted_values entry is a warning under DBT009."
+  },
+  {
+    "id": "dbt-013-versions-block-changed",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    versions:\n      - v: 1\n        columns:\n          - name: id\n",
+    "new": "models:\n  - name: orders\n    versions:\n      - v: 1\n        columns:\n          - name: id\n      - v: 2\n        columns:\n          - name: id\n          - name: email\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql"
+    ],
+    "expect": "unknown",
+    "rules": [
+      "DBT900"
+    ],
+    "why": "Any change inside a versions block is unknown."
+  },
+  {
+    "id": "dbt-014-model-and-column-added",
+    "kind": "dbt",
+    "old": "models:\n  - name: orders\n    columns:\n      - name: id\n",
+    "new": "models:\n  - name: orders\n    columns:\n      - name: id\n      - name: email\n        description: customer email\n  - name: payments\n    description: new model\n    columns:\n      - name: id\n",
+    "oldFiles": [
+      "models/orders.sql"
+    ],
+    "newFiles": [
+      "models/orders.sql",
+      "models/payments.sql"
+    ],
+    "expect": "safe",
+    "rules": [],
+    "why": "Adding models/columns and changing descriptions are safe under DBT011."
+  }
+]
