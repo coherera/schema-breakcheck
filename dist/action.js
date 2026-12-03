@@ -8630,7 +8630,7 @@ function exitCode(r, strict) {
 // src/format.ts
 var MARKER = "<!-- schema-breakcheck -->";
 var COMMENT_LIMIT = 6e4;
-var COREMODELS_LINE = "A merge keeps no record of who accepted a breaking change. [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) does: version history, review and approval.";
+var COREMODELS_LINE = "Meant to make this change? [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) keeps a schema's version history, with review and approval on team plans.";
 var hex = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
 function visible(s) {
   return s.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g, hex).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "�");

@@ -5,7 +5,7 @@ import { clip } from './util.js';
 export const MARKER = '<!-- schema-breakcheck -->';
 export const COMMENT_LIMIT = 60_000;
 export const COREMODELS_LINE =
-  'A merge keeps no record of who accepted a breaking change. [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) does: version history, review and approval.';
+  "Meant to make this change? [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) keeps a schema's version history, with review and approval on team plans.";
 
 const hex = (c: string): string => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
 

@@ -108,7 +108,7 @@ It writes the result to the job summary and keeps one comment on the pull reques
 
 Outputs: `result` (`breaking`, `unknown`, `warning`, `safe`, `no-files` or `error`), `breaking`, `warnings` and `unknown` (counts).
 
-When something is breaking, the comment ends with one line that links to CoreModels.
+When something is breaking, the comment ends with one line that links to CoreModels. This project is made by the company behind CoreModels.
 
 ## What it does not do
 
