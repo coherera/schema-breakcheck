@@ -1,0 +1,73 @@
+export type ChangeClass = 'breaking' | 'warning' | 'safe' | 'unknown';
+
+export type Change = {
+  rule: string;
+  class: ChangeClass;
+  file: string;
+  pointer: string;
+  message: string;
+};
+
+/**
+ * Returns the parsed JSON document at `path`, or undefined when there is none.
+ * `path` is the `$ref` file part already joined to the folder of the file that holds the `$ref`
+ * (`fromFile`), for example `schemas/common.json`.
+ */
+export type RefResolver = (path: string, fromFile: string) => unknown;
+
+export type Summary = {
+  class: 'breaking' | 'unknown' | 'warning' | 'safe';
+  counts: Record<string, number>;
+};
+
+/** Most serious first. */
+export const CLASS_ORDER = ['breaking', 'unknown', 'warning', 'safe'] as const;
+
+/** The class of every rule in docs/RULES.md. A test compares this table with that file. */
+export const RULES: Readonly<Record<string, ChangeClass>> = {
+  JS001: 'breaking',
+  JS002: 'safe',
+  JS003: 'breaking',
+  JS004: 'warning',
+  JS005: 'breaking',
+  JS006: 'warning',
+  JS007: 'breaking',
+  JS008: 'warning',
+  JS009: 'breaking',
+  JS010: 'warning',
+  JS011: 'breaking',
+  JS012: 'warning',
+  JS013: 'warning',
+  JS014: 'breaking',
+  JS015: 'warning',
+  JS016: 'breaking',
+  JS017: 'safe',
+  JS900: 'unknown',
+  JS901: 'unknown',
+  JS902: 'unknown',
+  JS903: 'unknown',
+  DBT001: 'breaking',
+  DBT002: 'warning',
+  DBT003: 'breaking',
+  DBT004: 'warning',
+  DBT005: 'breaking',
+  DBT006: 'warning',
+  DBT007: 'breaking',
+  DBT008: 'warning',
+  DBT009: 'warning',
+  DBT010: 'safe',
+  DBT011: 'safe',
+  DBT012: 'safe',
+  DBT900: 'unknown',
+  DBT902: 'unknown',
+};
+
+export function change(rule: string, file: string, pointer: string, message: string): Change {
+  return { rule, class: RULES[rule] ?? 'unknown', file, pointer, message };
+}
+
+export function summarize(changes: Change[]): Summary {
+  const counts: Record<string, number> = { breaking: 0, unknown: 0, warning: 0, safe: 0 };
+  for (const c of changes) counts[c.class] = (counts[c.class] ?? 0) + 1;
+  return { class: CLASS_ORDER.find((c) => (counts[c] ?? 0) > 0) ?? 'safe', counts };
+}

@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+import { diffJsonSchema, summarize, type Change } from '../src/index.js';
+
+type S = Record<string, unknown>;
+const brief = (cs: Change[]): string[] => cs.map((c) => `${c.rule} ${c.pointer}`.trim()).sort();
+const diff = (a: unknown, b: unknown): string[] => brief(diffJsonSchema(a, b, { file: 'a.schema.json' }));
+const props = (p: S, more: S = {}): S => ({ type: 'object', properties: p, ...more });
+const str = { type: 'string' };
+
+/** rule, old, new, expected */
+export const cases: [string, unknown, unknown, string[]][] = [
+  ['JS001 removed property', props({ a: str, b: str }), props({ a: str }), ['JS001 /properties/b']],
+  ['JS002 optional property', props({ a: str }), props({ a: str, b: str }), ['JS002 /properties/b']],
+  ['JS003 existing property', props({ a: str }), props({ a: str }, { required: ['a'] }), ['JS003 /required']],
+  ['JS003 new property', props({}), props({ a: str }, { required: ['a'] }), ['JS003 /required']],
+  ['JS004 no longer required', props({ a: str }, { required: ['a'] }), props({ a: str }), ['JS004 /required']],
+  ['JS005 member lost', { type: ['string', 'null'] }, str, ['JS005 /type']],
+  ['JS005 number to integer', { type: 'number' }, { type: 'integer' }, ['JS005 /type']],
+  ['JS005 type added', {}, str, ['JS005 /type']],
+  ['JS005 lost and gained', str, { type: 'integer' }, ['JS005 /type']],
+  ['JS005 schema becomes false', props({ a: str }), props({ a: false }), ['JS005 /properties/a']],
+  ['JS006 member gained', str, { type: ['string', 'null'] }, ['JS006 /type']],
+  ['JS006 integer to number', { type: 'integer' }, { type: 'number' }, ['JS006 /type']],
+  ['JS006 type removed', str, {}, ['JS006 /type']],
+  ['JS007 value removed', { enum: ['a', 'b'] }, { enum: ['b'] }, ['JS007 /enum']],
+  ['JS007 enum added', {}, { enum: ['b'] }, ['JS007 /enum']],
+  ['JS007 const added', {}, { const: null }, ['JS007 /const']],
+  ['JS007 const changed', { const: 1 }, { const: 2 }, ['JS007 /const']],
+  ['JS008 value added', { enum: ['a'] }, { enum: ['b', 'a'] }, ['JS008 /enum']],
+  ['JS008 enum removed', { enum: ['a'] }, {}, ['JS008 /enum']],
+  ['JS008 const removed', { const: 1 }, {}, ['JS008 /const']],
+  ...['minimum', 'exclusiveMinimum', 'minLength', 'minItems', 'minProperties'].flatMap((k): [string, S, S, string[]][] => [
+    [`JS009 ${k} higher`, { [k]: 1 }, { [k]: 2 }, [`JS009 /${k}`]],
+    [`JS009 ${k} added`, {}, { [k]: 2 }, [`JS009 /${k}`]],
+    [`JS010 ${k} lower`, { [k]: 2 }, { [k]: 1 }, [`JS010 /${k}`]],
+    [`JS010 ${k} removed`, { [k]: 2 }, {}, [`JS010 /${k}`]],
+  ]),
+  ...['maximum', 'exclusiveMaximum', 'maxLength', 'maxItems', 'maxProperties'].flatMap((k): [string, S, S, string[]][] => [
+    [`JS009 ${k} lower`, { [k]: 2 }, { [k]: 0 }, [`JS009 /${k}`]],
+    [`JS009 ${k} added`, {}, { [k]: 0 }, [`JS009 /${k}`]],
+    [`JS010 ${k} higher`, { [k]: 0 }, { [k]: 1 }, [`JS010 /${k}`]],
+    [`JS010 ${k} removed`, { [k]: 0 }, {}, [`JS010 /${k}`]],
+  ]),
+  ['JS009 uniqueItems on', { uniqueItems: false }, { uniqueItems: true }, ['JS009 /uniqueItems']],
+  ['JS010 uniqueItems off', { uniqueItems: true }, {}, ['JS010 /uniqueItems']],
+  ['JS011 pattern added', {}, { pattern: 'a' }, ['JS011 /pattern']],
+  ['JS011 multipleOf changed', { multipleOf: 10 }, { multipleOf: 5 }, ['JS011 /multipleOf']],
+  ['JS012 pattern removed', { pattern: 'a' }, {}, ['JS012 /pattern']],
+  ['JS013 format added', {}, { format: 'email' }, ['JS013 /format']],
+  ['JS013 format removed', { format: 'email' }, {}, ['JS013 /format']],
+  ['JS014 closed', {}, { additionalProperties: false }, ['JS014 /additionalProperties']],
+  ['JS014 schema to false', { additionalProperties: str }, { additionalProperties: false }, ['JS014 /additionalProperties']],
+  ['JS014 true to schema', { additionalProperties: true }, { additionalProperties: str }, ['JS014 /additionalProperties']],
+  ['JS015 opened', { additionalProperties: false }, {}, ['JS015 /additionalProperties']],
+  ['JS015 false to schema', { additionalProperties: false }, { additionalProperties: str }, ['JS015 /additionalProperties']],
+  ['JS016 file removed', {}, undefined, ['JS016']],
+  ...['title', 'description', 'examples', 'default', '$comment', 'deprecated', 'readOnly', 'writeOnly'].map((k): [string, S, S, string[]] => [`JS017 ${k}`, { [k]: 'x' }, { [k]: 'y' }, [`JS017 /${k}`]]),
+  ...['allOf', 'anyOf', 'oneOf', 'prefixItems'].map((k): [string, S, S, string[]] => [`JS900 ${k}`, { [k]: [str] }, { [k]: [str, {}] }, [`JS900 /${k}`]]),
+  ...['not', 'if', 'then', 'else', 'propertyNames', 'contains', 'unevaluatedProperties', 'unevaluatedItems'].map((k): [string, S, S, string[]] => [`JS900 ${k}`, { [k]: str }, { [k]: { type: 'string', title: 'x' } }, [`JS900 /${k}`]]),
+  ...['patternProperties', 'dependentSchemas'].map((k): [string, S, S, string[]] => [`JS900 ${k}`, { [k]: { a: str } }, { [k]: { a: {} } }, [`JS900 /${k}`]]),
+  ['JS900 dependentRequired', {}, { dependentRequired: { a: ['b'] } }, ['JS900 /dependentRequired']],
+  ['JS900 unlisted keyword', { 'x-thing': 1 }, { 'x-thing': 2 }, ['JS900 /x-thing']],
+  ['JS900 tuple items', { items: [str] }, { items: [str, str] }, ['JS900 /items']],
+  ['JS901 remote $ref text', props({ a: { $ref: 'https://x.test/a' } }), props({ a: { $ref: 'https://x.test/b' } }), ['JS901 /properties/a/$ref']],
+  ['JS903 boolean changed', { minimum: 1, exclusiveMinimum: true }, { minimum: 1 }, ['JS903 /exclusiveMinimum']],
+  ['JS903 its limit changed', { maximum: 1, exclusiveMaximum: true }, { maximum: 2, exclusiveMaximum: true }, ['JS903 /exclusiveMaximum']],
+];
+
+describe('JSON Schema rules', () => {
+  it.each(cases)('%s', (_name, a, b, want) => expect(diff(a, b)).toEqual(want));
+
+  it.each<[string, unknown, unknown]>([
+    ['key order', { type: 'string', allOf: [{ a: 1, b: 2 }] }, { allOf: [{ b: 2, a: 1 }], type: 'string' }],
+    ['defaults written out', {}, { additionalProperties: true, uniqueItems: false, minLength: 0, required: [] }],
+    ['integer next to number', { type: ['integer', 'number'] }, { type: 'number' }],
+    ['unchanged remote $ref', { $ref: 'https://x.test/a' }, { $ref: 'https://x.test/a' }],
+    ['unchanged draft 4 boolean', { minimum: 1, exclusiveMinimum: true }, { exclusiveMinimum: true, minimum: 1 }],
+    ['repeated booleans in allOf', { allOf: [true, true] }, { allOf: [true, true] }],
+  ])('no change: %s', (_name, a, b) => expect(diff(a, b)).toEqual([]));
+
+  it('applies inside items and additionalProperties', () => {
+    expect(diff({ items: props({ a: str }) }, { items: props({}) })).toEqual(['JS001 /items/properties/a']);
+    expect(diff({ additionalProperties: { maxLength: 3 } }, { additionalProperties: { maxLength: 2 } })).toEqual(['JS009 /additionalProperties/maxLength']);
+    expect(diff({}, { items: str })).toEqual(['JS005 /items/type']);
+  });
+
+  it('judges a new property against the rule that covered it before', () => {
+    expect(diff(props({}, { additionalProperties: str }), props({ a: { type: 'integer' } }, { additionalProperties: str }))).toEqual(['JS002 /properties/a', 'JS005 /properties/a/type']);
+    expect(diff({ required: ['a'] }, { required: ['a'], properties: { a: str } })).toEqual(['JS005 /properties/a/type']);
+    expect(diff(props({}), props({ a: false }))).toEqual(['JS005 /properties/a']);
+  });
+
+  it('handles names that exist on Object.prototype', () => {
+    expect(diff(props({}), props({ constructor: str, toString: str }))).toEqual(['JS002 /properties/constructor', 'JS002 /properties/toString']);
+    const proto = JSON.parse('{"properties":{"__proto__":{"type":"string"}}}') as unknown;
+    expect(diff(proto, { properties: {} })).toEqual(['JS001 /properties/__proto__']);
+  });
+
+  it('escapes pointers', () => expect(diff(props({ 'a/b~c': str }), props({}))).toEqual(['JS001 /properties/a~1b~0c']));
+});
+
+describe('$ref', () => {
+  const withDef = (def: unknown, use: unknown = { $ref: '#/$defs/d' }): S => ({ properties: { a: use }, $defs: { d: def } });
+
+  it('reports a shared definition at each place it is used', () => {
+    const two = (def: S): S => ({ properties: { a: { $ref: '#/$defs/d' }, b: { $ref: '#/$defs/d' } }, $defs: { d: def } });
+    expect(diff(two({ type: 'string' }), two({ type: 'null' }))).toEqual(['JS005 /properties/a/type', 'JS005 /properties/b/type']);
+  });
+  it('moving a schema behind a $ref, or renaming the definition, is no change', () => {
+    expect(diff({ properties: { a: str } }, withDef(str))).toEqual([]);
+    expect(diff(withDef(str), { properties: { a: { $ref: '#/definitions/e' } }, definitions: { e: str } })).toEqual([]);
+    expect(diff({ allOf: [str] }, { allOf: [{ $ref: '#/$defs/d' }], $defs: { d: str } })).toEqual([]);
+  });
+  it('sees a definition change behind allOf', () => {
+    const s = (def: S): S => ({ allOf: [{ $ref: '#/$defs/d' }], $defs: { d: def } });
+    expect(diff(s(str), s({ type: 'null' }))).toEqual(['JS900 /allOf']);
+  });
+  it('ends on recursion and still finds the change', () => {
+    const tree = (value: S): S => ({ $ref: '#/$defs/node', $defs: { node: { type: 'object', properties: { value, kids: { type: 'array', items: { $ref: '#/$defs/node' } } } } } });
+    expect(diff(tree(str), tree(str))).toEqual([]);
+    expect(diff(tree(str), tree({ type: 'integer' }))).toEqual(['JS005 /properties/kids/items/properties/value/type', 'JS005 /properties/value/type']);
+    expect(diff({ $ref: '#' }, { $ref: '#' })).toEqual([]);
+    const mutual = (t: string): S => ({ $ref: '#/$defs/a', $defs: { a: { properties: { b: { $ref: '#/$defs/b' } } }, b: { properties: { a: { $ref: '#/$defs/a' }, t: { type: t } } } } });
+    expect(diff(mutual('string'), mutual('null'))).toEqual(['JS005 /properties/b/properties/t/type']);
+  });
+  it('does not blow up on definitions that double at each level', () => {
+    const s = (leaf: string): S => {
+      const $defs: S = { n0: { type: leaf } };
+      for (let i = 1; i <= 40; i++) $defs[`n${i}`] = { properties: { l: { $ref: `#/$defs/n${i - 1}` }, r: { $ref: `#/$defs/n${i - 1}` } } };
+      return { $ref: '#/$defs/n40', $defs };
+    };
+    expect(diff(s('string'), s('string'))).toEqual([]);
+    expect(summarize(diffJsonSchema(s('string'), s('null'))).class).toBe('breaking');
+  });
+  it('resolves relative files in their own revision', () => {
+    const asked: string[] = [];
+    const s = { properties: { a: { $ref: '../common/b.json#/$defs/x' } } };
+    const changes = diffJsonSchema(s, s, {
+      file: 'api/a.schema.json',
+      resolveOld: (p, from) => (asked.push(`${p} < ${from}`), { $defs: { x: { $ref: 'c.json' } } }),
+      resolveNew: (p) => (p === 'common/b.json' ? { $defs: { x: str } } : undefined),
+    });
+    expect(asked).toEqual(['common/b.json < api/a.schema.json', 'common/c.json < common/b.json']);
+    expect(changes.map((c) => c.rule)).toContain('JS005');
+  });
+  it('is unknown when only one revision can resolve it', () => {
+    const s = { $ref: 'b.json' };
+    expect(brief(diffJsonSchema(s, s, { resolveOld: () => str, resolveNew: () => undefined }))).toEqual(['JS901 /$ref']);
+  });
+  it('follows $id and $anchor', () => {
+    const s = (t: string): S => ({
+      $id: 'https://x.test/root.json',
+      properties: { a: { $ref: 'https://x.test/root.json#/$defs/x' }, b: { $ref: '#y' }, c: { $ref: 'inner.json#/$defs/z' } },
+      $defs: { x: { type: t }, y: { $anchor: 'y', type: t }, i: { $id: 'inner.json', $defs: { z: { type: t } } } },
+    });
+    expect(diff(s('string'), s('null')).filter((x) => x.startsWith('JS005'))).toEqual(['JS005 /properties/a/type', 'JS005 /properties/b/type', 'JS005 /properties/c/type']);
+  });
+  it('judges keywords next to a $ref', () => {
+    expect(diff(withDef(str), withDef(str, { $ref: '#/$defs/d', maxLength: 3 }))).toEqual(['JS009 /properties/a/maxLength']);
+    const draft7 = { $schema: 'http://json-schema.org/draft-07/schema#' };
+    expect(diff({ ...draft7, ...withDef(str) }, { ...draft7, ...withDef(str, { $ref: '#/$defs/d', maxLength: 3 }) })).toEqual(['JS900 /properties/a']);
+    const extend = (base: S, extra: S): S => ({ $ref: '#/$defs/base', properties: extra, $defs: { base: { properties: base } } });
+    expect(diff(extend({ a: str }, { b: str }), extend({}, { b: str }))).toEqual(['JS001 /properties/a']);
+    expect(diff(extend({ a: str }, { b: str }), extend({ a: str }, {}))).toEqual(['JS001 /properties/b']);
+  });
+  it('never calls a change to an unused definition safe, unless it is', () => {
+    const lib = (def: unknown): S => ({ $defs: { d: def } });
+    expect(diff(lib(str), lib({ type: 'null' }))).toEqual(['JS900 /$defs/d']);
+    expect(diff(lib(str), {})).toEqual(['JS900 /$defs/d']);
+    expect(diff(lib(props({})), lib(props({ a: str })))).toEqual(['JS002 /$defs/d/properties/a']);
+    expect(diff({}, lib(str))).toEqual([]);
+  });
+});
+
+it('summarize puts the most serious class first', () => {
+  const c = (rule: string, cls: Change['class']): Change => ({ rule, class: cls, file: '', pointer: '', message: '' });
+  expect(summarize([])).toEqual({ class: 'safe', counts: { breaking: 0, unknown: 0, warning: 0, safe: 0 } });
+  expect(summarize([c('a', 'warning'), c('b', 'unknown')]).class).toBe('unknown');
+  expect(summarize([c('a', 'unknown'), c('b', 'breaking')])).toEqual({ class: 'breaking', counts: { breaking: 1, unknown: 1, warning: 0, safe: 0 } });
+});
