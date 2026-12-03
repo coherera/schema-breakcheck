@@ -1,0 +1,139 @@
+# schema-breakcheck
+
+Reports breaking changes in JSON Schema files and dbt property YAML between two git revisions. It runs as a command line tool or as a GitHub Action.
+
+It is for people who review changes to a schema that others depend on: an API or event payload described in JSON Schema, or dbt models that other teams query. It reads files from git and nothing else. There is no account, no key and no telemetry. The only network use is the pull request comment, which only the Action makes.
+
+<!-- demo:start (written by scripts/make-demo.sh, do not edit) -->
+
+**Without it**, the reviewer sees two changed lines:
+
+```console
+$ git diff --unified=0 main
+diff --git a/models/orders.yml b/models/orders.yml
+--- a/models/orders.yml
++++ b/models/orders.yml
+@@ -10 +10 @@ models:
+-        data_type: timestamp
++        data_type: date
+diff --git a/schemas/common.json b/schemas/common.json
+--- a/schemas/common.json
++++ b/schemas/common.json
+@@ -3 +3 @@
+-    "currency": { "enum": ["EUR", "GBP", "USD"] }
++    "currency": { "enum": ["EUR", "USD"] }
+```
+
+**With it**, the reviewer sees who is affected:
+
+```console
+$ schema-breakcheck check --base main
+breaking DBT005 models/orders.yml /models/orders/columns/placed_at/data_type
+         data_type of column "placed_at" in model "orders" went from "timestamp" to "date"; the contract was enforced.
+breaking JS007  schemas/invoice.schema.json /properties/currency/enum
+         enum no longer allows "GBP".
+breaking JS007  schemas/refund.schema.json /properties/currency/enum
+         enum no longer allows "GBP".
+
+Breaking changes found: 3 breaking, 0 unknown, 0 warning, 0 safe.
+checked 3 of 3 files
+$ echo $?
+1
+```
+
+<!-- demo:end -->
+
+Each change is `breaking`, `warning`, `safe` or `unknown`. `unknown` means the tool cannot decide, and it says so instead of calling the change safe. [docs/RULES.md](docs/RULES.md) lists every rule.
+
+## Command line
+
+Needs Node 20 or newer, and git.
+
+```sh
+# the working tree against the merge base with origin/HEAD, origin/main or origin/master
+npx schema-breakcheck check
+
+# two revisions, and fail on warnings too
+npx schema-breakcheck check --base v1.4.0 --head HEAD --strict
+
+# two files, without git
+npx schema-breakcheck diff old.json new.json --format json
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | nothing breaking (also when no files were found, which the output says) |
+| 1 | something is breaking, or there is a warning and `--strict` is on |
+| 2 | something is unknown and nothing is breaking |
+| 3 | usage or git error |
+
+Files it looks at, under the current folder:
+
+- `*.schema.json`, and any `.json` file whose top-level `$schema` names json-schema.org
+- `.yml` and `.yaml` files with a top-level `models:`, in or below a folder that has a `dbt_project.yml`
+- nothing inside `node_modules`, `target`, `dbt_packages` or `dist`
+
+`--schemas '<glob>'` and `--dbt '<glob>'` replace the first and second line. Both can be repeated. Run `schema-breakcheck --help` for the rest.
+
+## GitHub Action
+
+```yaml
+name: Schema check
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write # only for the comment
+
+jobs:
+  schema-breakcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the base commit has to be there
+      - uses: coherera/schema-breakcheck@v0.1.0
+```
+
+It writes the result to the job summary and keeps one comment on the pull request up to date. A pull request from a fork has a read-only token, so there the comment is left out and the check result stays the same.
+
+| Input | Default | |
+|---|---|---|
+| `base` | base commit of the pull request | compared through the merge base |
+| `strict` | `false` | fail on warnings too |
+| `schemas`, `dbt` | the files listed above | globs, one per line |
+| `comment` | `true` | create or update the comment |
+| `github-token` | `${{ github.token }}` | used for the comment |
+| `working-directory` | `.` | only files under this folder are checked |
+
+Outputs: `result` (`breaking`, `unknown`, `warning`, `safe`, `no-files` or `error`), `breaking`, `warnings` and `unknown` (counts).
+
+When something is breaking, the comment ends with one line that links to CoreModels.
+
+## What it does not do
+
+- It does not compare data, and it does not connect to a warehouse.
+- It does not read Avro, SQL or OpenAPI.
+- It does not see a dbt contract that is inherited from `dbt_project.yml`. Only a contract stated on the model counts.
+- In dbt YAML it looks only at what RULES.md lists. A changed `alias`, `schema`, `enabled` or `access`, or a removed `relationships` test, is not reported.
+- It does not fetch a remote `$ref`. If the text of one changes, the result is `unknown`.
+
+## How it differs
+
+- **dbt's own contract checks** compare a project with a saved manifest and need dbt installed; this reads only the YAML in git, so it needs less and sees less.
+- **oasdiff** compares OpenAPI documents, which this tool does not read; if your schemas live in an OpenAPI file, use oasdiff.
+
+## Library
+
+```ts
+import { diffJsonSchema, diffDbt, summarize } from 'schema-breakcheck';
+
+const changes = diffJsonSchema(oldSchema, newSchema, { file: 'order.schema.json' });
+console.log(summarize(changes).class);
+```
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+
+Built by ARAMAI (https://aramai.net)
