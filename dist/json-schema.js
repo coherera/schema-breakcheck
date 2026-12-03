@@ -229,6 +229,9 @@ class Differ {
     ids = new Map();
     cache = new Map();
     active = new Set();
+    /** Pairs `same` has settled, so each part of a large schema is walked once and not once per `anyOf`. */
+    equal = new Set();
+    unequal = new Set();
     pair(a, b) {
         const id = (v) => {
             const known = this.ids.get(v);
@@ -267,7 +270,7 @@ class Differ {
             return deepEqual(o.v, n.v) ? [] : [{ rule: 'JS900', pointer: '', message: 'This is not a JSON Schema in one of the revisions, so the change cannot be judged.' }];
         }
         if (a.kind === 'split' || b.kind === 'split') {
-            if (this.same(o, n, new Set()))
+            if (this.equals(o, n))
                 return [];
             if (a.kind === 'split' && b.kind === 'split')
                 return [...this.diff(a.target, b.target), ...this.diff(a.siblings, b.siblings)];
@@ -291,7 +294,7 @@ class Differ {
                 : [{ rule: 'JS006', pointer: '', message: 'The schema was `false` (no value allowed) and now allows values.' }];
         }
         const out = this.keywords(a.kw, b.kw);
-        if (!this.same({ v: a.ignored ?? {}, ctx: a.ctx }, { v: b.ignored ?? {}, ctx: b.ctx }, new Set())) {
+        if (!this.equals({ v: a.ignored ?? {}, ctx: a.ctx }, { v: b.ignored ?? {}, ctx: b.ctx })) {
             out.push({ rule: 'JS900', pointer: '', message: 'Keywords next to a $ref changed. Draft 7 says to ignore them, but some validators apply them.' });
         }
         return out;
@@ -308,7 +311,7 @@ class Differ {
             const [x, y] = [a.get(k), b.get(k)];
             if (!x && !y)
                 return;
-            if (x && y && this.sameKeyword(k, x, y, new Set()))
+            if (x && y && this.equals(x, y, k))
                 return;
             add('JS900', ptr(k), `${show(k)} was ${!x ? 'added' : !y ? 'removed' : 'changed'}. The tool does not analyse this, so it cannot say whether the change breaks anything.`);
         };
@@ -483,51 +486,66 @@ class Differ {
                 odd(k);
         return out;
     }
-    /** Deep equality with every `$ref` followed, so a changed definition behind `allOf` is not missed. */
-    same(x, y, seen) {
-        const a = x.ctx.side.enter(x.v, x.ctx);
-        const b = y.ctx.side.enter(y.v, y.ctx);
-        if (!isObj(a.v) || !isObj(b.v)) {
-            const through = (n) => (isObj(n.v) && Object.keys(n.v).length === 1 && typeof n.v.$ref === 'string' ? n.ctx.side.resolve(n.v.$ref, n.ctx) : undefined);
-            const [ta, tb] = [through(a), through(b)];
-            if (!ta && !tb)
-                return deepEqual(a.v, b.v);
-            const key = this.pair(a.v, b.v);
-            if (seen.has(key))
-                return false;
-            seen.add(key);
-            return this.same(ta ?? a, tb ?? b, seen);
-        }
-        const key = this.pair(a.v, b.v);
-        if (seen.has(key))
+    /**
+     * Deep equality with every `$ref` followed, so a changed definition behind `allOf` is not missed.
+     * A loop over the pairs still to compare, not recursion: large schemas link thousands of definitions.
+     */
+    equals(x, y, keyword) {
+        const todo = [];
+        const parents = new Map();
+        let current;
+        const later = (a, b) => {
+            todo.push({ a, b, parent: current });
             return true;
-        seen.add(key);
-        const [ra, rb] = [a.v.$ref, b.v.$ref];
-        const keys = (o) => Object.keys(o).filter((k) => k !== '$ref' && !DEFS.includes(k));
-        if (typeof ra === 'string' || typeof rb === 'string') {
-            const ta = typeof ra === 'string' ? a.ctx.side.resolve(ra, a.ctx) : a;
-            const tb = typeof rb === 'string' ? b.ctx.side.resolve(rb, b.ctx) : b;
-            if (typeof ra === 'string' && typeof rb === 'string') {
-                if (!ta || !tb ? ta !== tb || ra !== rb : !this.same(ta, tb, seen))
-                    return false;
+        };
+        let ok = keyword === undefined ? later(x, y) : this.sameKeyword(keyword, x, y, later);
+        while (ok && todo.length > 0) {
+            const next = todo.pop();
+            const a = follow(next.a);
+            const b = follow(next.b);
+            if (!a || !b) {
+                ok = a === b;
+                current = next.parent;
+                continue;
             }
-            else {
-                const withRef = typeof ra === 'string' ? a.v : b.v;
-                return keys(withRef).length === 0 && !!ta && !!tb && this.same(ta, tb, seen);
-            }
+            const key = this.pair(a.v, b.v);
+            if (this.equal.has(key) || parents.has(key))
+                continue;
+            parents.set(key, next.parent);
+            current = key;
+            ok = !this.unequal.has(key) && this.sameNode(a, b, later);
         }
-        else if (ra !== undefined || rb !== undefined) {
-            if (!deepEqual(ra, rb))
+        // All pairs were compared without a difference, so all of them are equal. Otherwise whatever led to the difference is not.
+        if (ok)
+            for (const key of parents.keys())
+                this.equal.add(key);
+        else
+            for (let key = current; key !== undefined; key = parents.get(key))
+                this.unequal.add(key);
+        return ok;
+    }
+    /** Compares one level and leaves the subschemas for `later`. */
+    sameNode(a, b, later) {
+        const [ra, rb] = [own(a.v, '$ref'), own(b.v, '$ref')];
+        if (typeof ra === 'string' || typeof rb === 'string') {
+            if (typeof ra !== 'string' || typeof rb !== 'string')
+                return false;
+            const ta = a.ctx.side.resolve(ra, a.ctx);
+            const tb = b.ctx.side.resolve(rb, b.ctx);
+            if (ta && tb)
+                later(ta, tb);
+            else if (ta || tb || ra !== rb)
                 return false;
         }
-        const [ka, kb] = [keys(a.v), keys(b.v)];
-        if (ka.length !== kb.length)
-            return false;
-        return ka.every((k) => Object.hasOwn(b.v, k) && this.sameKeyword(k, { v: a.v[k], ctx: a.ctx }, { v: b.v[k], ctx: b.ctx }, seen));
+        else if (!isObj(a.v) || !isObj(b.v) || !deepEqual(ra, rb))
+            return deepEqual(a.v, b.v);
+        const [va, vb] = [a.v, b.v];
+        const [ka, kb] = [besidesRef(va), besidesRef(vb)];
+        return ka.length === kb.length && ka.every((k) => Object.hasOwn(vb, k) && this.sameKeyword(k, { v: va[k], ctx: a.ctx }, { v: vb[k], ctx: b.ctx }, later));
     }
-    sameKeyword(k, x, y, seen) {
+    sameKeyword(k, x, y, later) {
         const [a, b] = [x.v, y.v];
-        const sub = (p, q) => this.same({ v: p, ctx: x.ctx }, { v: q, ctx: y.ctx }, seen);
+        const sub = (p, q) => later({ v: p, ctx: x.ctx }, { v: q, ctx: y.ctx });
         if (SCHEMA_MAPS.has(k) && isObj(a) && isObj(b)) {
             const ks = Object.keys(a);
             return ks.length === Object.keys(b).length && ks.every((name) => Object.hasOwn(b, name) && sub(a[name], b[name]));
@@ -538,6 +556,22 @@ class Differ {
             return sub(a, b);
         return deepEqual(a, b);
     }
+}
+const besidesRef = (o) => Object.keys(o).filter((k) => k !== '$ref' && !DEFS.includes(k));
+/** The schema behind a `$ref` that stands alone. Undefined when such `$ref`s only lead back to each other: that means nothing. */
+function follow(node) {
+    const seen = new Set();
+    let n = node.ctx.side.enter(node.v, node.ctx);
+    while (isObj(n.v) && typeof n.v.$ref === 'string' && besidesRef(n.v).length === 0) {
+        if (seen.has(n.v))
+            return undefined;
+        seen.add(n.v);
+        const target = n.ctx.side.resolve(n.v.$ref, n.ctx);
+        if (!target)
+            break;
+        n = target;
+    }
+    return n;
 }
 const ANY = { v: {}, ctx: undefined };
 ANY.ctx = new Side(ANY.v, '', undefined).rootDoc.root.ctx;
@@ -590,6 +624,24 @@ function reached(root) {
     }
     return seen;
 }
+/** True when every `$ref` points into the same document, so nothing outside it can change its meaning. */
+function selfContained(schema) {
+    const stack = [schema];
+    while (stack.length > 0) {
+        const v = stack.pop();
+        if (Array.isArray(v))
+            for (const x of v)
+                stack.push(x);
+        else if (isObj(v)) {
+            const ref = own(v, '$ref');
+            if (typeof ref === 'string' && !ref.startsWith('#'))
+                return false;
+            for (const x of Object.values(v))
+                stack.push(x);
+        }
+    }
+    return true;
+}
 export function diffSchemas(oldSchema, newSchema, opts = {}) {
     const file = opts.file ?? '';
     const label = opts.label ?? file;
@@ -598,6 +650,8 @@ export function diffSchemas(oldSchema, newSchema, opts = {}) {
     if (newSchema === undefined)
         return [change('JS016', label, '', 'The schema file was removed.')];
     try {
+        if (selfContained(oldSchema) && selfContained(newSchema) && deepEqual(oldSchema, newSchema))
+            return [];
         const old = new Side(oldSchema, opts.oldFile ?? file, opts.resolveOld).rootDoc.root;
         const now = new Side(newSchema, file, opts.resolveNew).rootDoc.root;
         const differ = new Differ();

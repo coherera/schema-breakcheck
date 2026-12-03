@@ -132,6 +132,29 @@ describe('$ref', () => {
     expect(diff(s('string'), s('string'))).toEqual([]);
     expect(summarize(diffJsonSchema(s('string'), s('null'))).class).toBe('breaking');
   });
+  it('walks a large shared graph once, not once per anyOf', () => {
+    const n = 2000;
+    const range = Array.from({ length: n }, (_, i) => i);
+    const s = (title: string): S => ({
+      title,
+      properties: Object.fromEntries(range.map((i) => [`p${i}`, { anyOf: [{ $ref: '#/$defs/n0' }, { const: i }] }])),
+      $defs: Object.fromEntries(range.map((i) => [`n${i}`, { anyOf: [{ $ref: `#/$defs/n${(2 * i + 1) % n}` }, { $ref: `#/$defs/n${(2 * i + 2) % n}` }] }])),
+    });
+    const start = performance.now();
+    expect(diff(s('a'), s('b'))).toEqual(['JS017 /title']);
+    expect(performance.now() - start).toBeLessThan(3_000);
+  });
+  it('a $ref that only leads back to itself is not equal to a schema', () => {
+    const loop = { p: { $ref: '#/$defs/q' }, q: { $ref: '#/$defs/p' } };
+    expect(diff({ allOf: [str], $defs: loop }, { allOf: [{ $ref: '#/$defs/p' }], $defs: loop })).toEqual(['JS900 /allOf']);
+    expect(diff({ allOf: [{ $ref: '#/$defs/p' }], $defs: loop }, { allOf: [str], $defs: loop })).toEqual(['JS900 /allOf']);
+    expect(diff({ title: 'a', allOf: [{ $ref: '#/$defs/p' }], $defs: loop }, { title: 'b', allOf: [{ $ref: '#/$defs/p' }], $defs: loop })).toEqual(['JS017 /title']);
+  });
+  it('an unchanged schema is no change, also when it is too deep to walk', () => {
+    const n = 20_000;
+    const s = (): S => ({ $ref: '#/$defs/n0', $defs: Object.fromEntries(Array.from({ length: n }, (_, i) => [`n${i}`, { items: { $ref: `#/$defs/n${(i + 1) % n}` } }])) });
+    expect(diff(s(), s())).toEqual([]);
+  });
   it('resolves relative files in their own revision', () => {
     const asked: string[] = [];
     const s = { properties: { a: { $ref: '../common/b.json#/$defs/x' } } };
