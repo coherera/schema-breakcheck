@@ -8666,7 +8666,7 @@ function compareSchema(oldText, newText, opts) {
   if (!o.ok || !n.ok) {
     const reason = !n.ok ? `could not be parsed: ${n.reason}` : `the old revision could not be parsed: ${o.ok ? "" : o.reason}`;
     if (oldText === newText) return { changes: [], skipped: `${reason} (the same in both revisions)` };
-    return { changes: [change("JS902", opts.label, "", `This file ${reason}.`)], skipped: reason };
+    return { changes: [change("JS902", opts.label, "", `${n.ok ? reason.replace(/^t/, "T") : `This file ${reason}`}.`)], skipped: reason };
   }
   const changes = diffSchemas(o.value, n.value, opts);
   if (o.bigNumbers !== n.bigNumbers) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));

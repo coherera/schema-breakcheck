@@ -69,6 +69,9 @@ describe('check', () => {
     const broken = await cli(r.dir, 'check', '--base', base);
     expect(broken.code).toBe(2);
     expect(broken.out).toMatch(/JS902[\s\S]*Skipped:\n {2}a\.schema\.json: could not be parsed[^\n]*\nchecked 0 of 1 files\n$/);
+    const fixed = r.commit();
+    r.write('a.schema.json', {});
+    expect((await check(r.dir, '--base', fixed)).changes.map((c) => c.message)).toEqual(['The old revision could not be parsed: not valid JSON.']);
     for (const args of [['check'], ['check', '--base', 'nope'], ['check', '--nope'], ['nope'], [], ['diff', 'a'], ['check', '--base', base, '--format', 'x']]) {
       expect((await cli(r.dir, ...args)).code).toBe(3);
     }
