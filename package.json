@@ -1,0 +1,60 @@
+{
+  "name": "schema-breakcheck",
+  "version": "0.1.0",
+  "description": "Report breaking changes in JSON Schema files and dbt property YAML between two git revisions.",
+  "license": "Apache-2.0",
+  "author": "ARAMAI (https://aramai.net)",
+  "homepage": "https://github.com/coherera/schema-breakcheck#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/coherera/schema-breakcheck.git"
+  },
+  "bugs": {
+    "url": "https://github.com/coherera/schema-breakcheck/issues"
+  },
+  "keywords": [
+    "json-schema",
+    "dbt",
+    "breaking-changes",
+    "schema",
+    "data-contracts",
+    "github-action"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "schema-breakcheck": "dist/cli.js"
+  },
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/",
+    "docs/RULES.md",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
+    "build": "node scripts/build.mjs",
+    "test": "npm run build && vitest run",
+    "demo": "bash scripts/make-demo.sh"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
