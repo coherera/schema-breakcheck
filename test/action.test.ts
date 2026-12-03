@@ -1,0 +1,159 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, expect, it } from 'vitest';
+import { COMMENT_LIMIT, COREMODELS_LINE, MARKER } from '../src/format.js';
+import { ACTION, Repo, run, type Result } from './helpers.js';
+
+interface Posted {
+  id: number;
+  body: string;
+  user: { type: string; login: string };
+}
+
+const servers: Server[] = [];
+afterEach(() => servers.splice(0).forEach((s) => s.close()));
+
+async function github(status = 200, comments: Posted[] = []): Promise<{ url: string; comments: Posted[]; calls: string[] }> {
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    let data = '';
+    req.on('data', (d: Buffer) => (data += d.toString()));
+    req.on('end', () => {
+      calls.push(`${req.method} ${req.url}`);
+      const send = (code: number, value: unknown): void => void res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+      const url = new URL(req.url ?? '', 'http://x');
+      if (status !== 200 && req.method !== 'GET') return send(status, { message: 'Resource not accessible by integration' });
+      if (req.headers.authorization !== 'Bearer t0ken') return send(401, {});
+      const body = data ? (JSON.parse(data) as { body: string }).body : '';
+      if (req.method === 'GET' && url.pathname === '/repos/o/r/issues/7/comments') {
+        const page = Number(url.searchParams.get('page'));
+        return send(200, comments.slice((page - 1) * 100, page * 100));
+      }
+      if (req.method === 'POST' && url.pathname === '/repos/o/r/issues/7/comments') {
+        comments.push({ id: 1000 + comments.length, body, user: { type: 'Bot', login: 'github-actions[bot]' } });
+        return send(201, {});
+      }
+      const found = comments.find((c) => req.method === 'PATCH' && url.pathname === `/repos/o/r/issues/comments/${c.id}`);
+      if (!found) return send(404, {});
+      found.body = body;
+      send(200, {});
+    });
+  });
+  servers.push(server);
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, comments, calls };
+}
+
+async function act(r: Repo, base: string, url: string, more: NodeJS.ProcessEnv = {}): Promise<Result & { outputs: string; summary: string }> {
+  const out = new Repo().dir;
+  for (const f of ['output', 'summary']) writeFileSync(join(out, f), '');
+  writeFileSync(join(out, 'event'), JSON.stringify({ pull_request: { number: 7, base: { sha: base } } }));
+  const got = await run(ACTION, [], r.dir, {
+    GITHUB_WORKSPACE: r.dir,
+    GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_EVENT_PATH: join(out, 'event'),
+    GITHUB_REPOSITORY: 'o/r',
+    GITHUB_API_URL: url,
+    GITHUB_OUTPUT: join(out, 'output'),
+    GITHUB_STEP_SUMMARY: join(out, 'summary'),
+    'INPUT_GITHUB-TOKEN': 't0ken',
+    ...more,
+  });
+  return { ...got, outputs: readFileSync(join(out, 'output'), 'utf8'), summary: readFileSync(join(out, 'summary'), 'utf8') };
+}
+
+const props = (...names: string[]): object => ({ properties: Object.fromEntries(names.map((n) => [n, {}])) });
+
+it('two runs leave one comment, and the last line depends on the result', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', props('x')).commit();
+  r.write('a.schema.json', props()).commit();
+  const others: Posted[] = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, body: i === 0 ? `${MARKER}\nnot ours` : 'hi', user: { type: 'User', login: 'someone' } }));
+  const gh = await github(200, others);
+  const first = await act(r, base, gh.url);
+  expect(first.code).toBe(1);
+  expect(first.outputs).toBe('result=breaking\nbreaking=1\nwarnings=0\nunknown=0\n');
+  expect(first.summary).toContain('JS001');
+  expect(first.summary).not.toContain('CoreModels');
+  expect(gh.comments).toHaveLength(101);
+  expect(gh.comments[100]?.body.startsWith(MARKER)).toBe(true);
+  expect(gh.comments[100]?.body.trimEnd().endsWith(COREMODELS_LINE)).toBe(true);
+
+  r.write('a.schema.json', props('x', 'y')).commit();
+  const second = await act(r, base, gh.url);
+  expect([second.code, second.outputs]).toEqual([0, 'result=safe\nbreaking=0\nwarnings=0\nunknown=0\n']);
+  expect(gh.comments).toHaveLength(101);
+  expect(gh.comments[100]?.body).toContain('JS002');
+  expect(gh.comments[100]?.body).not.toContain('CoreModels');
+  expect(gh.comments[100]?.body.trimEnd().endsWith('checked 1 of 1 files')).toBe(true);
+  expect(gh.comments[0]?.body).toBe(`${MARKER}\nnot ours`);
+});
+
+it('a refused comment leaves the result unchanged', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', props('x')).commit();
+  r.write('a.schema.json', props()).commit();
+  const gh = await github(403);
+  const got = await act(r, base, gh.url);
+  expect(got.code).toBe(1);
+  expect(got.out).toMatch(/^::notice::.*403/m);
+  expect(got.outputs).toContain('result=breaking');
+  const offline = await act(r, base, 'http://127.0.0.1:1');
+  expect([offline.code, offline.outputs]).toEqual([1, got.outputs]);
+});
+
+it('comment: false and other events make no call', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', props('x')).commit();
+  const gh = await github();
+  await act(r, base, gh.url, { INPUT_COMMENT: 'false' });
+  await act(r, base, gh.url, { GITHUB_EVENT_NAME: 'push' });
+  expect(gh.calls).toEqual([]);
+});
+
+it('hostile text stays inside code spans, and cannot start a workflow command', async () => {
+  const r = new Repo();
+  const nasty = ['@octocat', '``` ` ``', '<img src=x onerror=1>', '[x](https://evil.test)', '\n\n# big\n::error::boom', '##[error]boom', '-->', '\u202eabc', '\\`|\\', '`', 'https://evil.test #1'];
+  const base = r.write('@team `x` <b>.schema.json', props(...nasty)).commit();
+  r.write('@team `x` <b>.schema.json', props()).commit();
+  const gh = await github();
+  const got = await act(r, base, gh.url);
+  expect(got.code).toBe(1);
+  expect(got.out).not.toMatch(/^\s*::/m);
+  expect(got.out).not.toContain('##[');
+  const body = gh.comments[0]?.body ?? '';
+  // Take the code spans out the way CommonMark finds them: a run of backticks up to the next run of the same length.
+  const rest = body.replace(/(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)/g, '');
+  expect(rest).not.toMatch(/`|@|<img|<b>|evil|big|boom|octocat|\u202e/);
+  expect(body.match(/JS001/g)).toHaveLength(nasty.length);
+});
+
+it('caps the comment and says what was cut', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', props(...Array.from({ length: 3000 }, (_, i) => `property_${i}`))).commit();
+  r.write('a.schema.json', props()).commit();
+  const gh = await github();
+  await act(r, base, gh.url);
+  const body = gh.comments[0]?.body ?? '';
+  expect(body.length).toBeLessThanOrEqual(COMMENT_LIMIT);
+  expect(body.length).toBeGreaterThan(COMMENT_LIMIT - 2000);
+  const listed = body.match(/JS001/g)?.length ?? 0;
+  expect(body).toContain(`Cut to fit: ${3000 - listed} of 3000 changes`);
+  expect(body.trimEnd().endsWith(COREMODELS_LINE)).toBe(true);
+});
+
+it('a shallow clone exits 3 and names fetch-depth: 0', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', props('x')).commit();
+  r.write('a.schema.json', props()).commit();
+  const to = new Repo();
+  execFileSync('git', ['clone', '-q', '--depth=1', pathToFileURL(r.dir).href, join(to.dir, 'c')], { stdio: 'ignore' });
+  const got = await act(to, base, 'http://127.0.0.1:1', { 'INPUT_WORKING-DIRECTORY': 'c' });
+  expect(got.code).toBe(3);
+  expect(got.out).toMatch(/^::error::.*fetch-depth: 0/m);
+  expect(got.outputs).toBe('result=error\n');
+});

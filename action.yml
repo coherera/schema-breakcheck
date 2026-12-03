@@ -1,0 +1,45 @@
+name: schema-breakcheck
+description: Report breaking changes in JSON Schema files and dbt property YAML on a pull request.
+author: ARAMAI
+branding:
+  icon: git-pull-request
+  color: blue
+inputs:
+  base:
+    description: Git ref or commit to compare with. The merge base is used. Defaults to the base commit of the pull request.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  strict:
+    description: Fail on warnings too.
+    required: false
+    default: 'false'
+  schemas:
+    description: Globs for JSON Schema files, one per line, relative to working-directory. Replaces the default search.
+    required: false
+  dbt:
+    description: Globs for dbt property files, one per line, relative to working-directory. Replaces the default search.
+    required: false
+  comment:
+    description: Create or update one comment on the pull request.
+    required: false
+    default: 'true'
+  github-token:
+    description: Token used for the comment.
+    required: false
+    default: ${{ github.token }}
+  working-directory:
+    description: Only files under this folder are checked.
+    required: false
+    default: '.'
+outputs:
+  result:
+    description: One of breaking, unknown, warning, safe, no-files or error.
+  breaking:
+    description: Number of breaking changes.
+  warnings:
+    description: Number of warnings.
+  unknown:
+    description: Number of changes the tool could not judge.
+runs:
+  using: node24
+  main: dist/action.js

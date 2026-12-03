@@ -1,0 +1,49 @@
+/** Most serious first. */
+export const CLASS_ORDER = ['breaking', 'unknown', 'warning', 'safe'];
+/** The class of every rule in docs/RULES.md. A test compares this table with that file. */
+export const RULES = {
+    JS001: 'breaking',
+    JS002: 'safe',
+    JS003: 'breaking',
+    JS004: 'warning',
+    JS005: 'breaking',
+    JS006: 'warning',
+    JS007: 'breaking',
+    JS008: 'warning',
+    JS009: 'breaking',
+    JS010: 'warning',
+    JS011: 'breaking',
+    JS012: 'warning',
+    JS013: 'warning',
+    JS014: 'breaking',
+    JS015: 'warning',
+    JS016: 'breaking',
+    JS017: 'safe',
+    JS900: 'unknown',
+    JS901: 'unknown',
+    JS902: 'unknown',
+    JS903: 'unknown',
+    DBT001: 'breaking',
+    DBT002: 'warning',
+    DBT003: 'breaking',
+    DBT004: 'warning',
+    DBT005: 'breaking',
+    DBT006: 'warning',
+    DBT007: 'breaking',
+    DBT008: 'warning',
+    DBT009: 'warning',
+    DBT010: 'safe',
+    DBT011: 'safe',
+    DBT012: 'safe',
+    DBT900: 'unknown',
+    DBT902: 'unknown',
+};
+export function change(rule, file, pointer, message) {
+    return { rule, class: RULES[rule] ?? 'unknown', file, pointer, message };
+}
+export function summarize(changes) {
+    const counts = { breaking: 0, unknown: 0, warning: 0, safe: 0 };
+    for (const c of changes)
+        counts[c.class] = (counts[c.class] ?? 0) + 1;
+    return { class: CLASS_ORDER.find((c) => (counts[c] ?? 0) > 0) ?? 'safe', counts };
+}
