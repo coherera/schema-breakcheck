@@ -265,6 +265,11 @@ function diffSettings(was: Obj, now: Obj, what: string, model: string | undefine
       if (p < 0 || q < 0) unknown();
       else if (q < p) add('DBT015', where, `${went}${x ? '' : ' (dbt uses protected when nothing is stated)'}.`);
       else if (q > p) add('DBT017', where, `${went}.`);
+    } else if (key === 'materialized' && String(y?.value).toLowerCase() === 'ephemeral') {
+      add('DBT018', where, `${went}, so its table or view is no longer built.`);
+    } else if (key === 'materialized' && (!y || isJinja(y.value))) {
+      // dbt_project.yml or an expression decides now, and either can say ephemeral.
+      unknown();
     } else if (HARMLESS.has(key)) add('DBT017', where, `${went}.`);
     else unknown();
   }

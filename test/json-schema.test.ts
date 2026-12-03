@@ -54,12 +54,13 @@ export const cases: [string, unknown, unknown, string[]][] = [
   ['JS015 opened', { additionalProperties: false }, {}, ['JS015 /additionalProperties']],
   ['JS015 false to schema', { additionalProperties: false }, { additionalProperties: str }, ['JS015 /additionalProperties']],
   ['JS016 file removed', {}, undefined, ['JS016']],
-  ...['title', 'description', 'examples', 'default', '$comment', 'deprecated', 'readOnly', 'writeOnly'].map((k): [string, S, S, string[]] => [`JS017 ${k}`, { [k]: 'x' }, { [k]: 'y' }, [`JS017 /${k}`]]),
-  ...['allOf', 'anyOf', 'oneOf', 'prefixItems'].map((k): [string, S, S, string[]] => [`JS900 ${k}`, { [k]: [str] }, { [k]: [str, {}] }, [`JS900 /${k}`]]),
+  ...['title', 'description', 'examples', 'default', '$comment', 'deprecated', 'readOnly', 'writeOnly', 'markdownDescription', 'x-thing'].map((k): [string, S, S, string[]] => [`JS017 ${k}`, { [k]: 'x' }, { [k]: 'y' }, [`JS017 /${k}`]]),
+  ...['allOf', 'oneOf', 'prefixItems'].map((k): [string, S, S, string[]] => [`JS900 ${k}`, { [k]: [str] }, { [k]: [str, {}] }, [`JS900 /${k}`]]),
   ...['not', 'if', 'then', 'else', 'propertyNames', 'contains', 'unevaluatedProperties', 'unevaluatedItems'].map((k): [string, S, S, string[]] => [`JS900 ${k}`, { [k]: str }, { [k]: { type: 'string', title: 'x' } }, [`JS900 /${k}`]]),
-  ...['patternProperties', 'dependentSchemas'].map((k): [string, S, S, string[]] => [`JS900 ${k}`, { [k]: { a: str } }, { [k]: { a: {} } }, [`JS900 /${k}`]]),
+  ['JS900 dependentSchemas', { dependentSchemas: { a: str } }, { dependentSchemas: { a: {} } }, ['JS900 /dependentSchemas']],
   ['JS900 dependentRequired', {}, { dependentRequired: { a: ['b'] } }, ['JS900 /dependentRequired']],
-  ['JS900 unlisted keyword', { 'x-thing': 1 }, { 'x-thing': 2 }, ['JS900 /x-thing']],
+  ['JS900 unlisted keyword', { thing: 1 }, { thing: 2 }, ['JS900 /thing']],
+  ['JS900 x-kubernetes-', { 'x-kubernetes-validations': 1 }, { 'x-kubernetes-validations': 2 }, ['JS900 /x-kubernetes-validations']],
   ['JS900 tuple items', { items: [str] }, { items: [str, str] }, ['JS900 /items']],
   ['JS901 remote $ref text', props({ a: { $ref: 'https://x.test/a' } }), props({ a: { $ref: 'https://x.test/b' } }), ['JS901 /properties/a/$ref']],
   ['JS903 boolean changed', { minimum: 1, exclusiveMinimum: true }, { minimum: 1 }, ['JS903 /exclusiveMinimum']],
@@ -97,6 +98,88 @@ describe('JSON Schema rules', () => {
   });
 
   it('escapes pointers', () => expect(diff(props({ 'a/b~c': str }), props({}))).toEqual(['JS001 /properties/a~1b~0c']));
+});
+
+describe('patternProperties and combinators', () => {
+  const result = (a: unknown, b: unknown): string[] => diffJsonSchema(a, b).map((c) => `${c.rule} ${c.class} ${c.pointer}`).sort();
+  const closed = { additionalProperties: false };
+  const pat = (p: S, more: S = {}): S => ({ patternProperties: p, ...more });
+
+  it('JS018 patternProperties', () => {
+    expect(result(pat({ '^a': str }), pat({ '^a': { type: 'null' } }))).toEqual(['JS005 breaking /patternProperties/^a/type']);
+    expect(result(pat({ '^a': props({}) }), pat({ '^a': props({ b: str }) }))).toEqual(['JS002 safe /patternProperties/^a/properties/b']);
+    expect(result({}, pat({ '^a': str }))).toEqual(['JS018 breaking /patternProperties/^a']);
+    expect(result(pat({ '^a': str }), {})).toEqual(['JS018 warning /patternProperties/^a']);
+    expect(result(pat({ '^a': str }, closed), closed)).toEqual(['JS018 breaking /patternProperties/^a']);
+    expect(result(pat({ '^a': str }, { additionalProperties: str }), { additionalProperties: str })).toEqual(['JS018 breaking /patternProperties/^a']);
+  });
+  it('judges a new property against the pattern that covered it', () => {
+    const p = pat({ '^x': { type: ['string', 'integer'] } });
+    expect(result(p, { ...p, properties: { x1: str } })).toEqual(['JS002 safe /properties/x1', 'JS005 breaking /properties/x1/type']);
+    expect(result(p, { ...p, properties: { a: str } })).toEqual(['JS002 safe /properties/a']);
+    // A pattern that could take very long to match is not run.
+    const slow = pat({ '^(a+)+$': { type: ['string', 'integer'] } });
+    expect(result(slow, { ...slow, properties: { [`${'a'.repeat(60)}!`]: str } }).map((x) => x.split(' ')[0])).toEqual(['JS002', 'JS900']);
+  });
+  it('JS019 branches only added to anyOf', () => {
+    expect(result({ anyOf: [str] }, { anyOf: [{ type: 'null' }, str] })).toEqual(['JS019 warning /anyOf']);
+    expect(result({ anyOf: [str] }, { anyOf: [{ type: 'null' }, { type: 'integer' }] })).toEqual(['JS900 unknown /anyOf']);
+    expect(result({ anyOf: [str, {}] }, { anyOf: [str] })).toEqual(['JS900 unknown /anyOf']);
+    expect(result({}, { anyOf: [str] })).toEqual(['JS900 unknown /anyOf']);
+  });
+  it('JS020 exactly one branch differs', () => {
+    const num = { type: 'integer' };
+    const wide = { type: 'number' };
+    for (const k of ['anyOf', 'allOf']) {
+      expect(result({ [k]: [str, num] }, { [k]: [str, wide] })).toEqual([`JS020 warning /${k}/1/type`]);
+      expect(result({ [k]: [str, wide] }, { [k]: [str, num] })).toEqual([`JS900 unknown /${k}`]);
+      expect(result({ [k]: [str, num] }, { [k]: [{}, wide] })).toEqual([`JS900 unknown /${k}`]);
+      expect(result({ [k]: [props({}, closed)] }, { [k]: [props({ a: str }, closed)] })).toEqual([`JS020 safe /${k}/0/properties/a`]);
+    }
+    for (const k of ['anyOf', 'allOf', 'oneOf']) expect(result({ [k]: [str, { title: 'a' }] }, { [k]: [str, { title: 'b' }] })).toEqual([`JS020 safe /${k}/1/title`]);
+    expect(result({ oneOf: [str, num] }, { oneOf: [str, wide] })).toEqual(['JS900 unknown /oneOf']);
+  });
+  it('oneOf: a branch that accepts more can make data match twice', () => {
+    // {"a":1,"b":1} matched only the second branch, and matches both now.
+    const second = { required: ['b'] };
+    expect(result({ oneOf: [props({ a: {} }, closed), second] }, { oneOf: [props({ a: {}, b: {} }, closed), second] })).toEqual(['JS900 unknown /oneOf']);
+    // The same through recursion: the branch refers to the root, which accepts more now.
+    const s = (t: unknown): S => ({ type: t, oneOf: [{ items: { $ref: '#' } }, { maxItems: 0 }] });
+    expect(summarize(diffJsonSchema(s(['array', 'string']), s(['array', 'string', 'null']))).class).toBe('unknown');
+  });
+  it('a new property that another part of the schema already declares is not safe', () => {
+    const b = props({ b: { type: ['string', 'integer'] } });
+    const bad = (x: unknown, y: unknown): void => expect(summarize(diffJsonSchema(x, y)).class).toBe('unknown');
+    bad({ ...b, allOf: [props({})] }, { ...b, allOf: [props({ b: str })] });
+    bad({ allOf: [b], properties: {} }, { allOf: [b], properties: { b: str } });
+    bad({ allOf: [b, props({})] }, { allOf: [b, props({ b: str })] });
+    bad({ properties: { o: b }, allOf: [{ properties: { o: props({}) } }] }, { properties: { o: b }, allOf: [{ properties: { o: props({ b: str }) } }] });
+    const ref = (base: S): S => ({ $ref: '#/$defs/base', properties: b.properties, $defs: { base } });
+    bad(ref(props({ a: str })), ref(props({ a: str, b: str })));
+    // Alternatives do not count: data that only the changed branch accepts does not meet their declarations.
+    expect(result({ anyOf: [props({ a: str }), b] }, { anyOf: [props({ a: str, b: str }), b] })).toEqual(['JS020 safe /anyOf/0/properties/b']);
+  });
+  it('removing what unevaluatedProperties or unevaluatedItems relied on is not a loosening', () => {
+    const u = { unevaluatedProperties: false };
+    const bad = (x: unknown, y: unknown): void => expect(summarize(diffJsonSchema(x, y)).class).toBe('unknown');
+    bad({ ...u, ...pat({ '^a': {} }) }, u);
+    bad({ ...u, additionalProperties: true }, u);
+    bad({ ...u, allOf: [{ additionalProperties: str }] }, { ...u, allOf: [{}] });
+    bad({ unevaluatedItems: false, items: {} }, { unevaluatedItems: false });
+  });
+  it('JS900 a keyword that moved into or out of a combinator', () => {
+    const before = { type: ['array', 'object'], items: props({ a: str, b: str }, { required: ['a'] }), maxProperties: 0 };
+    const after = { anyOf: [{ type: 'array', items: before.items }, { type: 'object', maxProperties: 0 }] };
+    for (const [x, y] of [[before, after], [after, before]]) {
+      const got = diffJsonSchema(x, y);
+      expect(new Set(got.map((c) => c.rule))).toEqual(new Set(['JS900']));
+      expect(got.map((c) => c.pointer).sort()).toEqual(['/anyOf', '/items', '/maxProperties', '/type']);
+    }
+    expect(result(props({ a: str, b: str }), { ...props({ a: str }), allOf: [props({ b: str })] })).toEqual(['JS900 unknown /allOf', 'JS900 unknown /properties/b']);
+    expect(result({ required: ['a', 'b'] }, { required: ['a'], anyOf: [{ required: ['b'] }] })).toEqual(['JS900 unknown /anyOf', 'JS900 unknown /required']);
+    // A removal that has nothing to do with the combinator stays breaking.
+    expect(result({ ...props({ a: str }), anyOf: [str] }, { ...props({}), anyOf: [str, {}] })).toEqual(['JS001 breaking /properties/a', 'JS019 warning /anyOf']);
+  });
 });
 
 describe('$ref', () => {

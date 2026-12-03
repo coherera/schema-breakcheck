@@ -7,7 +7,7 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | `breaking` | Data that was valid is now rejected, or something readers relied on is gone. | 1 |
 | `warning` | Readers may now meet something they did not meet before, or the files cannot prove it either way. | 0, or 1 with `--strict` |
 | `safe` | Neither. | 0 |
-| `unknown` | The tool cannot decide. It says so. It never reports `safe` instead. | 2, or 1 if anything is also breaking |
+| `unknown` | The tool cannot decide. It says so. It never reports `safe` instead. | 2, or 1 if anything is also breaking. The GitHub Action shows it and passes, unless `strict` is on |
 
 **Whose point of view.** A JSON Schema is judged for the people who send data against it (`breaking` when their data is now rejected) and then for the people who read it (`warning` when they may meet something new). A dbt model is an output, so it is judged only for the people who query it. A check that gets stricter on your own data can fail your build, but it does not break them.
 
@@ -33,8 +33,11 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | JS014 | `additionalProperties` becomes `false`, or goes from absent or `true` to a schema | breaking |
 | JS015 | `additionalProperties` loosened | warning |
 | JS016 | schema file removed | breaking |
-| JS017 | `title`, `description`, `examples`, `default`, `$comment`, `deprecated` or `readOnly`/`writeOnly` changed | safe |
-| JS900 | any change inside `allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`, `patternProperties`, `propertyNames`, `contains`, `prefixItems`, `dependent*`, `unevaluated*`, or in a keyword not listed here | unknown |
+| JS017 | `title`, `description`, `examples`, `default`, `$comment`, `deprecated`, `readOnly`/`writeOnly`, `markdownDescription` or any `x-` keyword changed (editors and generators read these, validators do not) | safe |
+| JS018 | `patternProperties`: a pattern kept in both revisions is compared like a property; a pattern added is breaking (data under it is now constrained); a pattern removed is a warning, or breaking when `additionalProperties` is `false` or a schema | as stated |
+| JS019 | `anyOf`: branches only added | warning |
+| JS020 | `anyOf`, `oneOf` or `allOf` where exactly one branch differs and every change inside it is `safe`, or (`anyOf` and `allOf` only) `safe` or `warning` | the class of those changes |
+| JS900 | any other change inside `allOf`, `anyOf` or `oneOf`; a keyword such as `type`, `properties` or `items` that moved from a schema into one of them, or out of it; any change inside `not`, `if`/`then`/`else`, `propertyNames`, `contains`, `prefixItems`, `dependent*`, `unevaluated*`, or in a keyword not listed here | unknown |
 | JS903 | `exclusiveMinimum` or `exclusiveMaximum` written as a boolean (draft 4), when it or its limit changed | unknown |
 | JS901 | a `$ref` that cannot be resolved inside the repository, when its text changed | unknown |
 | JS902 | a file that cannot be parsed | unknown |
@@ -63,7 +66,8 @@ The same rules apply inside `properties`, `items` and a schema-valued `additiona
 | DBT014 | `enabled` set to false | breaking |
 | DBT015 | `access` narrowed (`public` to `protected` or `private`, `protected` to `private`) | breaking |
 | DBT016 | any other test or constraint removed or weakened (`relationships`, `check`, a custom test) | warning |
-| DBT017 | `materialized`, `docs`, `group`, `persist_docs`, indexes, clustering, partitioning or hooks changed; `access` widened; `enabled` set to true | safe |
+| DBT018 | `materialized` changed to `ephemeral` (the table or view is no longer built) | breaking |
+| DBT017 | `materialized` changed to anything else, `docs`, `group`, `persist_docs`, indexes, clustering, partitioning or hooks changed; `access` widened; `enabled` set to true | safe |
 | DBT901 | any other key changed on a model or a column that exists in both revisions | unknown |
 | DBT900 | a model with `versions:` whose `versions` block changed | unknown |
 | DBT902 | YAML that cannot be parsed | unknown |

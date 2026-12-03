@@ -151,6 +151,15 @@ describe('dbt rules', () => {
   it('DBT017 settings that readers do not notice', () => {
     for (const key of ['materialized', 'docs', 'group', 'persist_docs', 'indexes', 'cluster_by', 'partition_by', 'pre-hook', 'post_hook']) expect(both(key, 'a', 'b')).toEqual(twice('DBT017'));
   });
+  it('DBT018 a model that is no longer built', () => {
+    expect(both('materialized', 'table', 'ephemeral')).toEqual(twice('DBT018'));
+    expect(both('materialized', undefined, 'ephemeral')).toEqual(twice('DBT018'));
+    expect(both('materialized', 'ephemeral', 'view')).toEqual(twice('DBT017'));
+    expect(both('materialized', undefined, 'table')).toEqual(twice('DBT017'));
+    // Something the tool does not read decides now, and it can say ephemeral.
+    expect(both('materialized', 'table', undefined)).toEqual(twice('DBT901'));
+    expect(both('materialized', 'table', '{{ var("m") }}')).toEqual(twice('DBT901'));
+  });
   it('DBT901 any other key on a model or a column', () => {
     for (const key of ['deprecation_date', 'unique_key', 'on_schema_change', 'made_up', 'latest_version']) {
       expect(both(key, 'a', 'b')).toEqual(twice('DBT901'));

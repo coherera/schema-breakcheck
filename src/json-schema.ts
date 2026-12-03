@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { change, CLASS_ORDER, RULES, type Change, type RefResolver } from './types.js';
+import { change, CLASS_ORDER, RULES, type Change, type ChangeClass, type RefResolver } from './types.js';
 import { canon, deepEqual, isObj, own, ptr, show, showList, type Obj } from './util.js';
 
 /** Where a schema lives: needed to resolve the `$ref`s inside it, in its own revision. */
@@ -33,9 +33,20 @@ interface Found {
   rule: string;
   pointer: string;
   message: string;
+  /** For the rules whose class depends on the change. */
+  cls?: ChangeClass;
+  /** The rule of a change inside an anyOf or allOf branch, which is reported as JS020. */
+  inner?: string;
 }
 
-const ANNOTATIONS = new Set(['title', 'description', 'examples', 'default', '$comment', 'deprecated', 'readOnly', 'writeOnly']);
+const classOf = (f: Found): ChangeClass => f.cls ?? RULES[f.rule] ?? 'unknown';
+
+const ANNOTATIONS = new Set(['title', 'description', 'examples', 'default', '$comment', 'deprecated', 'readOnly', 'writeOnly', 'markdownDescription']);
+/** Validators ignore these. Kubernetes is the exception: its API server enforces some x-kubernetes- keywords. */
+const isAnnotation = (k: string): boolean => ANNOTATIONS.has(k) || (k.startsWith('x-') && !k.startsWith('x-kubernetes-'));
+const COMBINATORS = ['allOf', 'anyOf', 'oneOf'];
+/** Keywords whose subschemas judge the same value as the schema they stand in. */
+const IN_PLACE = [...COMBINATORS, 'if', 'then', 'else', 'dependentSchemas', 'dependencies'];
 const IDENTITY = new Set(['$schema', '$id', 'id', '$anchor', '$dynamicAnchor', '$recursiveAnchor', '$vocabulary']);
 const DEFS = ['$defs', 'definitions'];
 const SCHEMA_MAPS = new Set(['properties', 'patternProperties', 'dependentSchemas', 'dependencies', ...DEFS]);
@@ -96,6 +107,8 @@ function* subschemas(v: unknown, withDefs: boolean): Generator<unknown> {
 class Side {
   private docs = new Map<string, Doc | undefined>();
   readonly rootDoc: Doc;
+  /** Some schema read so far uses unevaluatedProperties or unevaluatedItems. */
+  unevaluated = false;
   private legacy = false;
 
   constructor(schema: unknown, file: string, private resolver: RefResolver | undefined) {
@@ -130,6 +143,7 @@ class Side {
     while (stack.length > 0) {
       const n = stack.pop() as Node;
       if (!isObj(n.v)) continue;
+      if (Object.hasOwn(n.v, 'unevaluatedProperties') || Object.hasOwn(n.v, 'unevaluatedItems')) this.unevaluated = true;
       if (n.ctx.root === n.v && !doc.ids.has(n.ctx.base)) doc.ids.set(n.ctx.base, n);
       const id = own(n.v, '$id');
       for (const a of [own(n.v, '$anchor'), own(n.v, '$dynamicAnchor'), typeof id === 'string' && id.startsWith('#') ? id.slice(1) : undefined]) {
@@ -200,7 +214,7 @@ function expand(node: Node, seen: Set<unknown> = new Set()): Expanded {
   const to = expand(target, seen);
   const notes: [string, Node][] = [];
   const asserts: [string, Node][] = [];
-  for (const e of kw) (ANNOTATIONS.has(e[0]) || IDENTITY.has(e[0]) ? notes : asserts).push(e);
+  for (const e of kw) (isAnnotation(e[0]) || IDENTITY.has(e[0]) ? notes : asserts).push(e);
   const assertObj = Object.fromEntries(asserts.map(([k, n]) => [k, n.v]));
 
   if (to.kind === 'bad') return to;
@@ -242,6 +256,9 @@ class Differ {
   /** Pairs `same` has settled, so each part of a large schema is walked once and not once per `anyOf`. */
   private equal = new Set<string>();
   private unequal = new Set<string>();
+  /** The same, with annotations left out. */
+  private equalLoose = new Set<string>();
+  private unequalLoose = new Set<string>();
 
   private pair(a: unknown, b: unknown): string {
     const id = (v: unknown): number => {
@@ -265,7 +282,7 @@ class Differ {
     let out = this.compare(o, n);
     this.active.delete(key);
     if (out.length > MAX_FOUND) {
-      const rank = (f: Found): number => CLASS_ORDER.indexOf(RULES[f.rule] ?? 'unknown');
+      const rank = (f: Found): number => CLASS_ORDER.indexOf(classOf(f));
       out = [...out].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_FOUND);
       out.push({ rule: 'JS900', pointer: '', message: `More than ${MAX_FOUND} changes here; the rest are not listed.` });
     }
@@ -281,14 +298,14 @@ class Differ {
     }
     if (a.kind === 'split' || b.kind === 'split') {
       if (this.equals(o, n)) return [];
-      if (a.kind === 'split' && b.kind === 'split') return [...this.diff(a.target, b.target), ...this.diff(a.siblings, b.siblings)];
+      if (a.kind === 'split' && b.kind === 'split') return this.declaredElsewhere(o, [...this.diff(a.target, b.target), ...this.diff(a.siblings, b.siblings)]);
       return [{ rule: 'JS900', pointer: '', message: 'Keywords next to a $ref overlap with the schema it points to, so the change cannot be judged.' }];
     }
     if (a.kind === 'unresolved' || b.kind === 'unresolved') {
       if (a.kind === 'unresolved' && b.kind === 'unresolved') {
         const out = this.keywords(a.kw, b.kw);
         if (a.ref !== b.ref) out.unshift({ rule: 'JS901', pointer: '/$ref', message: `$ref changed from ${show(a.ref)} to ${show(b.ref)}; neither can be resolved inside the repository.` });
-        return out;
+        return this.declaredElsewhere(o, out);
       }
       const [ref, which] = a.kind === 'unresolved' ? [a.ref, 'old'] : [(b as { ref: string }).ref, 'new'];
       return [{ rule: 'JS901', pointer: '/$ref', message: `$ref ${show(ref)} cannot be resolved inside the repository in the ${which} revision, so the two cannot be compared.` }];
@@ -303,16 +320,110 @@ class Differ {
     if (!this.equals({ v: a.ignored ?? {}, ctx: a.ctx }, { v: b.ignored ?? {}, ctx: b.ctx })) {
       out.push({ rule: 'JS900', pointer: '', message: 'Keywords next to a $ref changed. Draft 7 says to ignore them, but some validators apply them.' });
     }
+    return this.declaredElsewhere(o, out);
+  }
+
+  /**
+   * An added optional property is safe because data rarely carries undeclared names. When another schema that judges
+   * the same object (a parent, an allOf branch, a $ref next to it) already declares the name, that reason is gone.
+   */
+  private declaredElsewhere(old: Node, found: Found[]): Found[] {
+    const added = found.filter((f) => (f.inner ?? f.rule) === 'JS002');
+    if (added.length === 0) return found;
+    if (closure([old]).length < 2) return found;
+    const out = [...found];
+    for (const f of added) {
+      if (found.some((x) => x.pointer === f.pointer && classOf(x) === 'unknown') || !isDeclared(old, f.pointer)) continue;
+      out.push({ rule: 'JS900', pointer: f.pointer, message: 'The added property is already declared by another part of the schema that applies to the same object, so data that was valid may now be rejected.' });
+    }
     return out;
   }
 
-  private keywords(a: Keywords, b: Keywords): Found[] {
+  /** anyOf, oneOf and allOf: JS019, JS020, or else JS900. */
+  private combinator(k: string, x: Node | undefined, y: Node | undefined): Found[] | undefined {
+    if (!x || !y || !Array.isArray(x.v) || !Array.isArray(y.v) || x.v.length === 0) return undefined;
+    const branches = (n: Node): Node[] => (n.v as unknown[]).map((v) => ({ v, ctx: n.ctx }));
+    const [a, b] = [branches(x), branches(y)];
+    if (k === 'anyOf' && b.length > a.length) {
+      let next = 0;
+      for (const branch of b) if (next < a.length && this.equals(a[next] as Node, branch)) next++;
+      return next === a.length ? [{ rule: 'JS019', pointer: '', message: `${b.length - a.length} branch(es) added to anyOf; more values are allowed now.` }] : undefined;
+    }
+    if (a.length !== b.length) return undefined;
+    const differ = a.map((_, i) => i).filter((i) => !this.equals(a[i] as Node, b[i] as Node));
+    const [i] = differ;
+    if (i === undefined) return [];
+    if (differ.length > 1) return undefined;
+    const [was, now] = [a[i] as Node, b[i] as Node];
+    // In oneOf a branch that accepts more can make a value match twice, so nothing but annotations may differ.
+    if (k === 'oneOf' && !this.equals(was, now, undefined, true)) return undefined;
+    const found = this.diff(was, now);
+    if (found.some((f) => classOf(f) === 'breaking' || classOf(f) === 'unknown' || (k === 'oneOf' && (f.inner ?? f.rule) !== 'JS017'))) return undefined;
+    return found.map((f) => ({ ...f, rule: 'JS020', inner: f.inner ?? f.rule, cls: classOf(f), pointer: `/${i}${f.pointer}` }));
+  }
+
+  /** Takes out what moved between this schema and its combinators, and reports it as unknown. */
+  private moves(a: Keywords, b: Keywords, add: (rule: string, pointer: string, message: string) => void): [Keywords, Keywords] {
+    const changed = COMBINATORS.filter((k) => (a.has(k) || b.has(k)) && !(a.has(k) && b.has(k) && this.equals(a.get(k) as Node, b.get(k) as Node, k)));
+    if (changed.length === 0) return [a, b];
+    const inside = (m: Keywords): Keywords[] => closure(changed.flatMap((k) => { const n = m.get(k); return n && Array.isArray(n.v) ? (n.v as unknown[]).map((v) => ({ v, ctx: n.ctx })) : []; })).map((e) => e.kw);
+    const [ia, ib] = [inside(a), inside(b)];
+    const [na, nb] = [new Map(a), new Map(b)];
+    /** Gone from one place while more branches have it in the other. */
+    const moved = (inA: boolean, inB: boolean, has: (m: Keywords) => boolean): boolean => {
+      if (inA === inB) return false;
+      const [ca, cb] = [ia.filter(has).length, ib.filter(has).length];
+      return inA ? cb > ca : ca > cb;
+    };
+    const say = (what: string, at: string, into: boolean): void => add('JS900', at, `${what} moved ${into ? 'into' : 'out of'} ${changed.join(', ')}. The tool cannot say whether the result accepts the same data.`);
+    for (const k of new Set([...a.keys(), ...b.keys()])) {
+      if (IN_PLACE.includes(k) || isAnnotation(k) || IDENTITY.has(k)) continue;
+      if (!moved(a.has(k), b.has(k), (m) => m.has(k))) continue;
+      say(k, ptr(k), a.has(k));
+      na.delete(k);
+      nb.delete(k);
+    }
+    const [pa, pb] = [na.get('properties'), nb.get('properties')];
+    if (pa && pb && isObj(pa.v) && isObj(pb.v)) {
+      const [va, vb] = [{ ...pa.v }, { ...pb.v }];
+      for (const name of new Set([...Object.keys(va), ...Object.keys(vb)])) {
+        const inA = Object.hasOwn(va, name);
+        if (!moved(inA, Object.hasOwn(vb, name), (m) => own(m.get('properties')?.v, name) !== undefined)) continue;
+        say(`Property ${show(name)}`, ptr('properties', name), inA);
+        delete va[name];
+        delete vb[name];
+      }
+      na.set('properties', { v: va, ctx: pa.ctx });
+      nb.set('properties', { v: vb, ctx: pb.ctx });
+    }
+    const [ra, rb] = [na.get('required'), nb.get('required')];
+    const [sa, sb] = [names(ra?.v), names(rb?.v)];
+    if (ra && rb && sa && sb) {
+      for (const name of new Set([...sa, ...sb])) {
+        if (!moved(sa.has(name), sb.has(name), (m) => names(m.get('required')?.v)?.has(name) ?? false)) continue;
+        say(`Required name ${show(name)}`, '/required', sa.has(name));
+        sa.delete(name);
+        sb.delete(name);
+      }
+      na.set('required', { v: [...sa], ctx: ra.ctx });
+      nb.set('required', { v: [...sb], ctx: rb.ctx });
+    }
+    return [na, nb];
+  }
+
+  private keywords(allA: Keywords, allB: Keywords): Found[] {
     const out: Found[] = [];
     const add = (rule: string, pointer: string, message: string): void => void out.push({ rule, pointer, message });
     const nest = (at: string, found: Found[]): void => {
       for (const f of found) out.push({ ...f, pointer: at + f.pointer });
     };
     const val = (m: Keywords, k: string): unknown => m.get(k)?.v;
+    const [a, b] = this.moves(allA, allB, add);
+    /** Without this keyword, unevaluatedProperties or unevaluatedItems somewhere above may now judge what it covered. */
+    const uncovered = (at: string, what: string): void => {
+      const sides = [...a.values(), ...b.values()].map((n) => n.ctx.side);
+      if (sides.some((x) => x.unevaluated)) add('JS900', at, `${what} was removed. The schema also uses unevaluatedProperties or unevaluatedItems, which may now reject what it covered.`);
+    };
     const odd = (k: string): void => {
       const [x, y] = [a.get(k), b.get(k)];
       if (!x && !y) return;
@@ -419,6 +530,29 @@ class Differ {
       nest('/additionalProperties', this.diff(a.get('additionalProperties') ?? ANY, b.get('additionalProperties') ?? ANY));
     }
 
+    if (a.has('additionalProperties') && !b.has('additionalProperties') && pa !== 'closed') uncovered('/additionalProperties', 'additionalProperties');
+
+    // patternProperties
+    take('patternProperties');
+    const [qa, qb] = [a.get('patternProperties'), b.get('patternProperties')];
+    const patterns: [string, Node][] = qa && isObj(qa.v) ? Object.entries(qa.v).map(([k, v]) => [k, { v, ctx: qa.ctx }]) : [];
+    if ((qa && !isObj(qa.v)) || (qb && !isObj(qb.v))) odd('patternProperties');
+    else {
+      const later = (qb?.v ?? {}) as Obj;
+      for (const [pattern, was] of patterns) {
+        const at = ptr('patternProperties', pattern);
+        if (Object.hasOwn(later, pattern)) nest(at, this.diff(was, { v: later[pattern], ctx: (qb as Node).ctx }));
+        else {
+          const open = pb === 'open';
+          out.push({ rule: 'JS018', cls: open ? 'warning' : 'breaking', pointer: at, message: `Pattern ${show(pattern)} was removed from patternProperties${open ? '' : '; additionalProperties now applies to the names it covered'}.` });
+          uncovered(at, `Pattern ${show(pattern)}`);
+        }
+      }
+      for (const pattern of Object.keys(later)) {
+        if (!patterns.some(([p]) => p === pattern)) out.push({ rule: 'JS018', cls: 'breaking', pointer: ptr('patternProperties', pattern), message: `Pattern ${show(pattern)} was added to patternProperties; names that match it are now constrained.` });
+      }
+    }
+
     // properties
     take('properties');
     const [oa, ob] = [a.get('properties'), b.get('properties')];
@@ -436,9 +570,14 @@ class Differ {
         const at = ptr('properties', name);
         const node: Node = { v: mb[name], ctx: (ob as Node).ctx };
         // Extra properties had a schema of their own, or the name already had to be present: the value was judged before.
-        const before = pa === 'schema' ? a.get('additionalProperties') : pa === 'open' && ra?.has(name) ? ANY : undefined;
+        const covering = patterns.filter(([p]) => matches(p, name) !== false);
+        const serious = covering.map(([, was]) => this.diff(was, node).filter((f) => classOf(f) === 'breaking' || classOf(f) === 'unknown'));
+        if (covering.some(([p]) => matches(p, name) === undefined)) {
+          if (serious.some((f) => f.length > 0)) add('JS900', at, `Property ${show(name)} was added, and the tool cannot tell whether a pattern in patternProperties already covered it.`);
+        } else if (serious.length > 0 && serious.every((f) => f.length > 0)) nest(at, serious[0] as Found[]);
+        const before = covering.length > 0 ? undefined : pa === 'schema' ? a.get('additionalProperties') : pa === 'open' && ra?.has(name) ? ANY : undefined;
         if (before) nest(at, this.diff(before, node));
-        else if (pa !== 'closed' && expand(node.ctx.side.enter(node.v, node.ctx)).kind === 'false') {
+        else if (covering.length === 0 && pa !== 'closed' && expand(node.ctx.side.enter(node.v, node.ctx)).kind === 'false') {
           add('JS005', at, `Property ${show(name)} was added as \`false\`: it may no longer be sent.`);
           continue;
         }
@@ -450,9 +589,20 @@ class Differ {
     take('items');
     const [ia, ib] = [a.get('items'), b.get('items')];
     if (Array.isArray(ia?.v) || Array.isArray(ib?.v)) odd('items');
-    else if (ia || ib) nest('/items', this.diff(ia ?? ANY, ib ?? ANY));
+    else if (ia || ib) {
+      nest('/items', this.diff(ia ?? ANY, ib ?? ANY));
+      if (!ib) uncovered('/items', 'items');
+    }
 
-    for (const k of ANNOTATIONS) {
+    for (const k of COMBINATORS) {
+      take(k);
+      const found = this.combinator(k, a.get(k), b.get(k));
+      if (found) nest(ptr(k), found);
+      else odd(k);
+    }
+
+    for (const k of new Set([...a.keys(), ...b.keys()])) {
+      if (!isAnnotation(k)) continue;
       take(k);
       if (a.has(k) !== b.has(k) || !deepEqual(val(a, k), val(b, k))) add('JS017', ptr(k), `${k} was ${!a.has(k) ? 'added' : !b.has(k) ? 'removed' : 'changed'}.`);
     }
@@ -464,7 +614,8 @@ class Differ {
    * Deep equality with every `$ref` followed, so a changed definition behind `allOf` is not missed.
    * A loop over the pairs still to compare, not recursion: large schemas link thousands of definitions.
    */
-  private equals(x: Node, y: Node, keyword?: string): boolean {
+  private equals(x: Node, y: Node, keyword?: string, loose = false): boolean {
+    const [equal, unequal] = loose ? [this.equalLoose, this.unequalLoose] : [this.equal, this.unequal];
     const todo: { a: Node; b: Node; parent: string | undefined }[] = [];
     const parents = new Map<string, string | undefined>();
     let current: string | undefined;
@@ -475,27 +626,27 @@ class Differ {
     let ok = keyword === undefined ? later(x, y) : this.sameKeyword(keyword, x, y, later);
     while (ok && todo.length > 0) {
       const next = todo.pop() as (typeof todo)[number];
-      const a = follow(next.a);
-      const b = follow(next.b);
+      const a = follow(next.a, loose);
+      const b = follow(next.b, loose);
       if (!a || !b) {
         ok = a === b;
         current = next.parent;
         continue;
       }
       const key = this.pair(a.v, b.v);
-      if (this.equal.has(key) || parents.has(key)) continue;
+      if (equal.has(key) || parents.has(key)) continue;
       parents.set(key, next.parent);
       current = key;
-      ok = !this.unequal.has(key) && this.sameNode(a, b, later);
+      ok = !unequal.has(key) && this.sameNode(a, b, later, loose);
     }
     // All pairs were compared without a difference, so all of them are equal. Otherwise whatever led to the difference is not.
-    if (ok) for (const key of parents.keys()) this.equal.add(key);
-    else for (let key = current; key !== undefined; key = parents.get(key)) this.unequal.add(key);
+    if (ok) for (const key of parents.keys()) equal.add(key);
+    else for (let key = current; key !== undefined; key = parents.get(key)) unequal.add(key);
     return ok;
   }
 
   /** Compares one level and leaves the subschemas for `later`. */
-  private sameNode(a: Node, b: Node, later: Later): boolean {
+  private sameNode(a: Node, b: Node, later: Later, loose: boolean): boolean {
     const [ra, rb] = [own(a.v, '$ref'), own(b.v, '$ref')];
     if (typeof ra === 'string' || typeof rb === 'string') {
       if (typeof ra !== 'string' || typeof rb !== 'string') return false;
@@ -505,7 +656,7 @@ class Differ {
       else if (ta || tb || ra !== rb) return false;
     } else if (!isObj(a.v) || !isObj(b.v) || !deepEqual(ra, rb)) return deepEqual(a.v, b.v);
     const [va, vb] = [a.v as Obj, b.v as Obj];
-    const [ka, kb] = [besidesRef(va), besidesRef(vb)];
+    const [ka, kb] = [besidesRef(va, loose), besidesRef(vb, loose)];
     return ka.length === kb.length && ka.every((k) => Object.hasOwn(vb, k) && this.sameKeyword(k, { v: va[k], ctx: a.ctx }, { v: vb[k], ctx: b.ctx }, later));
   }
 
@@ -522,13 +673,13 @@ class Differ {
   }
 }
 
-const besidesRef = (o: Obj): string[] => Object.keys(o).filter((k) => k !== '$ref' && !DEFS.includes(k));
+const besidesRef = (o: Obj, loose: boolean): string[] => Object.keys(o).filter((k) => k !== '$ref' && !DEFS.includes(k) && !(loose && isAnnotation(k)));
 
 /** The schema behind a `$ref` that stands alone. Undefined when such `$ref`s only lead back to each other: that means nothing. */
-function follow(node: Node): Node | undefined {
+function follow(node: Node, loose: boolean): Node | undefined {
   const seen = new Set<unknown>();
   let n = node.ctx.side.enter(node.v, node.ctx);
-  while (isObj(n.v) && typeof n.v.$ref === 'string' && besidesRef(n.v).length === 0) {
+  while (isObj(n.v) && typeof n.v.$ref === 'string' && besidesRef(n.v, loose).length === 0) {
     if (seen.has(n.v)) return undefined;
     seen.add(n.v);
     const target = n.ctx.side.resolve(n.v.$ref, n.ctx);
@@ -566,8 +717,106 @@ function openness(node: Node | undefined): 'open' | 'schema' | 'closed' | 'bad' 
   const e = expand(node.ctx.side.enter(node.v, node.ctx));
   if (e.kind === 'false') return 'closed';
   if (e.kind === 'bad') return 'bad';
-  if (e.kind === 'schema' && !e.ignored && [...e.kw.keys()].every((k) => ANNOTATIONS.has(k))) return 'open';
+  if (e.kind === 'schema' && !e.ignored && [...e.kw.keys()].every(isAnnotation)) return 'open';
   return 'schema';
+}
+
+/** Does a property name match a pattern? Undefined when that cannot be said, or not without the risk of a very slow match. */
+function matches(pattern: string, name: string): boolean | undefined {
+  const unbounded = pattern.match(/[*+]|\{\d*,\d*\}/g)?.length ?? 0;
+  if (name.length > 200 || pattern.length > 500 || unbounded > 3 || /\)[*+{]|\\[1-9k]/.test(pattern)) return undefined;
+  try {
+    return new RegExp(pattern, 'u').test(name);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The given schemas and all others that judge the same value with them. */
+function closure(nodes: Node[], skip: Set<unknown> = new Set()): { raw: unknown; kw: Keywords }[] {
+  const out: { raw: unknown; kw: Keywords }[] = [];
+  const seen = new Set<unknown>();
+  const stack = [...nodes];
+  while (stack.length > 0) {
+    const n = stack.pop() as Node;
+    if (!isObj(n.v) || seen.has(n.v) || skip.has(n.v)) continue;
+    seen.add(n.v);
+    const e = expand(n.ctx.side.enter(n.v, n.ctx));
+    if (e.kind === 'split') stack.push(e.target, e.siblings);
+    if (e.kind !== 'schema' && e.kind !== 'unresolved') continue;
+    out.push({ raw: n.v, kw: e.kw });
+    for (const k of IN_PLACE) {
+      const sub = e.kw.get(k);
+      if (!sub) continue;
+      const values: unknown[] = Array.isArray(sub.v) ? (sub.v as unknown[]) : k.startsWith('depend') && isObj(sub.v) ? Object.values(sub.v) : [sub.v];
+      for (const v of values) stack.push({ v, ctx: sub.ctx });
+    }
+  }
+  return out;
+}
+
+/** Is the property at this pointer, which the schema at the pointer itself did not have, declared by another schema for the same object? */
+function isDeclared(root: Node, pointer: string): boolean {
+  const path = pointer.slice(1).split('/').map((p) => p.replaceAll('~1', '/').replaceAll('~0', '~'));
+  const name = path.pop() as string;
+  path.pop();
+  const keywordsOf = (n: Node | undefined): Keywords | undefined => {
+    const e = n && expand(n.ctx.side.enter(n.v, n.ctx));
+    return e && (e.kind === 'schema' || e.kind === 'unresolved') ? e.kw : undefined;
+  };
+  const child = (kw: Keywords | undefined, k: string, key?: string | number): Node | undefined => {
+    const n = kw?.get(k);
+    if (!n) return undefined;
+    const v = key === undefined ? n.v : Array.isArray(n.v) ? (n.v as unknown[])[Number(key)] : own(n.v, String(key));
+    return v === undefined ? undefined : { v, ctx: n.ctx };
+  };
+  const each = (kw: Keywords, k: string): Node[] => {
+    const n = kw.get(k);
+    if (!n) return [];
+    return (Array.isArray(n.v) ? (n.v as unknown[]) : isObj(n.v) ? Object.values(n.v) : []).map((v) => ({ v, ctx: n.ctx }));
+  };
+  let self: Node | undefined = root;
+  let pool: Node[] = [root];
+  const skip = new Set<unknown>();
+  while (path.length > 0) {
+    const k = path.shift() as string;
+    const at = keywordsOf(self);
+    if (COMBINATORS.includes(k)) {
+      const i = Number(path.shift());
+      // A value that only the changed branch accepts does not meet the declarations of its alternatives.
+      if (at && k !== 'allOf') each(at, k).forEach((n, j) => j !== i && isObj(n.v) && skip.add(n.v));
+      self = child(at, k, i);
+      continue;
+    }
+    const key = k === 'properties' || k === 'patternProperties' ? (path.shift() as string) : undefined;
+    const next: Node[] = [];
+    for (const { raw, kw } of closure(pool, skip)) {
+      if (raw === self?.v) continue;
+      if (k === 'items') next.push(...['items', 'additionalItems', 'unevaluatedItems', 'contains'].map((x) => child(kw, x)).filter((n) => n !== undefined), ...each(kw, 'prefixItems'), ...(Array.isArray(kw.get('items')?.v) ? each(kw, 'items') : []));
+      else {
+        const extra = ['additionalProperties', 'unevaluatedProperties'].map((x) => child(kw, x)).filter((n) => n !== undefined);
+        if (k === 'properties') {
+          const same = child(kw, 'properties', key);
+          const patterns = kw.get('patternProperties');
+          if (same) next.push(same);
+          if (patterns && isObj(patterns.v)) for (const [p, v] of Object.entries(patterns.v)) if (matches(p, key as string) !== false) next.push({ v, ctx: patterns.ctx });
+          if (!same) next.push(...extra);
+        } else next.push(...each(kw, 'properties'), ...each(kw, 'patternProperties'), ...extra);
+      }
+    }
+    self = child(at, k, key) ?? (k === 'properties' ? child(at, 'additionalProperties') : undefined);
+    pool = self ? [...next, self] : next;
+  }
+  // A closed schema did not allow the name before, so declaring it only allows more.
+  const here = keywordsOf(self);
+  if (here && openness(here.get('additionalProperties')) === 'closed') return false;
+  return closure(pool, skip).some(({ raw, kw }) => {
+    if (raw === self?.v) return false;
+    if (child(kw, 'properties', name)) return true;
+    const patterns = kw.get('patternProperties');
+    if (patterns && isObj(patterns.v) && Object.entries(patterns.v).some(([p, v]) => matches(p, name) !== false && openness({ v, ctx: patterns.ctx }) !== 'open')) return true;
+    return ['additionalProperties', 'unevaluatedProperties'].some((k) => ['schema', 'bad'].includes(openness(kw.get(k))));
+  });
 }
 
 /** Every schema object that validation can reach from the root, following `$ref`. */
@@ -619,8 +868,15 @@ export function diffSchemas(oldSchema: unknown, newSchema: unknown, opts: Schema
     if (selfContained(oldSchema) && selfContained(newSchema) && deepEqual(oldSchema, newSchema)) return [];
     const old = new Side(oldSchema, opts.oldFile ?? file, opts.resolveOld).rootDoc.root;
     const now = new Side(newSchema, file, opts.resolveNew).rootDoc.root;
-    const differ = new Differ();
-    const found = [...differ.diff(old, now)];
+    const unevaluated = (): boolean => old.ctx.side.unevaluated || now.ctx.side.unevaluated;
+    const before = unevaluated();
+    let differ = new Differ();
+    let found = [...differ.diff(old, now)];
+    if (unevaluated() !== before) {
+      // A file read on the way uses unevaluated*, which matters for what was compared before it was read.
+      differ = new Differ();
+      found = [...differ.diff(old, now)];
+    }
 
     // Definitions nothing in this file uses may still be used from outside it.
     const used = reached(old);
@@ -636,11 +892,11 @@ export function diffSchemas(oldSchema: unknown, newSchema: unknown, opts: Schema
           continue;
         }
         const inside = differ.diff({ v: def, ctx: old.ctx }, { v: next, ctx: now.ctx });
-        if (inside.every((f) => RULES[f.rule] === 'safe')) found.push(...inside.map((f) => ({ ...f, pointer: at + f.pointer })));
+        if (inside.every((f) => classOf(f) === 'safe')) found.push(...inside.map((f) => ({ ...f, pointer: at + f.pointer })));
         else found.push({ rule: 'JS900', pointer: at, message: `Definition ${show(name)} changed. Nothing in this file uses it, but another file might.` });
       }
     }
-    return found.map((f) => change(f.rule, label, f.pointer, f.message));
+    return found.map((f) => ({ ...change(f.rule, label, f.pointer, f.message), class: classOf(f) }));
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
     return [change('JS900', label, '', 'The schema is nested too deeply to compare.')];

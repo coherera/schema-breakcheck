@@ -1,6 +1,6 @@
 /** Most serious first. */
 export const CLASS_ORDER = ['breaking', 'unknown', 'warning', 'safe'];
-/** The class of every rule in docs/RULES.md. A test compares this table with that file. */
+/** The class of every rule in docs/RULES.md with a fixed class. JS018 and JS020 take theirs from the change. A test compares this table with that file. */
 export const RULES = {
     JS001: 'breaking',
     JS002: 'safe',
@@ -19,6 +19,7 @@ export const RULES = {
     JS015: 'warning',
     JS016: 'breaking',
     JS017: 'safe',
+    JS019: 'warning',
     JS900: 'unknown',
     JS901: 'unknown',
     JS902: 'unknown',
@@ -40,6 +41,7 @@ export const RULES = {
     DBT015: 'breaking',
     DBT016: 'warning',
     DBT017: 'safe',
+    DBT018: 'breaking',
     DBT900: 'unknown',
     DBT901: 'unknown',
     DBT902: 'unknown',
