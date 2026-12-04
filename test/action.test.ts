@@ -87,10 +87,39 @@ it('two runs leave one comment, and the last line depends on the result', async 
   const second = await act(r, base, gh.url);
   expect([second.code, second.outputs]).toEqual([0, 'result=safe\nbreaking=0\nwarnings=0\nunknown=0\n']);
   expect(gh.comments).toHaveLength(101);
+  expect(gh.comments[100]?.body).toContain('The changes reported here earlier are gone.');
   expect(gh.comments[100]?.body).toContain('JS002');
   expect(gh.comments[100]?.body).not.toContain('CoreModels');
   expect(gh.comments[100]?.body.trimEnd().endsWith('checked 1 of 1 files')).toBe(true);
   expect(gh.comments[0]?.body).toBe(`${MARKER}\nnot ours`);
+});
+
+it('posts nothing when every change is safe, nothing changed or nothing was found', async () => {
+  const gh = await github();
+  const r = new Repo();
+  const base = r.write('a.schema.json', props('x')).commit();
+  expect((await act(r, base, gh.url)).summary).toContain('checked 1 of 1 files');
+  r.write('a.schema.json', props('x', 'y')).commit();
+  expect((await act(r, base, gh.url)).summary).toContain('JS002');
+  const empty = new Repo();
+  expect((await act(empty, empty.write('a.txt', 'a').commit(), gh.url)).summary).toContain('Nothing was checked.');
+  expect(gh.comments).toEqual([]);
+  // A warning is worth a comment.
+  r.write('a.schema.json', { ...props('x'), title: 'a', format: 'b' }).commit();
+  await act(r, base, gh.url);
+  expect(gh.comments).toHaveLength(1);
+});
+
+it('coremodels-link: false leaves the line out', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', props('x')).commit();
+  r.write('a.schema.json', props()).commit();
+  const gh = await github();
+  await act(r, base, gh.url, { 'INPUT_COREMODELS-LINK': 'false' });
+  expect(gh.comments[0]?.body).toContain('JS001');
+  expect(gh.comments[0]?.body).not.toContain('CoreModels');
+  await act(r, base, gh.url);
+  expect(gh.comments[0]?.body.trimEnd().endsWith('(CoreModels is made by the company behind this tool.)')).toBe(true);
 });
 
 it('a refused comment leaves the result unchanged', async () => {

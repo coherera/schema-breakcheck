@@ -9,7 +9,7 @@ export type Change = {
 /**
  * Returns the parsed JSON document at `path`, or undefined when there is none.
  * `path` is the `$ref` file part already joined to the folder of the file that holds the `$ref`
- * (`fromFile`), for example `schemas/common.json`.
+ * (`fromFile`), for example `schemas/common.json`, or the absolute URL when the `$ref` leads to one.
  */
 export type RefResolver = (path: string, fromFile: string) => unknown;
 export type Summary = {

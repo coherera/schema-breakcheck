@@ -6,6 +6,7 @@ import { delimiter, join, resolve } from 'node:path';
 export class UserError extends Error {
 }
 const DEPTH = 'This is a shallow clone. Fetch the full history: set fetch-depth: 0 on actions/checkout, or run git fetch --unshallow.';
+const PARTIAL = 'This is a partial clone, and the objects it left out are needed. Clone without --filter.';
 export class Git {
     top;
     /** The working directory inside the repository: '' or 'sub/folder/'. */
@@ -35,7 +36,17 @@ export class Git {
             if (err.code === 'ENOENT')
                 throw new UserError(existsSync(this.top) ? 'git was not found on the PATH.' : `No such folder: ${this.top}`);
             const said = err.stderr?.toString('utf8').trim().split('\n').slice(0, 3).join(' ');
-            throw new UserError(`git ${args[0] ?? ''} failed: ${said || err.message}`);
+            throw new UserError(`git ${args[0] ?? ''} failed: ${said || err.message}${this.partial() ? ` ${PARTIAL}` : ''}`);
+        }
+    }
+    /** Was this repository cloned with --filter? Git would then fetch a missing object, which this tool does not let it do. */
+    partial() {
+        try {
+            const keys = execFileSync('git', ['config', '--name-only', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$'], { cwd: this.top, env: this.env, stdio: ['ignore', 'pipe', 'ignore'] });
+            return keys.length > 0;
+        }
+        catch {
+            return false;
         }
     }
     tryRun(args) {
@@ -103,14 +114,34 @@ export class Git {
     treeId(treeish) {
         return this.run(['rev-parse', '--verify', `${treeish}^{tree}`]).toString('utf8').trim();
     }
+    /** Files, symbolic links (mode 120000) and submodules (mode 160000). Sizes are asked for later: git would need every blob for them. */
     tree(treeish) {
         const out = new Map();
-        for (const line of this.run(['ls-tree', '-r', '-l', '-z', '--full-tree', treeish]).toString('utf8').split('\0')) {
-            const m = /^(\d+) blob ([0-9a-f]+) +(\d+)\t(.*)$/s.exec(line);
-            if (m)
-                out.set(m[4], { path: m[4], mode: m[1], oid: m[2], size: Number(m[3]) });
+        for (const line of this.run(['ls-tree', '-r', '-z', '--full-tree', treeish]).toString('utf8').split('\0')) {
+            if (line === '')
+                continue;
+            const m = /^(\d+) (?:blob|commit) ([0-9a-f]+)\t(.*)$/s.exec(line);
+            // A line that is passed over would be a file that is silently not checked.
+            if (!m)
+                throw new UserError(`git ls-tree printed something unexpected: ${JSON.stringify(line)}`);
+            out.set(m[3], { path: m[3], mode: m[1], oid: m[2] });
         }
         return out;
+    }
+    known = new Map();
+    /** Sizes by object id. Stops when an object is not there, whatever the version of git does about it. */
+    sizes(entries) {
+        const todo = [...new Map(entries.filter((e) => !this.known.has(e.oid)).map((e) => [e.oid, e])).values()];
+        if (todo.length > 0) {
+            const lines = this.run(['cat-file', '--batch-check'], todo.map((e) => `${e.oid}\n`).join('')).toString('utf8').split('\n');
+            todo.forEach((e, i) => {
+                const m = /^[0-9a-f]+ blob (\d+)$/.exec(lines[i] ?? '');
+                if (!m)
+                    throw new UserError(`git has no content for ${JSON.stringify(e.path)} (${e.oid}). ${this.partial() ? PARTIAL : 'The repository is not complete, for example because it was a partial clone.'}`);
+                this.known.set(e.oid, Number(m[1]));
+            });
+        }
+        return this.known;
     }
     /** Old path to new path, from git's own rename detection. */
     renames(from, to, pathspecs) {
@@ -132,13 +163,15 @@ export class Git {
     blobs(entries) {
         const out = new Map();
         const todo = [...new Map(entries.map((e) => [e.oid, e])).values()];
+        const sizes = this.sizes(todo);
         for (let next = 0; next < todo.length;) {
             const batch = [];
             for (let bytes = 0; next < todo.length; next++) {
                 const e = todo[next];
-                if (batch.length > 0 && bytes + e.size > 2 ** 26)
+                const size = sizes.get(e.oid);
+                if (batch.length > 0 && bytes + size > 2 ** 26)
                     break;
-                bytes += e.size;
+                bytes += size;
                 batch.push(e);
             }
             const buf = this.run(['cat-file', '--batch'], batch.map((e) => `${e.oid}\n`).join(''));
@@ -147,7 +180,7 @@ export class Git {
                 const eol = buf.indexOf(10, at);
                 const m = /^[0-9a-f]+ blob (\d+)$/.exec(buf.toString('utf8', at, eol));
                 if (!m)
-                    throw new UserError(`git has no content for ${JSON.stringify(e.path)}. A partial clone cannot be checked; clone without --filter.`);
+                    throw new UserError(`git has no content for ${JSON.stringify(e.path)}. ${PARTIAL}`);
                 const start = eol + 1;
                 out.set(e.oid, buf.subarray(start, start + Number(m[1])));
                 at = start + Number(m[1]) + 1;

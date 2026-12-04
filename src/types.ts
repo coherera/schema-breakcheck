@@ -11,7 +11,7 @@ export type Change = {
 /**
  * Returns the parsed JSON document at `path`, or undefined when there is none.
  * `path` is the `$ref` file part already joined to the folder of the file that holds the `$ref`
- * (`fromFile`), for example `schemas/common.json`.
+ * (`fromFile`), for example `schemas/common.json`, or the absolute URL when the `$ref` leads to one.
  */
 export type RefResolver = (path: string, fromFile: string) => unknown;
 
@@ -43,6 +43,7 @@ export const RULES: Readonly<Record<string, ChangeClass>> = {
   JS016: 'breaking',
   JS017: 'safe',
   JS019: 'warning',
+  JS021: 'warning',
   JS900: 'unknown',
   JS901: 'unknown',
   JS902: 'unknown',
@@ -65,6 +66,8 @@ export const RULES: Readonly<Record<string, ChangeClass>> = {
   DBT016: 'warning',
   DBT017: 'safe',
   DBT018: 'breaking',
+  DBT019: 'unknown',
+  DBT020: 'breaking',
   DBT900: 'unknown',
   DBT901: 'unknown',
   DBT902: 'unknown',

@@ -2,7 +2,9 @@
 
 Reports breaking changes in JSON Schema files and dbt property YAML between two git revisions. It runs as a command line tool or as a GitHub Action.
 
-It is for people who review changes to a schema that others depend on: an API or event payload described in JSON Schema, or dbt models that other teams query. It reads files from git and nothing else. There is no account, no key and no telemetry. The only network use is the pull request comment, which only the Action makes.
+It is for people who review changes to a schema that others depend on: an API or event payload described in JSON Schema, or dbt models that other teams query. `check` reads both revisions from git, and takes the new one from your working tree unless you name a commit. `diff` reads two files from disk. There is no account, no key and no telemetry. The only network use is the pull request comment, which only the Action makes.
+
+It is made by ARAMAI, which also makes CoreModels, and it is published under ARAMAI's `coherera` organisation on GitHub.
 
 <!-- demo:start (written by scripts/make-demo.sh, do not edit) -->
 
@@ -36,7 +38,7 @@ breaking JS007  schemas/refund.schema.json /properties/currency/enum
          enum no longer allows "GBP".
 
 Breaking changes found: 3 breaking, 0 unknown, 0 warning, 0 safe.
-checked 3 of 3 files
+checked 4 of 4 files
 $ echo $?
 1
 ```
@@ -44,6 +46,12 @@ $ echo $?
 <!-- demo:end -->
 
 Each change is `breaking`, `warning`, `safe` or `unknown`. `unknown` means the tool cannot decide, and it says so instead of calling the change safe. [docs/RULES.md](docs/RULES.md) lists every rule.
+
+## dbt
+
+**A column dropped from a model without an enforced contract is a warning, not breaking.** Without `contract: {enforced: true}`, the YAML is only documentation: dbt does not hold the model to it, so a column can leave the YAML and stay in the table, or the other way round. The files cannot prove which it was. With an enforced contract, the same change is breaking. Use `--strict` if you want warnings to fail too.
+
+Only a contract stated on the model itself counts. One that is inherited from `dbt_project.yml` is not seen. When `name`, `model-paths`, `vars` or `models` changes in that file, the result is `unknown` and names the changed keys.
 
 ## Command line
 
@@ -71,7 +79,9 @@ Files it looks at, under the current folder:
 
 - `*.schema.json`, and any `.json` file whose top-level `$schema` names json-schema.org
 - `.yml` and `.yaml` files with a top-level `models:`, in or below a folder that has a `dbt_project.yml`
-- nothing inside `node_modules`, `target`, `dbt_packages` or `dist`
+- the `dbt_project.yml` that applies to them
+- any file in the repository that a `$ref` in those schemas leads to, wherever it is
+- otherwise nothing inside `node_modules`, `target`, `dbt_packages` or `dist`
 
 `--schemas '<glob>'` and `--dbt '<glob>'` replace the first and second line. Both can be repeated. Run `schema-breakcheck --help` for the rest.
 
@@ -85,11 +95,15 @@ permissions:
   contents: read
   pull-requests: write # only for the comment
 
+concurrency:
+  group: schema-check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   schema-breakcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the base commit has to be there
       - uses: coherera/schema-breakcheck@v0.1.0
@@ -97,33 +111,35 @@ jobs:
 
 The job fails when something is breaking. When nothing is breaking but a change is `unknown`, the job passes with a warning annotation, and the comment says what could not be judged. The command line tool exits with 2 there.
 
-It writes the result to the job summary and keeps one comment on the pull request up to date. A pull request from a fork has a read-only token, so there the comment is left out and the check result stays the same.
+It always writes the result to the job summary. It posts one comment on the pull request when there is something to look at, and keeps that comment up to date. When every change is safe or nothing changed, it posts none, and a comment from an earlier run is updated to say that the changes are gone. A pull request from a fork has a read-only token, so there the comment is left out and the check result stays the same.
 
 | Input | Default | |
 |---|---|---|
 | `base` | base commit of the pull request | compared through the merge base |
 | `strict` | `false` | fail on warnings and on `unknown` too |
 | `schemas`, `dbt` | the files listed above | globs, one per line |
-| `comment` | `true` | create or update the comment |
+| `comment` | `true` | post and update the comment |
+| `coremodels-link` | `true` | end the comment with the line about CoreModels when something is breaking |
 | `github-token` | `${{ github.token }}` | used for the comment |
 | `working-directory` | `.` | only files under this folder are checked |
 
 Outputs: `result` (`breaking`, `unknown`, `warning`, `safe`, `no-files` or `error`), `breaking`, `warnings` and `unknown` (counts).
 
-When something is breaking, the comment ends with one line that links to CoreModels. This project is made by the company behind CoreModels.
+When something is breaking, the comment ends with one line that links to CoreModels, a product of the company that makes this tool. `coremodels-link: false` turns the line off.
 
 ## What it does not do
 
 - It does not compare data, and it does not connect to a warehouse.
 - It does not read Avro, SQL or OpenAPI.
-- It does not see a dbt contract that is inherited from `dbt_project.yml`. Only a contract stated on the model counts.
+- It does not work out what a dbt model inherits from `dbt_project.yml`.
 - In dbt YAML it looks only at `models:`. Sources, seeds and snapshots are not checked, and neither is a model that has no YAML entry.
 - It does not read SQL. A setting in a `config()` block of a model file is not seen.
-- It does not fetch a remote `$ref`. If the text of one changes, the result is `unknown`.
+- It does not fetch a `$ref` that leads outside the repository, so it does not check what is there. If the text of one changes, the result is `unknown`.
+- It does not check a partial clone (`git clone --filter`) that lacks the files it needs. It stops with exit code 3.
 
 ## How it differs
 
-- **dbt's own contract checks** compare a project with a saved manifest and need dbt installed; this reads only the YAML in git, so it needs less and sees less.
+- **dbt's own contract checks** compare a project with a saved manifest and need dbt installed; this reads only YAML and file names, so it needs less and sees less.
 - **oasdiff** compares OpenAPI documents, which this tool does not read; if your schemas live in an OpenAPI file, use oasdiff.
 
 ## Library
@@ -137,6 +153,6 @@ console.log(summarize(changes).class);
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md) and [MAINTAINERS.md](MAINTAINERS.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 Built by ARAMAI (https://aramai.net)

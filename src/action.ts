@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { exitCode, runCheck } from './check.js';
-import { MARKER, toComment, toMarkdown, toText } from './format.js';
+import { MARKER, toComment, toMarkdown, toText, worthAComment } from './format.js';
 import { UserError } from './git.js';
 
 const env = process.env;
@@ -43,7 +43,8 @@ interface Comment {
   user?: { type?: string; login?: string } | null;
 }
 
-async function comment(event: Event, body: string): Promise<void> {
+/** Updates the comment of an earlier run. Without one, posts a new comment only when `create` is set. */
+async function comment(event: Event, body: string, create: boolean): Promise<void> {
   const token = input('github-token');
   const repo = env.GITHUB_REPOSITORY || event.repository?.full_name;
   const number = event.pull_request?.number;
@@ -79,7 +80,7 @@ async function comment(event: Event, body: string): Promise<void> {
     mine = marked.find((c) => me?.login !== undefined && c.user?.login === me.login);
   }
   if (mine) await call('PATCH', `/repos/${repo}/issues/comments/${mine.id}`, { body });
-  else await call('POST', `/repos/${repo}/issues/${number}/comments`, { body });
+  else if (create) await call('POST', `/repos/${repo}/issues/${number}/comments`, { body });
 }
 
 function output(values: Record<string, string | number>): void {
@@ -90,6 +91,7 @@ async function main(): Promise<number> {
   const event = readEvent();
   const strict = flag('strict', false);
   const wantComment = flag('comment', true);
+  const coremodelsLink = flag('coremodels-link', true);
   const report = runCheck({
     cwd: resolve(env.GITHUB_WORKSPACE || '.', input('working-directory') || '.'),
     base: input('base') || event.pull_request?.base?.sha,
@@ -101,7 +103,7 @@ async function main(): Promise<number> {
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, toMarkdown(report));
   if (wantComment && env.GITHUB_EVENT_NAME === 'pull_request') {
     try {
-      await comment(event, toComment(report));
+      await comment(event, toComment(report, coremodelsLink), worthAComment(report));
     } catch (e) {
       say('notice', `schema-breakcheck could not comment on the pull request (${e instanceof Error ? e.message : String(e)}). A pull request from a fork has a read-only token. The check result is not affected.`);
     }

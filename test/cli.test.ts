@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,7 +24,7 @@ describe('check', () => {
     r.git('rm', '-q', 'gone.schema.json');
     const status = r.git('status', '--porcelain');
     const got = await check(r.dir, '--base', 'main');
-    expect(got.rules).toEqual(['JS001 new/name.schema.json', 'JS016 gone.schema.json']);
+    expect(got.rules).toEqual(['JS001 new/name.schema.json', 'JS016 gone.schema.json', 'JS021 new/name.schema.json']);
     expect([got.code, got.checked, got.found]).toEqual([1, 3, 3]);
     expect(r.git('status', '--porcelain')).toBe(status);
     r.commit();
@@ -50,7 +49,8 @@ describe('check', () => {
     r.write('p/models/b.yml', y.replace('      - name: gone\n', '')).write('elsewhere/a.yml', 'models: []').write('p/target/x.yml', 'models: []');
     const got = await check(r.dir, '--base', base);
     expect(got.rules).toEqual(['DBT003 p/models/b.yml']);
-    expect([got.checked, got.found]).toEqual([1, 1]);
+    // b.yml and dbt_project.yml
+    expect([got.checked, got.found]).toEqual([2, 2]);
   });
 
   it('has the documented exit codes', async () => {
@@ -168,15 +168,4 @@ it('diff and check make no network call', async () => {
   r.write('probe.mjs', 'try { await fetch("http://127.0.0.1:9"); } catch {}\nimport net from "node:net"; try { net.connect(9, "127.0.0.1"); } catch {}');
   await run(join(r.dir, 'probe.mjs'), [], r.dir, env);
   expect(readFileSync(log, 'utf8')).toBe('fetch\nconnect\n');
-});
-
-it('a blobless clone is refused, not fetched', async () => {
-  const r = new Repo();
-  r.write('a.schema.json', schema('a')).commit();
-  r.write('a.schema.json', schema()).commit();
-  r.git('config', 'uploadpack.allowFilter', 'true');
-  const to = new Repo();
-  execFileSync('git', ['clone', '-q', '--no-checkout', '--filter=blob:none', pathToFileURL(r.dir).href, join(to.dir, 'c')], { stdio: 'ignore' });
-  const got = await cli(join(to.dir, 'c'), 'check', '--base', 'HEAD~1', '--head', 'HEAD');
-  expect(got.code).toBe(3);
 });

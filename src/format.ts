@@ -5,7 +5,7 @@ import { clip } from './util.js';
 export const MARKER = '<!-- schema-breakcheck -->';
 export const COMMENT_LIMIT = 60_000;
 export const COREMODELS_LINE =
-  "Meant to make this change? [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) keeps a schema's version history, with review and approval on team plans.";
+  "Meant to make this change? [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) keeps a schema's version history, with review and approval on team plans. (CoreModels is made by the company behind this tool.)";
 
 const hex = (c: string): string => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
 
@@ -99,7 +99,13 @@ export function toMarkdown(r: Report, limit = COMMENT_LIMIT): string {
   return `${[...head, ...body, ...tail].join('\n')}\n`;
 }
 
-export function toComment(r: Report): string {
-  const extra = (r.counts.breaking ?? 0) > 0 ? `\n${COREMODELS_LINE}\n` : '';
+/** Is there anything a reviewer should look at? */
+export function worthAComment(r: Report): boolean {
+  return r.result !== 'safe' && r.result !== 'no-files';
+}
+
+export function toComment(r: Report, coremodelsLink = true): string {
+  if (!worthAComment(r)) return `${MARKER}\nThe changes reported here earlier are gone.\n\n${toMarkdown(r, COMMENT_LIMIT - 200)}`;
+  const extra = coremodelsLink && (r.counts.breaking ?? 0) > 0 ? `\n${COREMODELS_LINE}\n` : '';
   return `${MARKER}\n${toMarkdown(r, COMMENT_LIMIT - MARKER.length - extra.length - 2)}${extra}`;
 }

@@ -20,7 +20,11 @@ inputs:
     description: Globs for dbt property files, one per line, relative to working-directory. Replaces the default search.
     required: false
   comment:
-    description: Create or update one comment on the pull request.
+    description: Keep one comment on the pull request. It is posted when there is something to look at, and updated after that.
+    required: false
+    default: 'true'
+  coremodels-link:
+    description: End the comment with one line about CoreModels, made by the company behind this tool, when something is breaking.
     required: false
     default: 'true'
   github-token:

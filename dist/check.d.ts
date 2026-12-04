@@ -21,7 +21,7 @@ export interface CheckOptions {
 type Parsed = {
     ok: true;
     value: unknown;
-    bigNumbers: string;
+    bigNumbers: string[];
 } | {
     ok: false;
     reason: string;

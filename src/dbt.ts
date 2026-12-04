@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { parseDocument } from 'yaml';
 import { change, type Change } from './types.js';
-import { canon, inSkippedDir, isObj, own, ptr, show, showList, type Obj } from './util.js';
+import { canon, clip, inSkippedDir, isObj, own, ptr, show, showList, type Obj } from './util.js';
 
 export type YamlResult = { ok: true; value: unknown } | { ok: false; reason: string };
 
@@ -43,29 +43,70 @@ interface Side {
   duplicates: Map<string, Model[]>;
   broken: Map<string, string>;
   roots: Set<string>;
-  code: { root: string; stem: string }[];
+  projects: Map<string, { file: string; text: string; value: YamlResult }>;
+  /** Is there a model file with one of these names? Without a root, in any project. */
+  hasFile: (stems: string[], root: string | undefined) => boolean;
 }
 
-/** Folders of a dbt project whose .sql files are not models. */
-const NOT_MODELS = new Set(['analyses', 'analysis', 'tests', 'data-tests', 'macros']);
+/** `model-paths` of a project, with the default and the old name of the setting. */
+function modelPaths(project: unknown): unknown {
+  return own(project, 'model-paths') ?? own(project, 'source-paths') ?? ['models'];
+}
+
+/** Names of the model files of each project: only what lies under its model paths, never any script with the same name. */
+function modelFiles(paths: string[], projects: Side['projects']): Side['hasFile'] {
+  const code = paths.filter((p) => /\.(sql|py)$/i.test(p));
+  const stem = (p: string): string => posix.basename(p).replace(/\.(sql|py)$/i, '');
+  const byRoot = new Map<string, Set<string>>();
+  const owned = new Set<string>();
+  for (const [root, project] of projects) {
+    const stated = project.value.ok ? modelPaths(project.value.value) : undefined;
+    const list = [stated].flat();
+    // Paths that cannot be read as text could be anywhere in the project.
+    const dirs = list.every((d) => typeof d === 'string' && !isJinja(d)) ? (list as string[]) : ['.'];
+    const prefixes = dirs.map((d) => posix.join(root, d, '/')).map((d) => (d === './' ? '' : d));
+    const mine = code.filter((p) => prefixes.some((d) => p.startsWith(d)));
+    byRoot.set(root, new Set(mine.map(stem)));
+    for (const p of code) if (root === '' || p.startsWith(`${root}/`)) owned.add(p);
+  }
+  // Files without a dbt_project.yml above them: the default folder name is all there is to go by.
+  const loose = new Set(code.filter((p) => !owned.has(p) && posix.dirname(p).split('/').includes('models')).map(stem));
+  return (stems, root) => {
+    const sets = root === undefined ? [...byRoot.values(), loose] : [byRoot.get(root) ?? loose];
+    return stems.some((s) => sets.some((set) => set.has(s)));
+  };
+}
+
+/** File names that hold a model: one group for each version, and one when there are no versions. */
+function fileGroups(name: string, def: Obj): Map<string, string[]> {
+  const versions = own(def, 'versions');
+  if (!Array.isArray(versions) || versions.length === 0) return new Map([['', [name]]]);
+  const ids = versions.map((v) => String(own(v, 'v')));
+  const stated = own(def, 'latest_version');
+  const latest = filled(stated) ? String(stated) : [...ids].sort((a, b) => Number(a) - Number(b) || (a < b ? -1 : 1)).pop();
+  return new Map(
+    versions.map((v, i) => {
+      const id = ids[i] as string;
+      const definedIn = own(v, 'defined_in');
+      if (typeof definedIn === 'string') return [id, [definedIn.replace(/\.(sql|py)$/i, '')]];
+      return [id, id === latest ? [`${name}_v${id}`, name] : [`${name}_v${id}`]];
+    }),
+  );
+}
 
 function read(files: Record<string, string>): Side {
   const paths = Object.keys(files).filter((p) => !inSkippedDir(p));
   const dir = (p: string): string => (posix.dirname(p) === '.' ? '' : posix.dirname(p));
-  const roots = new Set(paths.filter(isProjectFile).map(dir));
+  const projects: Side['projects'] = new Map(paths.filter(isProjectFile).map((p) => [dir(p), { file: p, text: files[p] as string, value: parseYaml(files[p] as string) }]));
+  const roots = new Set(projects.keys());
   const rootOf = (p: string): string => {
     for (let d = dir(p); ; d = dir(d)) {
       if (roots.has(d) || d === '' || d === '/') return d;
     }
   };
-  const side: Side = { models: new Map(), duplicates: new Map(), broken: new Map(), roots, code: [] };
+  const side: Side = { models: new Map(), duplicates: new Map(), broken: new Map(), roots, projects, hasFile: modelFiles(paths, projects) };
   for (const path of paths) {
     const root = rootOf(path);
-    if (/\.(sql|py)$/i.test(path)) {
-      const first = path.slice(root === '' ? 0 : root.length + 1).split('/')[0] ?? '';
-      if (!NOT_MODELS.has(first)) side.code.push({ root, stem: posix.basename(path).replace(/\.(sql|py)$/i, '') });
-      continue;
-    }
     if (!isYaml(path) || isProjectFile(path)) continue;
     const y = parseYaml(files[path] as string);
     if (!y.ok) {
@@ -107,6 +148,8 @@ export function diffDbt(oldFiles: Record<string, string>, newFiles: Record<strin
   for (const [p, why] of badNow) out.push(change('DBT902', p, '', `This YAML cannot be read: ${why}.`));
   for (const [p, why] of badOld) out.push(change('DBT902', p, '', `The old revision of this YAML cannot be read: ${why}.`));
 
+  diffProjects(old, now, out);
+
   const matched = new Set<string>();
   for (const [key, was] of old.models) {
     const here = old.roots.size === 0 && now.roots.size === 0 ? true : now.roots.has(was.root);
@@ -119,6 +162,10 @@ export function diffDbt(oldFiles: Record<string, string>, newFiles: Record<strin
     if (nextKey !== undefined) {
       matched.add(nextKey);
       const next = now.models.get(nextKey) as Model;
+      if (fileGone(was, next, old, now)) {
+        out.push(change('DBT001', next.file, ptr('models', was.name), `The .sql or .py file of model ${show(was.name)} was removed. Its YAML is still there.`));
+        continue;
+      }
       const [da, db] = [old.duplicates.get(key), now.duplicates.get(nextKey)];
       if (da || db) {
         if (canon((da ?? [was]).map((m) => m.def)) !== canon((db ?? [next]).map((m) => m.def))) {
@@ -128,14 +175,8 @@ export function diffDbt(oldFiles: Record<string, string>, newFiles: Record<strin
       continue;
     }
     if (now.broken.has(was.file) && newFiles[was.file] !== undefined) continue; // already reported as DBT902
-    const stems = new Set([was.name]);
     const versions = own(was.def, 'versions');
-    for (const v of Array.isArray(versions) ? versions : []) {
-      stems.add(`${was.name}_v${String(own(v, 'v'))}`);
-      const definedIn = own(v, 'defined_in');
-      if (typeof definedIn === 'string') stems.add(definedIn);
-    }
-    const remains = now.code.some((c) => stems.has(c.stem) && (!here || c.root === was.root));
+    const remains = now.hasFile([was.name, ...[...fileGroups(was.name, was.def).values()].flat()], here ? was.root : undefined);
     const at = ptr('models', was.name);
     if (remains) out.push(change('DBT002', was.file, at, `Model ${show(was.name)} is no longer described in YAML; its file is still there.`));
     else out.push(change('DBT001', was.file, at, `Model ${show(was.name)} was removed, and no .sql or .py file with its name remains.`));
@@ -145,6 +186,49 @@ export function diffDbt(oldFiles: Record<string, string>, newFiles: Record<strin
     if (!matched.has(key)) out.push(change('DBT011', m.file, ptr('models', m.name), `Model ${show(m.name)} was added.`));
   }
   return out;
+}
+
+/** The model, or a version of it that is still described, had a file and has none now. */
+function fileGone(was: Model, next: Model, old: Side, now: Side): boolean {
+  const [a, b] = [fileGroups(was.name, was.def), fileGroups(next.name, next.def)];
+  if (a.has('') !== b.has('')) return old.hasFile([...a.values()].flat(), was.root) && !now.hasFile([...b.values()].flat(), next.root);
+  return [...a].some(([id, stems]) => b.has(id) && old.hasFile(stems, was.root) && !now.hasFile([...stems, ...(b.get(id) as string[])], next.root));
+}
+
+/** Where two values differ, as dotted keys. */
+function changedKeys(a: unknown, b: unknown, at: string): string[] {
+  if (canon(a) === canon(b)) return [];
+  if (!isObj(a) || !isObj(b)) return [at];
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => changedKeys(own(a, k), own(b, k), `${at}.${k}`));
+}
+
+/** What in dbt_project.yml can change every model: `name`, `model-paths`, `vars` and `models`. */
+function diffProjects(old: Side, now: Side, out: Change[]): void {
+  const arrived = [...now.projects].filter(([root]) => !old.projects.has(root)).map(([, p]) => p);
+  const left = [...old.projects.keys()].filter((root) => !now.projects.has(root));
+  for (const [root, was] of old.projects) {
+    const next = now.projects.get(root) ?? (arrived.length === 1 && left.length === 1 ? arrived[0] : undefined);
+    if (!next) {
+      // When its models are gone too, they are reported one by one.
+      if ([...now.models.values()].some((m) => root === '' || m.file.startsWith(`${root}/`))) out.push(change('DBT019', was.file, '', 'dbt_project.yml was removed, and models it applied to are still there.'));
+      continue;
+    }
+    if (was.text === next.text) continue;
+    if (!was.value.ok || !next.value.ok) {
+      out.push(change('DBT902', next.file, '', `dbt_project.yml cannot be read in the ${next.value.ok ? 'old' : 'new'} revision.`));
+      continue;
+    }
+    const [a, b] = [was.value.value, next.value.value];
+    const keys = [
+      ...changedKeys(own(a, 'name'), own(b, 'name'), 'name'),
+      ...changedKeys(modelPaths(a), modelPaths(b), 'model-paths'),
+      ...changedKeys(own(a, 'vars'), own(b, 'vars'), 'vars'),
+      ...changedKeys(own(a, 'models'), own(b, 'models'), 'models'),
+    ];
+    if (keys.length === 0) continue;
+    const named = keys.slice(0, 20).map((k) => clip(k, 100)).join(', ');
+    out.push(change('DBT019', next.file, '', `Changed for all models it applies to: ${named}${keys.length > 20 ? ` and ${keys.length - 20} more` : ''}. The tool does not work out which models that reaches.`));
+  }
 }
 
 type Contract = 'on' | 'off' | 'absent';
@@ -270,9 +354,22 @@ function diffSettings(was: Obj, now: Obj, what: string, model: string | undefine
     } else if (key === 'materialized' && (!y || isJinja(y.value))) {
       // dbt_project.yml or an expression decides now, and either can say ephemeral.
       unknown();
+    } else if (key === 'group' && [a, b].some((m) => m.has('access') && !ACCESS.includes(String(m.get('access')?.value).toLowerCase()))) {
+      unknown();
+    } else if (key === 'group' && [a, b].every((m) => String(m.get('access')?.value).toLowerCase() === 'private')) {
+      add('DBT020', where, `${went}. The model is private, so the models of its old group can no longer use it.`);
     } else if (HARMLESS.has(key)) add('DBT017', where, `${went}.`);
     else unknown();
   }
+}
+
+/** Names that mean the same type wherever an adapter knows both. */
+const TYPE_NAMES: Record<string, string> = { int: 'integer', bool: 'boolean', decimal: 'numeric' };
+
+function sameType(stated: string): string {
+  const t = stated.trim().replace(/\s+/g, ' ').replace(/ ?([(),]) ?/g, '$1').toLowerCase();
+  const m = /^([a-z]+)(\([\d,]*\))?$/.exec(t);
+  return m && Object.hasOwn(TYPE_NAMES, m[1] as string) ? `${TYPE_NAMES[m[1] as string]}${m[2] ?? ''}` : t;
 }
 
 function diffModel(was: Model, now: Model, out: Change[]): void {
@@ -317,7 +414,7 @@ function diffModel(was: Model, now: Model, out: Change[]): void {
       continue;
     }
     const stated = (c: Obj): string => (filled(own(c, 'data_type')) ? (typeof own(c, 'data_type') === 'object' ? canon(own(c, 'data_type')) : String(own(c, 'data_type'))) : '');
-    const type = (c: Obj): string => stated(c).trim().replace(/\s+/g, ' ').toLowerCase();
+    const type = (c: Obj): string => sameType(stated(c));
     const [x, y] = [type(a), type(b)];
     if (x !== y) {
       const text = `data_type of column ${show(name)} in model ${model} went from ${x ? show(stated(a)) : 'not stated'} to ${y ? show(stated(b)) : 'not stated'}`;

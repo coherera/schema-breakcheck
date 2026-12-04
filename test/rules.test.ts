@@ -13,6 +13,6 @@ it('the rules in the code are the rules in docs/RULES.md, with the same class', 
 it('only JS018 and JS020 take their class from the change', () => expect(ids.filter((id) => !(id in RULES))).toEqual(['JS018', 'JS020']));
 
 it('every rule has a test', () => {
-  const tests = ['json-schema', 'dbt', 'cli'].map((f) => readFileSync(join(ROOT, `test/${f}.test.ts`), 'utf8')).join('\n');
+  const tests = ['json-schema', 'dbt', 'cli', 'review'].map((f) => readFileSync(join(ROOT, `test/${f}.test.ts`), 'utf8')).join('\n');
   expect(ids.filter((id) => !tests.includes(id))).toEqual([]);
 });

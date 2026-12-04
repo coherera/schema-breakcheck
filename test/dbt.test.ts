@@ -46,6 +46,8 @@ describe('dbt rules', () => {
     expect(brief(loose)).toEqual(['DBT006 /models/m/columns/id/data_type']);
     expect(loose[0]?.message).toContain('contract: not stated here');
     expect(brief(one(a, col({ data_type: 'INT' })))).toEqual(['DBT011 /models/m/columns/id/data_type']);
+    for (const [x, y] of [['int', 'integer'], ['BOOL', 'boolean'], ['decimal(10, 2)', 'numeric(10,2)']]) expect(brief(one({ ...on, ...col({ data_type: x }) }, { ...on, ...col({ data_type: y }) }))).toEqual(['DBT011 /models/m/columns/id/data_type']);
+    for (const [x, y] of [['int', 'bigint'], ['decimal(10,2)', 'numeric(10,3)'], ['text', 'varchar'], ['array<int>', 'array<integer>']]) expect(brief(one({ ...on, ...col({ data_type: x }) }, { ...on, ...col({ data_type: y }) }))).toEqual(['DBT005 /models/m/columns/id/data_type']);
     expect(brief(one(a, col()))).toEqual(['DBT006 /models/m/columns/id/data_type']);
   });
   it('DBT007 contract turned off', () => {

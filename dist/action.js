@@ -7264,7 +7264,7 @@ var require_public_api = __commonJS({
         return docs2;
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
-    function parseDocument2(source, options = {}) {
+    function parseDocument3(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options);
@@ -7290,7 +7290,7 @@ var require_public_api = __commonJS({
       } else if (options === void 0 && reviver && typeof reviver === "object") {
         options = reviver;
       }
-      const doc = parseDocument2(src, options);
+      const doc = parseDocument3(src, options);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log.warn(doc.options.logLevel, warning));
@@ -7326,7 +7326,7 @@ var require_public_api = __commonJS({
     }
     exports.parse = parse;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument2;
+    exports.parseDocument = parseDocument3;
     exports.stringify = stringify;
   }
 });
@@ -7388,7 +7388,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { resolve as resolve3 } from "node:path";
 
 // src/check.ts
-import { posix as posix3, resolve as resolve2, sep } from "node:path";
+var import_yaml2 = __toESM(require_dist(), 1);
+import { isAbsolute, posix as posix3, resolve as resolve2, sep } from "node:path";
 
 // src/dbt.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -7415,6 +7416,7 @@ var RULES = {
   JS016: "breaking",
   JS017: "safe",
   JS019: "warning",
+  JS021: "warning",
   JS900: "unknown",
   JS901: "unknown",
   JS902: "unknown",
@@ -7437,6 +7439,8 @@ var RULES = {
   DBT016: "warning",
   DBT017: "safe",
   DBT018: "breaking",
+  DBT019: "unknown",
+  DBT020: "breaking",
   DBT900: "unknown",
   DBT901: "unknown",
   DBT902: "unknown"
@@ -7540,24 +7544,57 @@ function describesModels(text) {
   const y = parseYaml(text);
   return y.ok ? own(y.value, "models") !== void 0 : /^\s*(["']?)models\1\s*:/m.test(text);
 }
-var NOT_MODELS = /* @__PURE__ */ new Set(["analyses", "analysis", "tests", "data-tests", "macros"]);
+function modelPaths(project) {
+  return own(project, "model-paths") ?? own(project, "source-paths") ?? ["models"];
+}
+function modelFiles(paths, projects) {
+  const code2 = paths.filter((p) => /\.(sql|py)$/i.test(p));
+  const stem = (p) => posix.basename(p).replace(/\.(sql|py)$/i, "");
+  const byRoot = /* @__PURE__ */ new Map();
+  const owned = /* @__PURE__ */ new Set();
+  for (const [root, project] of projects) {
+    const stated = project.value.ok ? modelPaths(project.value.value) : void 0;
+    const list = [stated].flat();
+    const dirs = list.every((d) => typeof d === "string" && !isJinja(d)) ? list : ["."];
+    const prefixes = dirs.map((d) => posix.join(root, d, "/")).map((d) => d === "./" ? "" : d);
+    const mine = code2.filter((p) => prefixes.some((d) => p.startsWith(d)));
+    byRoot.set(root, new Set(mine.map(stem)));
+    for (const p of code2) if (root === "" || p.startsWith(`${root}/`)) owned.add(p);
+  }
+  const loose = new Set(code2.filter((p) => !owned.has(p) && posix.dirname(p).split("/").includes("models")).map(stem));
+  return (stems, root) => {
+    const sets = root === void 0 ? [...byRoot.values(), loose] : [byRoot.get(root) ?? loose];
+    return stems.some((s) => sets.some((set) => set.has(s)));
+  };
+}
+function fileGroups(name, def) {
+  const versions = own(def, "versions");
+  if (!Array.isArray(versions) || versions.length === 0) return /* @__PURE__ */ new Map([["", [name]]]);
+  const ids = versions.map((v) => String(own(v, "v")));
+  const stated = own(def, "latest_version");
+  const latest = filled(stated) ? String(stated) : [...ids].sort((a, b) => Number(a) - Number(b) || (a < b ? -1 : 1)).pop();
+  return new Map(
+    versions.map((v, i) => {
+      const id = ids[i];
+      const definedIn = own(v, "defined_in");
+      if (typeof definedIn === "string") return [id, [definedIn.replace(/\.(sql|py)$/i, "")]];
+      return [id, id === latest ? [`${name}_v${id}`, name] : [`${name}_v${id}`]];
+    })
+  );
+}
 function read(files) {
   const paths = Object.keys(files).filter((p) => !inSkippedDir(p));
   const dir = (p) => posix.dirname(p) === "." ? "" : posix.dirname(p);
-  const roots = new Set(paths.filter(isProjectFile).map(dir));
+  const projects = new Map(paths.filter(isProjectFile).map((p) => [dir(p), { file: p, text: files[p], value: parseYaml(files[p]) }]));
+  const roots = new Set(projects.keys());
   const rootOf = (p) => {
     for (let d = dir(p); ; d = dir(d)) {
       if (roots.has(d) || d === "" || d === "/") return d;
     }
   };
-  const side = { models: /* @__PURE__ */ new Map(), duplicates: /* @__PURE__ */ new Map(), broken: /* @__PURE__ */ new Map(), roots, code: [] };
+  const side = { models: /* @__PURE__ */ new Map(), duplicates: /* @__PURE__ */ new Map(), broken: /* @__PURE__ */ new Map(), roots, projects, hasFile: modelFiles(paths, projects) };
   for (const path of paths) {
     const root = rootOf(path);
-    if (/\.(sql|py)$/i.test(path)) {
-      const first = path.slice(root === "" ? 0 : root.length + 1).split("/")[0] ?? "";
-      if (!NOT_MODELS.has(first)) side.code.push({ root, stem: posix.basename(path).replace(/\.(sql|py)$/i, "") });
-      continue;
-    }
     if (!isYaml(path) || isProjectFile(path)) continue;
     const y = parseYaml(files[path]);
     if (!y.ok) {
@@ -7595,6 +7632,7 @@ function diffDbt(oldFiles, newFiles) {
   const badOld = [...old.broken].filter(([p]) => !newTexts.has(oldFiles[p]) && !now.broken.has(p));
   for (const [p, why] of badNow) out.push(change("DBT902", p, "", `This YAML cannot be read: ${why}.`));
   for (const [p, why] of badOld) out.push(change("DBT902", p, "", `The old revision of this YAML cannot be read: ${why}.`));
+  diffProjects(old, now, out);
   const matched = /* @__PURE__ */ new Set();
   for (const [key, was] of old.models) {
     const here = old.roots.size === 0 && now.roots.size === 0 ? true : now.roots.has(was.root);
@@ -7606,6 +7644,10 @@ function diffDbt(oldFiles, newFiles) {
     if (nextKey !== void 0) {
       matched.add(nextKey);
       const next = now.models.get(nextKey);
+      if (fileGone(was, next, old, now)) {
+        out.push(change("DBT001", next.file, ptr("models", was.name), `The .sql or .py file of model ${show(was.name)} was removed. Its YAML is still there.`));
+        continue;
+      }
       const [da, db] = [old.duplicates.get(key), now.duplicates.get(nextKey)];
       if (da || db) {
         if (canon((da ?? [was]).map((m) => m.def)) !== canon((db ?? [next]).map((m) => m.def))) {
@@ -7615,14 +7657,8 @@ function diffDbt(oldFiles, newFiles) {
       continue;
     }
     if (now.broken.has(was.file) && newFiles[was.file] !== void 0) continue;
-    const stems = /* @__PURE__ */ new Set([was.name]);
     const versions = own(was.def, "versions");
-    for (const v of Array.isArray(versions) ? versions : []) {
-      stems.add(`${was.name}_v${String(own(v, "v"))}`);
-      const definedIn = own(v, "defined_in");
-      if (typeof definedIn === "string") stems.add(definedIn);
-    }
-    const remains = now.code.some((c) => stems.has(c.stem) && (!here || c.root === was.root));
+    const remains = now.hasFile([was.name, ...[...fileGroups(was.name, was.def).values()].flat()], here ? was.root : void 0);
     const at = ptr("models", was.name);
     if (remains) out.push(change("DBT002", was.file, at, `Model ${show(was.name)} is no longer described in YAML; its file is still there.`));
     else out.push(change("DBT001", was.file, at, `Model ${show(was.name)} was removed, and no .sql or .py file with its name remains.`));
@@ -7632,6 +7668,42 @@ function diffDbt(oldFiles, newFiles) {
     if (!matched.has(key)) out.push(change("DBT011", m.file, ptr("models", m.name), `Model ${show(m.name)} was added.`));
   }
   return out;
+}
+function fileGone(was, next, old, now) {
+  const [a, b] = [fileGroups(was.name, was.def), fileGroups(next.name, next.def)];
+  if (a.has("") !== b.has("")) return old.hasFile([...a.values()].flat(), was.root) && !now.hasFile([...b.values()].flat(), next.root);
+  return [...a].some(([id, stems]) => b.has(id) && old.hasFile(stems, was.root) && !now.hasFile([...stems, ...b.get(id)], next.root));
+}
+function changedKeys(a, b, at) {
+  if (canon(a) === canon(b)) return [];
+  if (!isObj(a) || !isObj(b)) return [at];
+  return [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => changedKeys(own(a, k), own(b, k), `${at}.${k}`));
+}
+function diffProjects(old, now, out) {
+  const arrived = [...now.projects].filter(([root]) => !old.projects.has(root)).map(([, p]) => p);
+  const left = [...old.projects.keys()].filter((root) => !now.projects.has(root));
+  for (const [root, was] of old.projects) {
+    const next = now.projects.get(root) ?? (arrived.length === 1 && left.length === 1 ? arrived[0] : void 0);
+    if (!next) {
+      if ([...now.models.values()].some((m) => root === "" || m.file.startsWith(`${root}/`))) out.push(change("DBT019", was.file, "", "dbt_project.yml was removed, and models it applied to are still there."));
+      continue;
+    }
+    if (was.text === next.text) continue;
+    if (!was.value.ok || !next.value.ok) {
+      out.push(change("DBT902", next.file, "", `dbt_project.yml cannot be read in the ${next.value.ok ? "old" : "new"} revision.`));
+      continue;
+    }
+    const [a, b] = [was.value.value, next.value.value];
+    const keys = [
+      ...changedKeys(own(a, "name"), own(b, "name"), "name"),
+      ...changedKeys(modelPaths(a), modelPaths(b), "model-paths"),
+      ...changedKeys(own(a, "vars"), own(b, "vars"), "vars"),
+      ...changedKeys(own(a, "models"), own(b, "models"), "models")
+    ];
+    if (keys.length === 0) continue;
+    const named = keys.slice(0, 20).map((k) => clip(k, 100)).join(", ");
+    out.push(change("DBT019", next.file, "", `Changed for all models it applies to: ${named}${keys.length > 20 ? ` and ${keys.length - 20} more` : ""}. The tool does not work out which models that reaches.`));
+  }
 }
 function contractValue(def) {
   for (const c of [own(own(def, "config"), "contract"), own(def, "contract")]) {
@@ -7742,9 +7814,19 @@ function diffSettings(was, now, what, model, handled, at, add) {
       add("DBT018", where, `${went}, so its table or view is no longer built.`);
     } else if (key === "materialized" && (!y || isJinja(y.value))) {
       unknown();
+    } else if (key === "group" && [a, b].some((m) => m.has("access") && !ACCESS.includes(String(m.get("access")?.value).toLowerCase()))) {
+      unknown();
+    } else if (key === "group" && [a, b].every((m) => String(m.get("access")?.value).toLowerCase() === "private")) {
+      add("DBT020", where, `${went}. The model is private, so the models of its old group can no longer use it.`);
     } else if (HARMLESS.has(key)) add("DBT017", where, `${went}.`);
     else unknown();
   }
+}
+var TYPE_NAMES = { int: "integer", bool: "boolean", decimal: "numeric" };
+function sameType(stated) {
+  const t = stated.trim().replace(/\s+/g, " ").replace(/ ?([(),]) ?/g, "$1").toLowerCase();
+  const m = /^([a-z]+)(\([\d,]*\))?$/.exec(t);
+  return m && Object.hasOwn(TYPE_NAMES, m[1]) ? `${TYPE_NAMES[m[1]]}${m[2] ?? ""}` : t;
 }
 function diffModel(was, now, out) {
   const at = ptr("models", now.name);
@@ -7784,7 +7866,7 @@ function diffModel(was, now, out) {
       continue;
     }
     const stated = (c) => filled(own(c, "data_type")) ? typeof own(c, "data_type") === "object" ? canon(own(c, "data_type")) : String(own(c, "data_type")) : "";
-    const type = (c) => stated(c).trim().replace(/\s+/g, " ").toLowerCase();
+    const type = (c) => sameType(stated(c));
     const [x, y] = [type(a), type(b)];
     if (x !== y) {
       const text = `data_type of column ${show(name)} in model ${model} went from ${x ? show(stated(a)) : "not stated"} to ${y ? show(stated(b)) : "not stated"}`;
@@ -7949,6 +8031,7 @@ import { delimiter, join, resolve } from "node:path";
 var UserError = class extends Error {
 };
 var DEPTH = "This is a shallow clone. Fetch the full history: set fetch-depth: 0 on actions/checkout, or run git fetch --unshallow.";
+var PARTIAL = "This is a partial clone, and the objects it left out are needed. Clone without --filter.";
 var Git = class {
   top;
   /** The working directory inside the repository: '' or 'sub/folder/'. */
@@ -7976,7 +8059,16 @@ var Git = class {
       const err = e;
       if (err.code === "ENOENT") throw new UserError(existsSync(this.top) ? "git was not found on the PATH." : `No such folder: ${this.top}`);
       const said = err.stderr?.toString("utf8").trim().split("\n").slice(0, 3).join(" ");
-      throw new UserError(`git ${args[0] ?? ""} failed: ${said || err.message}`);
+      throw new UserError(`git ${args[0] ?? ""} failed: ${said || err.message}${this.partial() ? ` ${PARTIAL}` : ""}`);
+    }
+  }
+  /** Was this repository cloned with --filter? Git would then fetch a missing object, which this tool does not let it do. */
+  partial() {
+    try {
+      const keys = execFileSync("git", ["config", "--name-only", "--get-regexp", "^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$"], { cwd: this.top, env: this.env, stdio: ["ignore", "pipe", "ignore"] });
+      return keys.length > 0;
+    } catch {
+      return false;
     }
   }
   tryRun(args) {
@@ -8035,13 +8127,31 @@ var Git = class {
   treeId(treeish) {
     return this.run(["rev-parse", "--verify", `${treeish}^{tree}`]).toString("utf8").trim();
   }
+  /** Files, symbolic links (mode 120000) and submodules (mode 160000). Sizes are asked for later: git would need every blob for them. */
   tree(treeish) {
     const out = /* @__PURE__ */ new Map();
-    for (const line of this.run(["ls-tree", "-r", "-l", "-z", "--full-tree", treeish]).toString("utf8").split("\0")) {
-      const m = /^(\d+) blob ([0-9a-f]+) +(\d+)\t(.*)$/s.exec(line);
-      if (m) out.set(m[4], { path: m[4], mode: m[1], oid: m[2], size: Number(m[3]) });
+    for (const line of this.run(["ls-tree", "-r", "-z", "--full-tree", treeish]).toString("utf8").split("\0")) {
+      if (line === "") continue;
+      const m = /^(\d+) (?:blob|commit) ([0-9a-f]+)\t(.*)$/s.exec(line);
+      if (!m) throw new UserError(`git ls-tree printed something unexpected: ${JSON.stringify(line)}`);
+      out.set(m[3], { path: m[3], mode: m[1], oid: m[2] });
     }
     return out;
+  }
+  known = /* @__PURE__ */ new Map();
+  /** Sizes by object id. Stops when an object is not there, whatever the version of git does about it. */
+  sizes(entries) {
+    const todo = [...new Map(entries.filter((e) => !this.known.has(e.oid)).map((e) => [e.oid, e])).values()];
+    if (todo.length > 0) {
+      const lines2 = this.run(["cat-file", "--batch-check"], todo.map((e) => `${e.oid}
+`).join("")).toString("utf8").split("\n");
+      todo.forEach((e, i) => {
+        const m = /^[0-9a-f]+ blob (\d+)$/.exec(lines2[i] ?? "");
+        if (!m) throw new UserError(`git has no content for ${JSON.stringify(e.path)} (${e.oid}). ${this.partial() ? PARTIAL : "The repository is not complete, for example because it was a partial clone."}`);
+        this.known.set(e.oid, Number(m[1]));
+      });
+    }
+    return this.known;
   }
   /** Old path to new path, from git's own rename detection. */
   renames(from, to, pathspecs) {
@@ -8060,12 +8170,14 @@ var Git = class {
   blobs(entries) {
     const out = /* @__PURE__ */ new Map();
     const todo = [...new Map(entries.map((e) => [e.oid, e])).values()];
+    const sizes = this.sizes(todo);
     for (let next = 0; next < todo.length; ) {
       const batch = [];
       for (let bytes = 0; next < todo.length; next++) {
         const e = todo[next];
-        if (batch.length > 0 && bytes + e.size > 2 ** 26) break;
-        bytes += e.size;
+        const size = sizes.get(e.oid);
+        if (batch.length > 0 && bytes + size > 2 ** 26) break;
+        bytes += size;
         batch.push(e);
       }
       const buf = this.run(["cat-file", "--batch"], batch.map((e) => `${e.oid}
@@ -8074,7 +8186,7 @@ var Git = class {
       for (const e of batch) {
         const eol = buf.indexOf(10, at);
         const m = /^[0-9a-f]+ blob (\d+)$/.exec(buf.toString("utf8", at, eol));
-        if (!m) throw new UserError(`git has no content for ${JSON.stringify(e.path)}. A partial clone cannot be checked; clone without --filter.`);
+        if (!m) throw new UserError(`git has no content for ${JSON.stringify(e.path)}. ${PARTIAL}`);
         const start = eol + 1;
         out.set(e.oid, buf.subarray(start, start + Number(m[1])));
         at = start + Number(m[1]) + 1;
@@ -8140,6 +8252,8 @@ function resolveUri(ref, base) {
     return `${base}\0${ref}`;
   }
 }
+var isUrl = (s) => /^[a-z][a-z0-9+.-]*:/i.test(s);
+var keyOf = (file) => isUrl(file) ? file : posix2.normalize(file);
 function decode(s) {
   try {
     return decodeURIComponent(s);
@@ -8157,13 +8271,13 @@ function* subschemas(v, withDefs) {
   }
 }
 var Side = class {
-  constructor(schema, file, resolver) {
-    this.resolver = resolver;
+  constructor(schema, file, finder) {
+    this.finder = finder;
     this.legacy = /draft-0[3-7]/.test(String(own(schema, "$schema") ?? ""));
     this.rootDoc = this.index(schema, file);
-    this.docs.set(posix2.normalize(file), this.rootDoc);
+    this.docs.set(keyOf(file), this.rootDoc);
   }
-  resolver;
+  finder;
   docs = /* @__PURE__ */ new Map();
   rootDoc;
   /** Some schema read so far uses unevaluatedProperties or unevaluatedItems. */
@@ -8182,6 +8296,7 @@ var Side = class {
     return { v, ctx: next };
   }
   fileBase(file) {
+    if (isUrl(file)) return file;
     return `repo:///${file.split("/").map(encodeURIComponent).join("/")}`;
   }
   index(schema, file) {
@@ -8207,7 +8322,7 @@ var Side = class {
     if (this.docs.has(path)) return this.docs.get(path);
     let value;
     try {
-      value = this.resolver?.(path, from);
+      value = this.finder.resolve?.(path, from);
     } catch {
       value = void 0;
     }
@@ -8215,19 +8330,40 @@ var Side = class {
     this.docs.set(path, doc);
     return doc;
   }
+  /** Where the target of a `$ref` may be: the file with that `$id`, the path next to this file, or the path from the top of the repository. */
+  places(path, uri, ctx) {
+    const out = [this.finder.find?.(uri), this.relative(path, ctx)];
+    if (uri.startsWith("repo:///")) out.push(decode(uri.slice("repo:///".length)));
+    else if (!this.finder.find && isUrl(uri)) out.push(uri);
+    return [...new Set(out.filter((p) => p !== void 0 && p !== ""))];
+  }
+  relative(path, ctx) {
+    if (isUrl(path) || path.startsWith("/") || isUrl(ctx.file)) return void 0;
+    const file = posix2.normalize(posix2.join(posix2.dirname(ctx.file), decode(path)));
+    return file === ".." || file.startsWith("../") ? void 0 : file;
+  }
+  /** Differs between the revisions when an unreadable target in the repository changed. Empty for an external one. */
+  stamp(ref, ctx) {
+    const path = ref.replace(/#.*$/s, "");
+    if (path === "") return "";
+    const uri = resolveUri(path, ctx.base);
+    return this.finder.stamp?.(uri, this.relative(path, ctx) ?? (uri.startsWith("repo:///") ? decode(uri.slice("repo:///".length)) : void 0)) ?? "";
+  }
   resolve(ref, ctx) {
     const hash = ref.indexOf("#");
     const path = hash < 0 ? ref : ref.slice(0, hash);
     const fragment = decode(hash < 0 ? "" : ref.slice(hash + 1));
-    let doc = this.docs.get(posix2.normalize(ctx.file));
+    let doc = this.docs.get(keyOf(ctx.file));
     let at = { v: ctx.root, ctx };
     if (path !== "") {
-      at = doc?.ids.get(resolveUri(path, ctx.base));
-      if (!at && !/^[a-z][a-z0-9+.-]*:/i.test(path) && !path.startsWith("/")) {
-        const file = posix2.normalize(posix2.join(posix2.dirname(ctx.file), decode(path)));
-        if (file === ".." || file.startsWith("../")) return void 0;
-        doc = this.load(file, ctx.file);
-        at = doc?.root;
+      const uri = resolveUri(path, ctx.base);
+      at = doc?.ids.get(uri);
+      if (!at) {
+        for (const file of this.places(path, uri, ctx)) {
+          doc = this.load(file, ctx.file);
+          at = doc?.ids.get(uri) ?? doc?.root;
+          if (at) break;
+        }
       }
     }
     if (!at || fragment === "") return at;
@@ -8254,7 +8390,7 @@ function expand(node, seen = /* @__PURE__ */ new Set()) {
   const kw = new Map(entries.map(([k, sub]) => [k, { v: sub, ctx }]));
   if (typeof ref !== "string") return { kind: "schema", kw, ctx };
   const target = ctx.side.resolve(ref, ctx);
-  if (!target || seen.has(v)) return { kind: "unresolved", ref, kw };
+  if (!target || seen.has(v)) return { kind: "unresolved", ref, stamp: target ? "" : ctx.side.stamp(ref, ctx), kw };
   seen.add(v);
   const to = expand(target, seen);
   const notes = [];
@@ -8270,7 +8406,7 @@ function expand(node, seen = /* @__PURE__ */ new Set()) {
   const merged = new Map([...to.kw].filter(([k]) => !IDENTITY.has(k)));
   for (const [k, n] of notes) merged.set(k, n);
   if (!ctx.legacy || to.kind === "unresolved") for (const [k, n] of asserts) merged.set(k, n);
-  if (to.kind === "unresolved") return { kind: "unresolved", ref: to.ref, kw: merged };
+  if (to.kind === "unresolved") return { kind: "unresolved", ref: to.ref, stamp: to.stamp, kw: merged };
   const ignored = ctx.legacy && asserts.length > 0 ? { ...to.ignored, ...assertObj } : to.ignored;
   return { kind: "schema", kw: merged, ctx, ...ignored ? { ignored } : {} };
 }
@@ -8343,6 +8479,7 @@ var Differ = class {
       if (a.kind === "unresolved" && b.kind === "unresolved") {
         const out2 = this.keywords(a.kw, b.kw);
         if (a.ref !== b.ref) out2.unshift({ rule: "JS901", pointer: "/$ref", message: `$ref changed from ${show(a.ref)} to ${show(b.ref)}; neither can be resolved inside the repository.` });
+        else if (a.stamp !== b.stamp) out2.unshift({ rule: "JS901", pointer: "/$ref", message: `$ref ${show(a.ref)} points to something in the repository that changed and that the tool cannot read, or that several files claim to be.` });
         return this.declaredElsewhere(o, out2);
       }
       const [ref, which] = a.kind === "unresolved" ? [a.ref, "old"] : [b.ref, "new"];
@@ -8378,16 +8515,19 @@ var Differ = class {
     if (!x || !y || !Array.isArray(x.v) || !Array.isArray(y.v) || x.v.length === 0) return void 0;
     const branches = (n) => n.v.map((v) => ({ v, ctx: n.ctx }));
     const [a, b] = [branches(x), branches(y)];
-    if (k === "anyOf" && b.length > a.length) {
-      let next = 0;
-      for (const branch of b) if (next < a.length && this.equals(a[next], branch)) next++;
-      return next === a.length ? [{ rule: "JS019", pointer: "", message: `${b.length - a.length} branch(es) added to anyOf; more values are allowed now.` }] : void 0;
+    const free = (n) => n.map((_, i2) => i2).filter((i2) => !(a[i2] && b[i2] && this.equals(a[i2], b[i2])));
+    const [left, right] = [free(a), free(b)];
+    if (left.length * right.length > 1e4) return void 0;
+    for (const i2 of [...left]) {
+      const j = right.findIndex((r) => this.equals(a[i2], b[r]));
+      if (j < 0) continue;
+      right.splice(j, 1);
+      left.splice(left.indexOf(i2), 1);
     }
-    if (a.length !== b.length) return void 0;
-    const differ = a.map((_, i2) => i2).filter((i2) => !this.equals(a[i2], b[i2]));
-    const [i] = differ;
-    if (i === void 0) return [];
-    if (differ.length > 1) return void 0;
+    if (left.length === 0 && right.length === 0) return [];
+    if (k === "anyOf" && left.length === 0) return [{ rule: "JS019", pointer: "", message: `${right.length} branch(es) added to anyOf; more values are allowed now.` }];
+    const [i] = left;
+    if (i === void 0 || a.length !== b.length || left.length !== 1 || right[0] !== i) return void 0;
     const [was, now] = [a[i], b[i]];
     if (k === "oneOf" && !this.equals(was, now, void 0, true)) return void 0;
     const found = this.diff(was, now);
@@ -8397,7 +8537,7 @@ var Differ = class {
   /** Takes out what moved between this schema and its combinators, and reports it as unknown. */
   moves(a, b, add) {
     const changed = COMBINATORS.filter((k) => (a.has(k) || b.has(k)) && !(a.has(k) && b.has(k) && this.equals(a.get(k), b.get(k), k)));
-    if (changed.length === 0) return [a, b];
+    if (changed.length === 0) return [new Map(a), new Map(b)];
     const inside = (m) => closure(changed.flatMap((k) => {
       const n = m.get(k);
       return n && Array.isArray(n.v) ? n.v.map((v) => ({ v, ctx: n.ctx })) : [];
@@ -8452,6 +8592,15 @@ var Differ = class {
     };
     const val = (m, k) => m.get(k)?.v;
     const [a, b] = this.moves(allA, allB, add);
+    const form = (m) => `${m.has("const")} ${m.has("enum")}`;
+    if (form(a) !== form(b)) {
+      for (const [m, other] of [[a, b], [b, a]]) {
+        const c = m.get("const");
+        if (!c || m.has("enum") || !other.has("enum") || other.has("const")) continue;
+        m.set("enum", { v: [c.v], ctx: c.ctx });
+        m.delete("const");
+      }
+    }
     const uncovered = (at, what) => {
       const sides = [...a.values(), ...b.values()].map((n) => n.ctx.side);
       if (sides.some((x) => x.unevaluated)) add("JS900", at, `${what} was removed. The schema also uses unevaluatedProperties or unevaluatedItems, which may now reject what it covered.`);
@@ -8566,7 +8715,10 @@ var Differ = class {
         }
       }
       for (const pattern of Object.keys(later)) {
-        if (!patterns.some(([p]) => p === pattern)) out.push({ rule: "JS018", cls: "breaking", pointer: ptr("patternProperties", pattern), message: `Pattern ${show(pattern)} was added to patternProperties; names that match it are now constrained.` });
+        if (patterns.some(([p]) => p === pattern)) continue;
+        const declared = isObj(val(a, "properties")) ? Object.keys(val(a, "properties")) : [];
+        const fresh = pa === "closed" && declared.every((name) => matches(pattern, name) === false) && patterns.every(([p]) => disjoint(p, pattern));
+        out.push({ rule: "JS018", cls: fresh ? "warning" : "breaking", pointer: ptr("patternProperties", pattern), message: `Pattern ${show(pattern)} was added to patternProperties; ${fresh ? "names that match it were not allowed before" : "names that match it are now constrained"}.` });
       }
     }
     take("properties");
@@ -8617,6 +8769,12 @@ var Differ = class {
       if (a.has(k) !== b.has(k) || !deepEqual(val(a, k), val(b, k))) add("JS017", ptr(k), `${k} was ${!a.has(k) ? "added" : !b.has(k) ? "removed" : "changed"}.`);
     }
     for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) if (!done.has(k)) odd(k);
+    for (const k of DYNAMIC) {
+      const [x, y] = [a.get(k), b.get(k)];
+      if (!x || !y || x.v !== y.v || !leaves(x.v)) continue;
+      const asRef = (n) => ({ v: { $ref: n.v }, ctx: n.ctx });
+      if (!this.equals(asRef(x), asRef(y))) add("JS900", ptr(k), `What ${k} ${show(x.v)} points to changed.`);
+    }
     return out;
   }
   /**
@@ -8660,14 +8818,16 @@ var Differ = class {
       const ta = a.ctx.side.resolve(ra, a.ctx);
       const tb = b.ctx.side.resolve(rb, b.ctx);
       if (ta && tb) later(ta, tb);
-      else if (ta || tb || ra !== rb) return false;
+      else if (ta || tb || ra !== rb || a.ctx.side.stamp(ra, a.ctx) !== b.ctx.side.stamp(rb, b.ctx)) return false;
     } else if (!isObj(a.v) || !isObj(b.v) || !deepEqual(ra, rb)) return deepEqual(a.v, b.v);
-    const [va, vb] = [a.v, b.v];
+    const [va, vb] = [constForm(a.v), constForm(b.v)];
     const [ka, kb] = [besidesRef(va, loose), besidesRef(vb, loose)];
     return ka.length === kb.length && ka.every((k) => Object.hasOwn(vb, k) && this.sameKeyword(k, { v: va[k], ctx: a.ctx }, { v: vb[k], ctx: b.ctx }, later));
   }
   sameKeyword(k, x, y, later) {
     const [a, b] = [x.v, y.v];
+    if (DYNAMIC.includes(k) && a === b && leaves(a)) return later({ v: { $ref: a }, ctx: x.ctx }, { v: { $ref: b }, ctx: y.ctx });
+    if (["enum", "required", "type"].includes(k) && Array.isArray(a) && Array.isArray(b)) return deepEqual([...new Set(a.map(canon))].sort(), [...new Set(b.map(canon))].sort());
     const sub = (p, q) => later({ v: p, ctx: x.ctx }, { v: q, ctx: y.ctx });
     if (SCHEMA_MAPS.has(k) && isObj(a) && isObj(b)) {
       const ks = Object.keys(a);
@@ -8678,6 +8838,11 @@ var Differ = class {
     return deepEqual(a, b);
   }
 };
+function constForm(v) {
+  const e = own(v, "enum");
+  if (!Array.isArray(e) || e.length !== 1 || Object.hasOwn(v, "const")) return v;
+  return Object.fromEntries([...Object.entries(v).filter(([k]) => k !== "enum"), ["const", e[0]]]);
+}
 var besidesRef = (o, loose) => Object.keys(o).filter((k) => k !== "$ref" && !DEFS.includes(k) && !(loose && isAnnotation(k)));
 function follow(node, loose) {
   const seen = /* @__PURE__ */ new Set();
@@ -8692,7 +8857,7 @@ function follow(node, loose) {
   return n;
 }
 var ANY = { v: {}, ctx: void 0 };
-ANY.ctx = new Side(ANY.v, "", void 0).rootDoc.root.ctx;
+ANY.ctx = new Side(ANY.v, "", {}).rootDoc.root.ctx;
 function atoms(type) {
   if (type === void 0) return ALL_ATOMS;
   const list = Array.isArray(type) ? type : [type];
@@ -8724,6 +8889,22 @@ function matches(pattern, name) {
   } catch {
     return void 0;
   }
+}
+function literalPrefix(pattern) {
+  if (!pattern.startsWith("^") || pattern.includes("|")) return "";
+  let out = "";
+  for (let i = 1; i < pattern.length; i++) {
+    let c = pattern[i];
+    if (c === "\\" && /[^a-z0-9]/i.test(pattern[i + 1] ?? "a")) c = pattern[++i];
+    else if (!/[\w\-/:@ ]/.test(c)) break;
+    if (/[*?{]/.test(pattern[i + 1] ?? "")) break;
+    out += c;
+  }
+  return out;
+}
+function disjoint(p, q) {
+  const [a, b] = [literalPrefix(p), literalPrefix(q)];
+  return a !== "" && b !== "" && !a.startsWith(b) && !b.startsWith(a);
 }
 function closure(nodes, skip = /* @__PURE__ */ new Set()) {
   const out = [];
@@ -8821,18 +9002,24 @@ function reached(root) {
   }
   return seen;
 }
+var DYNAMIC = ["$dynamicRef", "$recursiveRef"];
+var leaves = (ref) => typeof ref === "string" && !ref.startsWith("#");
 function selfContained(schema) {
   const stack = [schema];
   while (stack.length > 0) {
     const v = stack.pop();
     if (Array.isArray(v)) for (const x of v) stack.push(x);
     else if (isObj(v)) {
-      const ref = own(v, "$ref");
-      if (typeof ref === "string" && !ref.startsWith("#")) return false;
+      if (["$ref", ...DYNAMIC].some((k) => leaves(own(v, k)))) return false;
       for (const x of Object.values(v)) stack.push(x);
     }
   }
   return true;
+}
+function idsOf(schema, file) {
+  const ids = [...new Side(schema, file, {}).rootDoc.ids.keys()].filter((id) => id !== `repo:///${file.split("/").map(encodeURIComponent).join("/")}`);
+  const legacy = own(schema, "id");
+  return typeof legacy === "string" && isUrl(legacy) ? [...ids, resolveUri(legacy, "repo:///")] : ids;
 }
 function diffSchemas(oldSchema, newSchema, opts = {}) {
   const file = opts.file ?? "";
@@ -8841,8 +9028,8 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
   if (newSchema === void 0) return [change("JS016", label, "", "The schema file was removed.")];
   try {
     if (selfContained(oldSchema) && selfContained(newSchema) && deepEqual(oldSchema, newSchema)) return [];
-    const old = new Side(oldSchema, opts.oldFile ?? file, opts.resolveOld).rootDoc.root;
-    const now = new Side(newSchema, file, opts.resolveNew).rootDoc.root;
+    const old = new Side(oldSchema, opts.oldFile ?? file, opts.old ?? {}).rootDoc.root;
+    const now = new Side(newSchema, file, opts.now ?? {}).rootDoc.root;
     const unevaluated = () => old.ctx.side.unevaluated || now.ctx.side.unevaluated;
     const before = unevaluated();
     let differ = new Differ();
@@ -8892,8 +9079,85 @@ function inexactNumbers(text) {
     const digits = m[0].replace(/[eE].*$/, "").replace(/[-.]/g, "").replace(/^0+/, "");
     if (digits.length > 15 || !Number.isFinite(Number(m[0]))) out.push(m[0]);
   }
-  return out.sort().join(" ");
+  return out;
 }
+function parseTarget(text, path) {
+  const json = parseJson(text);
+  if (json.ok || !isYaml(path)) return json;
+  try {
+    const doc = (0, import_yaml2.parseDocument)(text, { merge: true, prettyErrors: false });
+    if (doc.errors.length > 0) return { ok: false, reason: "not valid YAML" };
+    return { ok: true, value: doc.toJS({ maxAliasCount: 100 }), bigNumbers: inexactNumbers(text) };
+  } catch {
+    return { ok: false, reason: "not valid YAML" };
+  }
+}
+var Targets = class {
+  /**
+   * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
+   * with a target that `read` cannot return, such as a submodule.
+   */
+  constructor(read2, list, mark = () => "") {
+    this.read = read2;
+    this.list = list;
+    this.mark = mark;
+  }
+  read;
+  list;
+  mark;
+  parsed = /* @__PURE__ */ new Map();
+  ids;
+  used = /* @__PURE__ */ new Set();
+  get(path) {
+    if (!this.parsed.has(path)) {
+      const text = this.read(path);
+      this.parsed.set(path, text === void 0 ? void 0 : parseTarget(text, path));
+    }
+    return this.parsed.get(path);
+  }
+  resolve = (path) => {
+    const p = this.get(path);
+    if (!p?.ok) return void 0;
+    this.used.add(path);
+    return p.value;
+  };
+  claims(uri) {
+    if (!this.ids) {
+      this.ids = /* @__PURE__ */ new Map();
+      for (const path of this.list()) {
+        if (!/\bid["']?\s*:/.test(this.read(path) ?? "")) continue;
+        const p = this.get(path);
+        if (p?.ok) for (const id of new Set(idsOf(p.value, path))) this.ids.set(id, [...this.ids.get(id) ?? [], path]);
+      }
+    }
+    const all = this.ids.get(uri) ?? [];
+    const first = all.filter((p) => !inSkippedDir(p));
+    return first.length > 0 ? first : all;
+  }
+  contents(paths) {
+    return [...new Set(paths.map((p) => this.read(p) ?? ""))].sort();
+  }
+  find = (uri) => {
+    const paths = this.claims(uri);
+    return this.contents(paths).length === 1 ? paths[0] : void 0;
+  };
+  stamp = (uri, path) => {
+    const paths = this.claims(uri);
+    if (paths.length > 1) return JSON.stringify(this.contents(paths));
+    if (path === void 0) return "";
+    const p = this.get(path);
+    return p ? p.ok ? "" : this.read(path) ?? "" : this.mark(path);
+  };
+  /** Numbers JavaScript would round, in the files read since the last call. */
+  takeBigNumbers() {
+    const out = [...this.used].flatMap((path) => {
+      const p = this.get(path);
+      return p?.ok ? p.bigNumbers : [];
+    });
+    this.used.clear();
+    return out;
+  }
+};
 function finish(changes, found, skipped, notes) {
   const rank = (c) => CLASS_ORDER.indexOf(c.class);
   const sorted = [...changes].sort((a, b) => rank(a) - rank(b) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
@@ -8910,7 +9174,8 @@ function compareSchema(oldText, newText, opts) {
     return { changes: [change("JS902", opts.label, "", `${n.ok ? reason.replace(/^t/, "T") : `This file ${reason}`}.`)], skipped: reason };
   }
   const changes = diffSchemas(o.value, n.value, opts);
-  if (o.bigNumbers !== n.bigNumbers) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));
+  const big = (p, t) => [...p, ...t.takeBigNumbers()].sort().join(" ");
+  if (big(o.bigNumbers, opts.old) !== big(n.bigNumbers, opts.now)) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));
   return { changes };
 }
 function runCheck(opts) {
@@ -8943,15 +9208,20 @@ function checkRepo(git, opts) {
   }
   for (const now of newTree.values()) if (!oldTree.has(now.path) && !arrivals.has(now.path)) pairs.push({ now });
   const isLink = (e) => e?.mode === "120000";
+  const isFile = (e) => e.mode.startsWith("100");
   const namedSchema = (p) => schemaGlobs.length > 0 ? matches2(schemaGlobs, p) : inScope(p) && p.endsWith(".schema.json");
-  const maybeSchema = (e) => !inSkippedDir(e.path) && (namedSchema(e.path) || schemaGlobs.length === 0 && inScope(e.path) && e.path.endsWith(".json"));
-  const tooBig = (e) => e.size > MAX_JSON && maybeSchema(e) && !namedSchema(e.path);
+  const maybeSchema = (e) => e.mode !== "160000" && !inSkippedDir(e.path) && (namedSchema(e.path) || schemaGlobs.length === 0 && inScope(e.path) && e.path.endsWith(".json"));
+  const sizes = git.sizes([...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && maybeSchema(e)));
+  const tooBig = (e) => maybeSchema(e) && !namedSchema(e.path) && (sizes.get(e.oid) ?? 0) > MAX_JSON;
   const maybeDbt = (e) => !inSkippedDir(e.path) && !isProjectFile(e.path) && (dbtGlobs.length > 0 ? matches2(dbtGlobs, e.path) : inScope(e.path) && isYaml(e.path));
   const blobs = git.blobs(
-    [...oldTree.values(), ...newTree.values()].filter((e) => !isLink(e) && (maybeSchema(e) && !tooBig(e) || maybeDbt(e) || isProjectFile(e.path) && !inSkippedDir(e.path)))
+    [...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && (maybeSchema(e) && !tooBig(e) || maybeDbt(e) || isProjectFile(e.path) && !inSkippedDir(e.path)))
   );
   const text = (e) => {
-    if (!e || isLink(e)) return void 0;
+    if (!e || !isFile(e)) return void 0;
+    return content(e);
+  };
+  const content = (e) => {
     let buf = blobs.get(e.oid);
     if (!buf) {
       buf = git.blobs([e]).get(e.oid);
@@ -8963,18 +9233,33 @@ function checkRepo(git, opts) {
   const skipped = [];
   const notes = [];
   let found = 0;
-  const resolver = (tree) => {
-    const cache = /* @__PURE__ */ new Map();
-    return (path) => {
-      if (!cache.has(path)) {
-        const parsed = parseJson(text(tree.get(path)) ?? "");
-        cache.set(path, parsed.ok ? parsed.value : void 0);
+  const targets = (tree) => {
+    const links = [...tree.values()].filter((e) => !isFile(e));
+    const at = (path) => {
+      let p = path;
+      for (let hops = 0; hops < 20; hops++) {
+        const through = links.find((e) => p === e.path || p.startsWith(`${e.path}/`));
+        if (!through) return tree.get(p);
+        if (!isLink(through)) return through;
+        p = posix3.normalize(posix3.join(posix3.dirname(through.path), content(through), p.slice(through.path.length)));
+        if (p.startsWith("../") || content(through).startsWith("/")) return through;
       }
-      return cache.get(path);
+      return void 0;
     };
+    return new Targets(
+      (path) => text(at(path)),
+      () => {
+        const list = [...tree.values()].filter((e) => isFile(e) && (/\.(json|ya?ml|jsonschema|schema)$/i.test(e.path) || matches2(schemaGlobs, e.path)));
+        const size = git.sizes(list);
+        const small = list.filter((e) => (size.get(e.oid) ?? 0) <= MAX_JSON);
+        for (const [oid, buf] of git.blobs(small.filter((e) => !blobs.has(e.oid)))) blobs.set(oid, buf);
+        return small.map((e) => e.path);
+      },
+      (path) => at(path)?.oid ?? ""
+    );
   };
-  const resolveOld = resolver(oldTree);
-  const resolveNew = resolver(newTree);
+  const oldTargets = targets(oldTree);
+  const newTargets = targets(newTree);
   const isSchema = (e) => {
     if (!e || !maybeSchema(e)) return false;
     if (namedSchema(e.path)) return true;
@@ -8999,6 +9284,7 @@ function checkRepo(git, opts) {
       else if (!now) changes.push(...diffSchemas({}, void 0, { file: label }));
       continue;
     }
+    if (old && now && old.path !== now.path) changes.push(change("JS021", label, "", `The schema file moved here from ${old.path}. Anyone who reads it by its path has to follow.`));
     if (!old) {
       const parsed = parseJson(text(now) ?? "");
       if (!parsed.ok) {
@@ -9007,7 +9293,7 @@ function checkRepo(git, opts) {
       }
       continue;
     }
-    const r = compareSchema(text(old) ?? "", text(now), { file: now?.path ?? old.path, oldFile: old.path, label, resolveOld, resolveNew });
+    const r = compareSchema(text(old) ?? "", text(now), { file: now?.path ?? old.path, oldFile: old.path, label, old: oldTargets, now: newTargets });
     changes.push(...r.changes);
     if (r.skipped) skipped.push({ file: label, reason: r.skipped });
   }
@@ -9021,6 +9307,7 @@ function checkRepo(git, opts) {
   };
   const maybeModels = (e) => !!e && maybeDbt(e) && (dbtGlobs.length > 0 || inProject(e.path));
   const isDbt = (e) => maybeModels(e) && describesModels(text(e));
+  const governs = (p) => inScope(p) || git.prefix.startsWith(posix3.dirname(p) === "." ? "" : `${posix3.dirname(p)}/`);
   const oldFiles = [];
   const newFiles = [];
   for (const { old, now } of pairs) {
@@ -9030,6 +9317,11 @@ function checkRepo(git, opts) {
       if (!e || inSkippedDir(e.path)) continue;
       if (/\.(sql|py)$/i.test(e.path)) into.push([e.path, ""]);
       else if (isProjectFile(e.path)) into.push([e.path, text(e) ?? ""]);
+    }
+    if (isProjectFile(label) && !inSkippedDir(label) && governs(label)) {
+      found++;
+      if ([old, now].some((e) => e && !parseYaml(text(e) ?? "").ok)) skipped.push({ file: label, reason: "could not be parsed as YAML" });
+      continue;
     }
     if (!isDbt(old) && !isDbt(now)) {
       const link = [old, now].some((e) => maybeModels(e) && isLink(e));
@@ -9048,7 +9340,7 @@ function checkRepo(git, opts) {
     for (const [e, into] of sides) if (e) into.push([e.path, text(e) ?? ""]);
     if ([old, now].some((e) => e && !parseYaml(text(e) ?? "").ok)) skipped.push({ file: label, reason: "could not be parsed as YAML" });
   }
-  changes.push(...diffDbt(Object.fromEntries(oldFiles), Object.fromEntries(newFiles)));
+  changes.push(...diffDbt(Object.fromEntries(oldFiles), Object.fromEntries(newFiles)).filter((c) => !isProjectFile(c.file) || governs(c.file)));
   const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && p.endsWith(".schema.json")).length;
   if (ignored > 0) notes.push(`Not looked at: ${ignored} *.schema.json file(s) inside node_modules, target, dbt_packages or dist.`);
   if (git.treeId(mergeBase) === git.treeId(headTree)) notes.push("The base and the head have the same content, so there was nothing to compare.");
@@ -9062,7 +9354,7 @@ function exitCode(r, strict) {
 // src/format.ts
 var MARKER = "<!-- schema-breakcheck -->";
 var COMMENT_LIMIT = 6e4;
-var COREMODELS_LINE = "Meant to make this change? [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) keeps a schema's version history, with review and approval on team plans.";
+var COREMODELS_LINE = "Meant to make this change? [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) keeps a schema's version history, with review and approval on team plans. (CoreModels is made by the company behind this tool.)";
 var hex = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
 function visible(s) {
   return s.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g, hex).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "�");
@@ -9133,8 +9425,15 @@ function toMarkdown(r, limit = COMMENT_LIMIT) {
   return `${[...head, ...body, ...tail].join("\n")}
 `;
 }
-function toComment(r) {
-  const extra = (r.counts.breaking ?? 0) > 0 ? `
+function worthAComment(r) {
+  return r.result !== "safe" && r.result !== "no-files";
+}
+function toComment(r, coremodelsLink = true) {
+  if (!worthAComment(r)) return `${MARKER}
+The changes reported here earlier are gone.
+
+${toMarkdown(r, COMMENT_LIMIT - 200)}`;
+  const extra = coremodelsLink && (r.counts.breaking ?? 0) > 0 ? `
 ${COREMODELS_LINE}
 ` : "";
   return `${MARKER}
@@ -9166,7 +9465,7 @@ function readEvent() {
     return {};
   }
 }
-async function comment(event, body) {
+async function comment(event, body, create) {
   const token = input("github-token");
   const repo = env.GITHUB_REPOSITORY || event.repository?.full_name;
   const number = event.pull_request?.number;
@@ -9200,7 +9499,7 @@ async function comment(event, body) {
     mine = marked.find((c) => me?.login !== void 0 && c.user?.login === me.login);
   }
   if (mine) await call("PATCH", `/repos/${repo}/issues/comments/${mine.id}`, { body });
-  else await call("POST", `/repos/${repo}/issues/${number}/comments`, { body });
+  else if (create) await call("POST", `/repos/${repo}/issues/${number}/comments`, { body });
 }
 function output(values) {
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, Object.entries(values).map(([k, v]) => `${k}=${v}
@@ -9210,6 +9509,7 @@ async function main() {
   const event = readEvent();
   const strict = flag("strict", false);
   const wantComment = flag("comment", true);
+  const coremodelsLink = flag("coremodels-link", true);
   const report = runCheck({
     cwd: resolve3(env.GITHUB_WORKSPACE || ".", input("working-directory") || "."),
     base: input("base") || event.pull_request?.base?.sha,
@@ -9221,7 +9521,7 @@ async function main() {
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, toMarkdown(report));
   if (wantComment && env.GITHUB_EVENT_NAME === "pull_request") {
     try {
-      await comment(event, toComment(report));
+      await comment(event, toComment(report, coremodelsLink), worthAComment(report));
     } catch (e) {
       say("notice", `schema-breakcheck could not comment on the pull request (${e instanceof Error ? e.message : String(e)}). A pull request from a fork has a read-only token. The check result is not affected.`);
     }

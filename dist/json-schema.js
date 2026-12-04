@@ -45,6 +45,8 @@ function resolveUri(ref, base) {
         return `${base}\u0000${ref}`;
     }
 }
+const isUrl = (s) => /^[a-z][a-z0-9+.-]*:/i.test(s);
+const keyOf = (file) => (isUrl(file) ? file : posix.normalize(file));
 function decode(s) {
     try {
         return decodeURIComponent(s);
@@ -69,17 +71,17 @@ function* subschemas(v, withDefs) {
     }
 }
 class Side {
-    resolver;
+    finder;
     docs = new Map();
     rootDoc;
     /** Some schema read so far uses unevaluatedProperties or unevaluatedItems. */
     unevaluated = false;
     legacy = false;
-    constructor(schema, file, resolver) {
-        this.resolver = resolver;
+    constructor(schema, file, finder) {
+        this.finder = finder;
         this.legacy = /draft-0[3-7]/.test(String(own(schema, '$schema') ?? ''));
         this.rootDoc = this.index(schema, file);
-        this.docs.set(posix.normalize(file), this.rootDoc);
+        this.docs.set(keyOf(file), this.rootDoc);
     }
     /** The context that applies inside `v`: an `$id` starts a new base. */
     enter(v, ctx) {
@@ -96,6 +98,8 @@ class Side {
         return { v, ctx: next };
     }
     fileBase(file) {
+        if (isUrl(file))
+            return file;
         return `repo:///${file.split('/').map(encodeURIComponent).join('/')}`;
     }
     index(schema, file) {
@@ -129,7 +133,7 @@ class Side {
             return this.docs.get(path);
         let value;
         try {
-            value = this.resolver?.(path, from);
+            value = this.finder.resolve?.(path, from);
         }
         catch {
             value = undefined;
@@ -138,20 +142,45 @@ class Side {
         this.docs.set(path, doc);
         return doc;
     }
+    /** Where the target of a `$ref` may be: the file with that `$id`, the path next to this file, or the path from the top of the repository. */
+    places(path, uri, ctx) {
+        const out = [this.finder.find?.(uri), this.relative(path, ctx)];
+        if (uri.startsWith('repo:///'))
+            out.push(decode(uri.slice('repo:///'.length)));
+        else if (!this.finder.find && isUrl(uri))
+            out.push(uri);
+        return [...new Set(out.filter((p) => p !== undefined && p !== ''))];
+    }
+    relative(path, ctx) {
+        if (isUrl(path) || path.startsWith('/') || isUrl(ctx.file))
+            return undefined;
+        const file = posix.normalize(posix.join(posix.dirname(ctx.file), decode(path)));
+        return file === '..' || file.startsWith('../') ? undefined : file;
+    }
+    /** Differs between the revisions when an unreadable target in the repository changed. Empty for an external one. */
+    stamp(ref, ctx) {
+        const path = ref.replace(/#.*$/s, '');
+        if (path === '')
+            return '';
+        const uri = resolveUri(path, ctx.base);
+        return this.finder.stamp?.(uri, this.relative(path, ctx) ?? (uri.startsWith('repo:///') ? decode(uri.slice('repo:///'.length)) : undefined)) ?? '';
+    }
     resolve(ref, ctx) {
         const hash = ref.indexOf('#');
         const path = hash < 0 ? ref : ref.slice(0, hash);
         const fragment = decode(hash < 0 ? '' : ref.slice(hash + 1));
-        let doc = this.docs.get(posix.normalize(ctx.file));
+        let doc = this.docs.get(keyOf(ctx.file));
         let at = { v: ctx.root, ctx };
         if (path !== '') {
-            at = doc?.ids.get(resolveUri(path, ctx.base));
-            if (!at && !/^[a-z][a-z0-9+.-]*:/i.test(path) && !path.startsWith('/')) {
-                const file = posix.normalize(posix.join(posix.dirname(ctx.file), decode(path)));
-                if (file === '..' || file.startsWith('../'))
-                    return undefined;
-                doc = this.load(file, ctx.file);
-                at = doc?.root;
+            const uri = resolveUri(path, ctx.base);
+            at = doc?.ids.get(uri);
+            if (!at) {
+                for (const file of this.places(path, uri, ctx)) {
+                    doc = this.load(file, ctx.file);
+                    at = doc?.ids.get(uri) ?? doc?.root;
+                    if (at)
+                        break;
+                }
             }
         }
         if (!at || fragment === '')
@@ -189,7 +218,7 @@ function expand(node, seen = new Set()) {
         return { kind: 'schema', kw, ctx };
     const target = ctx.side.resolve(ref, ctx);
     if (!target || seen.has(v))
-        return { kind: 'unresolved', ref, kw };
+        return { kind: 'unresolved', ref, stamp: target ? '' : ctx.side.stamp(ref, ctx), kw };
     seen.add(v);
     const to = expand(target, seen);
     const notes = [];
@@ -213,7 +242,7 @@ function expand(node, seen = new Set()) {
         for (const [k, n] of asserts)
             merged.set(k, n);
     if (to.kind === 'unresolved')
-        return { kind: 'unresolved', ref: to.ref, kw: merged };
+        return { kind: 'unresolved', ref: to.ref, stamp: to.stamp, kw: merged };
     const ignored = ctx.legacy && asserts.length > 0 ? { ...to.ignored, ...assertObj } : to.ignored;
     return { kind: 'schema', kw: merged, ctx, ...(ignored ? { ignored } : {}) };
 }
@@ -294,6 +323,8 @@ class Differ {
                 const out = this.keywords(a.kw, b.kw);
                 if (a.ref !== b.ref)
                     out.unshift({ rule: 'JS901', pointer: '/$ref', message: `$ref changed from ${show(a.ref)} to ${show(b.ref)}; neither can be resolved inside the repository.` });
+                else if (a.stamp !== b.stamp)
+                    out.unshift({ rule: 'JS901', pointer: '/$ref', message: `$ref ${show(a.ref)} points to something in the repository that changed and that the tool cannot read, or that several files claim to be.` });
                 return this.declaredElsewhere(o, out);
             }
             const [ref, which] = a.kind === 'unresolved' ? [a.ref, 'old'] : [b.ref, 'new'];
@@ -336,20 +367,24 @@ class Differ {
             return undefined;
         const branches = (n) => n.v.map((v) => ({ v, ctx: n.ctx }));
         const [a, b] = [branches(x), branches(y)];
-        if (k === 'anyOf' && b.length > a.length) {
-            let next = 0;
-            for (const branch of b)
-                if (next < a.length && this.equals(a[next], branch))
-                    next++;
-            return next === a.length ? [{ rule: 'JS019', pointer: '', message: `${b.length - a.length} branch(es) added to anyOf; more values are allowed now.` }] : undefined;
-        }
-        if (a.length !== b.length)
+        // The order of the branches means nothing. Pair up the equal ones, first those in the same place.
+        const free = (n) => n.map((_, i) => i).filter((i) => !(a[i] && b[i] && this.equals(a[i], b[i])));
+        const [left, right] = [free(a), free(b)];
+        if (left.length * right.length > 10_000)
             return undefined;
-        const differ = a.map((_, i) => i).filter((i) => !this.equals(a[i], b[i]));
-        const [i] = differ;
-        if (i === undefined)
+        for (const i of [...left]) {
+            const j = right.findIndex((r) => this.equals(a[i], b[r]));
+            if (j < 0)
+                continue;
+            right.splice(j, 1);
+            left.splice(left.indexOf(i), 1);
+        }
+        if (left.length === 0 && right.length === 0)
             return [];
-        if (differ.length > 1)
+        if (k === 'anyOf' && left.length === 0)
+            return [{ rule: 'JS019', pointer: '', message: `${right.length} branch(es) added to anyOf; more values are allowed now.` }];
+        const [i] = left;
+        if (i === undefined || a.length !== b.length || left.length !== 1 || right[0] !== i)
             return undefined;
         const [was, now] = [a[i], b[i]];
         // In oneOf a branch that accepts more can make a value match twice, so nothing but annotations may differ.
@@ -364,7 +399,7 @@ class Differ {
     moves(a, b, add) {
         const changed = COMBINATORS.filter((k) => (a.has(k) || b.has(k)) && !(a.has(k) && b.has(k) && this.equals(a.get(k), b.get(k), k)));
         if (changed.length === 0)
-            return [a, b];
+            return [new Map(a), new Map(b)];
         const inside = (m) => closure(changed.flatMap((k) => { const n = m.get(k); return n && Array.isArray(n.v) ? n.v.map((v) => ({ v, ctx: n.ctx })) : []; })).map((e) => e.kw);
         const [ia, ib] = [inside(a), inside(b)];
         const [na, nb] = [new Map(a), new Map(b)];
@@ -423,6 +458,17 @@ class Differ {
         };
         const val = (m, k) => m.get(k)?.v;
         const [a, b] = this.moves(allA, allB, add);
+        // One revision says const and the other enum: a const is an enum with one value.
+        const form = (m) => `${m.has('const')} ${m.has('enum')}`;
+        if (form(a) !== form(b)) {
+            for (const [m, other] of [[a, b], [b, a]]) {
+                const c = m.get('const');
+                if (!c || m.has('enum') || !other.has('enum') || other.has('const'))
+                    continue;
+                m.set('enum', { v: [c.v], ctx: c.ctx });
+                m.delete('const');
+            }
+        }
         /** Without this keyword, unevaluatedProperties or unevaluatedItems somewhere above may now judge what it covered. */
         const uncovered = (at, what) => {
             const sides = [...a.values(), ...b.values()].map((n) => n.ctx.side);
@@ -580,8 +626,11 @@ class Differ {
                 }
             }
             for (const pattern of Object.keys(later)) {
-                if (!patterns.some(([p]) => p === pattern))
-                    out.push({ rule: 'JS018', cls: 'breaking', pointer: ptr('patternProperties', pattern), message: `Pattern ${show(pattern)} was added to patternProperties; names that match it are now constrained.` });
+                if (patterns.some(([p]) => p === pattern))
+                    continue;
+                const declared = isObj(val(a, 'properties')) ? Object.keys(val(a, 'properties')) : [];
+                const fresh = pa === 'closed' && declared.every((name) => matches(pattern, name) === false) && patterns.every(([p]) => disjoint(p, pattern));
+                out.push({ rule: 'JS018', cls: fresh ? 'warning' : 'breaking', pointer: ptr('patternProperties', pattern), message: `Pattern ${show(pattern)} was added to patternProperties; ${fresh ? 'names that match it were not allowed before' : 'names that match it are now constrained'}.` });
             }
         }
         // properties
@@ -652,6 +701,15 @@ class Differ {
         for (const k of new Set([...a.keys(), ...b.keys()]))
             if (!done.has(k))
                 odd(k);
+        for (const k of DYNAMIC) {
+            const [x, y] = [a.get(k), b.get(k)];
+            if (!x || !y || x.v !== y.v || !leaves(x.v))
+                continue;
+            // Compared like a $ref to the same target, which may be a file that changed.
+            const asRef = (n) => ({ v: { $ref: n.v }, ctx: n.ctx });
+            if (!this.equals(asRef(x), asRef(y)))
+                add('JS900', ptr(k), `What ${k} ${show(x.v)} points to changed.`);
+        }
         return out;
     }
     /**
@@ -703,17 +761,21 @@ class Differ {
             const tb = b.ctx.side.resolve(rb, b.ctx);
             if (ta && tb)
                 later(ta, tb);
-            else if (ta || tb || ra !== rb)
+            else if (ta || tb || ra !== rb || a.ctx.side.stamp(ra, a.ctx) !== b.ctx.side.stamp(rb, b.ctx))
                 return false;
         }
         else if (!isObj(a.v) || !isObj(b.v) || !deepEqual(ra, rb))
             return deepEqual(a.v, b.v);
-        const [va, vb] = [a.v, b.v];
+        const [va, vb] = [constForm(a.v), constForm(b.v)];
         const [ka, kb] = [besidesRef(va, loose), besidesRef(vb, loose)];
         return ka.length === kb.length && ka.every((k) => Object.hasOwn(vb, k) && this.sameKeyword(k, { v: va[k], ctx: a.ctx }, { v: vb[k], ctx: b.ctx }, later));
     }
     sameKeyword(k, x, y, later) {
         const [a, b] = [x.v, y.v];
+        if (DYNAMIC.includes(k) && a === b && leaves(a))
+            return later({ v: { $ref: a }, ctx: x.ctx }, { v: { $ref: b }, ctx: y.ctx });
+        if (['enum', 'required', 'type'].includes(k) && Array.isArray(a) && Array.isArray(b))
+            return deepEqual([...new Set(a.map(canon))].sort(), [...new Set(b.map(canon))].sort());
         const sub = (p, q) => later({ v: p, ctx: x.ctx }, { v: q, ctx: y.ctx });
         if (SCHEMA_MAPS.has(k) && isObj(a) && isObj(b)) {
             const ks = Object.keys(a);
@@ -725,6 +787,13 @@ class Differ {
             return sub(a, b);
         return deepEqual(a, b);
     }
+}
+/** A one-value enum, written as the const it is. */
+function constForm(v) {
+    const e = own(v, 'enum');
+    if (!Array.isArray(e) || e.length !== 1 || Object.hasOwn(v, 'const'))
+        return v;
+    return Object.fromEntries([...Object.entries(v).filter(([k]) => k !== 'enum'), ['const', e[0]]]);
 }
 const besidesRef = (o, loose) => Object.keys(o).filter((k) => k !== '$ref' && !DEFS.includes(k) && !(loose && isAnnotation(k)));
 /** The schema behind a `$ref` that stands alone. Undefined when such `$ref`s only lead back to each other: that means nothing. */
@@ -743,7 +812,7 @@ function follow(node, loose) {
     return n;
 }
 const ANY = { v: {}, ctx: undefined };
-ANY.ctx = new Side(ANY.v, '', undefined).rootDoc.root.ctx;
+ANY.ctx = new Side(ANY.v, '', {}).rootDoc.root.ctx;
 function atoms(type) {
     if (type === undefined)
         return ALL_ATOMS;
@@ -787,6 +856,28 @@ function matches(pattern, name) {
     catch {
         return undefined;
     }
+}
+/** The text every match of a pattern begins with, as far as that is plain to see. */
+function literalPrefix(pattern) {
+    if (!pattern.startsWith('^') || pattern.includes('|'))
+        return '';
+    let out = '';
+    for (let i = 1; i < pattern.length; i++) {
+        let c = pattern[i];
+        if (c === '\\' && /[^a-z0-9]/i.test(pattern[i + 1] ?? 'a'))
+            c = pattern[++i];
+        else if (!/[\w\-/:@ ]/.test(c))
+            break;
+        if (/[*?{]/.test(pattern[i + 1] ?? ''))
+            break;
+        out += c;
+    }
+    return out;
+}
+/** True only when no name can match both. */
+function disjoint(p, q) {
+    const [a, b] = [literalPrefix(p), literalPrefix(q)];
+    return a !== '' && b !== '' && !a.startsWith(b) && !b.startsWith(a);
 }
 /** The given schemas and all others that judge the same value with them. */
 function closure(nodes, skip = new Set()) {
@@ -911,6 +1002,8 @@ function reached(root) {
     }
     return seen;
 }
+const DYNAMIC = ['$dynamicRef', '$recursiveRef'];
+const leaves = (ref) => typeof ref === 'string' && !ref.startsWith('#');
 /** True when every `$ref` points into the same document, so nothing outside it can change its meaning. */
 function selfContained(schema) {
     const stack = [schema];
@@ -920,14 +1013,19 @@ function selfContained(schema) {
             for (const x of v)
                 stack.push(x);
         else if (isObj(v)) {
-            const ref = own(v, '$ref');
-            if (typeof ref === 'string' && !ref.startsWith('#'))
+            if (['$ref', ...DYNAMIC].some((k) => leaves(own(v, k))))
                 return false;
             for (const x of Object.values(v))
                 stack.push(x);
         }
     }
     return true;
+}
+/** Every URL a document is known by. */
+export function idsOf(schema, file) {
+    const ids = [...new Side(schema, file, {}).rootDoc.ids.keys()].filter((id) => id !== `repo:///${file.split('/').map(encodeURIComponent).join('/')}`);
+    const legacy = own(schema, 'id');
+    return typeof legacy === 'string' && isUrl(legacy) ? [...ids, resolveUri(legacy, 'repo:///')] : ids;
 }
 export function diffSchemas(oldSchema, newSchema, opts = {}) {
     const file = opts.file ?? '';
@@ -939,8 +1037,8 @@ export function diffSchemas(oldSchema, newSchema, opts = {}) {
     try {
         if (selfContained(oldSchema) && selfContained(newSchema) && deepEqual(oldSchema, newSchema))
             return [];
-        const old = new Side(oldSchema, opts.oldFile ?? file, opts.resolveOld).rootDoc.root;
-        const now = new Side(newSchema, file, opts.resolveNew).rootDoc.root;
+        const old = new Side(oldSchema, opts.oldFile ?? file, opts.old ?? {}).rootDoc.root;
+        const now = new Side(newSchema, file, opts.now ?? {}).rootDoc.root;
         const unevaluated = () => old.ctx.side.unevaluated || now.ctx.side.unevaluated;
         const before = unevaluated();
         let differ = new Differ();
@@ -981,5 +1079,5 @@ export function diffSchemas(oldSchema, newSchema, opts = {}) {
     }
 }
 export function diffJsonSchema(oldSchema, newSchema, opts = {}) {
-    return diffSchemas(oldSchema, newSchema, opts);
+    return diffSchemas(oldSchema, newSchema, { ...(opts.file === undefined ? {} : { file: opts.file }), old: { resolve: opts.resolveOld }, now: { resolve: opts.resolveNew } });
 }
