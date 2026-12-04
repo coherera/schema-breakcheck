@@ -151,7 +151,7 @@ describe('dbt rules', () => {
     expect(brief(one({ ...col(c('a > 1')) }, col()))).toEqual(['DBT016 /models/m/columns/id/check']);
   });
   it('DBT017 settings that readers do not notice', () => {
-    for (const key of ['materialized', 'docs', 'group', 'persist_docs', 'indexes', 'cluster_by', 'partition_by', 'pre-hook', 'post_hook']) expect(both(key, 'a', 'b')).toEqual(twice('DBT017'));
+    for (const key of ['materialized', 'docs', 'persist_docs', 'indexes', 'cluster_by', 'partition_by', 'pre-hook', 'post_hook']) expect(both(key, 'a', 'b')).toEqual(twice('DBT017'));
   });
   it('DBT018 a model that is no longer built', () => {
     expect(both('materialized', 'table', 'ephemeral')).toEqual(twice('DBT018'));

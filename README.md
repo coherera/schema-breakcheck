@@ -125,7 +125,7 @@ It always writes the result to the job summary. It posts one comment on the pull
 
 Outputs: `result` (`breaking`, `unknown`, `warning`, `safe`, `no-files` or `error`), `breaking`, `warnings` and `unknown` (counts).
 
-When something is breaking, the comment ends with one line that links to CoreModels, a product of the company that makes this tool. `coremodels-link: false` turns the line off.
+When something is breaking, the comment ends with one line that links to CoreModels, a product of the company that makes this tool. The link carries `utm` tags, so that we can count visits that come from it; nothing else is counted. `coremodels-link: false` turns the line off.
 
 ## What it does not do
 
@@ -153,6 +153,6 @@ console.log(summarize(changes).class);
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md) and [MAINTAINERS.md](MAINTAINERS.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md) and [MAINTAINERS.md](https://github.com/coherera/schema-breakcheck/blob/main/MAINTAINERS.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 Built by ARAMAI (https://aramai.net)

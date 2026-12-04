@@ -40,8 +40,8 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | JS021 | schema file moved, as git's rename detection sees it. Its content is compared with the new place as well | warning |
 | JS900 | any other change inside `allOf`, `anyOf` or `oneOf` (the order of the branches means nothing); a keyword such as `type`, `properties` or `items` that moved from a schema into one of them, or out of it; any change inside `not`, `if`/`then`/`else`, `propertyNames`, `contains`, `prefixItems`, `dependent*`, `unevaluated*`, or in a keyword not listed here. See also the list below | unknown |
 | JS903 | `exclusiveMinimum` or `exclusiveMaximum` written as a boolean (draft 4), when it or its limit changed | unknown |
-| JS901 | a `$ref` that cannot be resolved inside the repository, when its text changed or only one revision can resolve it; a `$ref` to something in the repository that changed and cannot be read, or whose `$id` several different files have | unknown |
-| JS902 | a file that cannot be parsed, or that is a symbolic link in one revision only | unknown |
+| JS901 | a `$ref` that cannot be resolved inside the repository, when its text changed or only one revision can resolve it; a `$ref` to something in the repository that changed and cannot be read, or whose `$id` several different files have; a `$ref` that matches a file only when case is ignored, when that file changed | unknown |
+| JS902 | a file that cannot be parsed, or a symbolic link that changed and cannot be followed inside the repository | unknown |
 
 **JS900 is also reported when**
 
@@ -55,7 +55,9 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 
 The same rules apply inside `properties`, `items` and a schema-valued `additionalProperties`. Moving an identical schema behind a `$ref` is safe.
 
-**`$ref`.** Every `$ref` whose target is in the repository is resolved, each in its own revision, so a change in a shared definition is reported where it is used. The target may be JSON or YAML, may lie outside the globs, and may be named by a relative path, a path from the top of the repository, or a URL that equals the `$id` of a file. A reference to anything outside the repository is not fetched. While its text stays the same, nothing is reported, and **its content is not checked**.
+**`$ref`.** Every `$ref` whose target is in the repository is resolved, each in its own revision, so a change in a shared definition is reported where it is used. The target may be JSON or YAML, may lie outside the globs, and may be named by a relative path, a path from the top of the repository, or a URL that equals the `$id` of a file. Files searched for an `$id` are `.json`, `.yml`, `.yaml`, `.jsonschema` and `.schema` files up to 20 MB, files that match the schema globs, and files without a dot in their name up to 1 MB (JSON only, and only when the repository has at most 2000 of them). An `$id` in any other file is not found, and a reference to it counts as external. A reference to anything outside the repository is not fetched. While its text stays the same, nothing is reported, and **its content is not checked**.
+
+**Symbolic links.** A link to a file or a folder in the repository is followed, and what it leads to is compared, for schemas and for dbt files. A relative `$ref` in a linked schema is looked up next to the link and next to the file. A link that leads out of the repository, into a submodule or nowhere is listed as skipped, and is JS902 or DBT902 when it changed.
 
 ## dbt (property YAML only: no dbt install, no manifest, no warehouse)
 
@@ -78,15 +80,15 @@ The same rules apply inside `properties`, `items` and a schema-valued `additiona
 | DBT015 | `access` narrowed (`public` to `protected` or `private`, `protected` to `private`; `protected` when not stated) | breaking |
 | DBT016 | any other test or constraint removed or weakened (`relationships`, `check`, a custom test) | warning |
 | DBT018 | `materialized` changed to `ephemeral` (the table or view is no longer built) | breaking |
-| DBT017 | `materialized` changed to any other stated value, `docs`, `group`, `persist_docs`, indexes, clustering, partitioning or hooks changed; `access` widened; `enabled` set to true | safe |
-| DBT019 | `name`, `model-paths`, `vars` or anything under `models` changed in `dbt_project.yml`. The changed keys are named. Which models they reach is not worked out. Other keys in that file are ignored | unknown |
+| DBT017 | `materialized` changed to any other stated value, `docs`, `persist_docs`, indexes, clustering, partitioning or hooks changed; `access` widened; `enabled` set to true; `group` changed while the YAML of the model states `access: public` or `protected` | safe |
+| DBT019 | `name`, `model-paths` (or its old name `source-paths`), `vars` or anything under `models` changed in `dbt_project.yml`, or that file was removed while models below it are still described. The changed keys are named. Which models they reach is not worked out. Other keys in that file are ignored | unknown |
 | DBT020 | `group` changed on a model whose `access` is `private` in both revisions (the models of its old group can no longer use it) | breaking |
-| DBT901 | any other key changed on a model or a column that exists in both revisions. This includes `materialized` removed or set to a Jinja expression (either can mean `ephemeral`), a contract that goes between not stated and stated as not enforced, and settings of a test such as `name` or `store_failures` | unknown |
+| DBT901 | any other key changed on a model or a column that exists in both revisions. This includes `materialized` removed or set to a Jinja expression (either can mean `ephemeral`), a contract that goes between not stated and stated as not enforced, and settings of a test such as `name` or `store_failures`. Also `group` changed on a model whose YAML does not state `access`, which may be set in `dbt_project.yml` or in SQL | unknown |
 | DBT900 | a model with `versions:` whose `versions` block or `latest_version` changed | unknown |
-| DBT902 | YAML that cannot be parsed or is a symbolic link in one revision, `models` that is not a list of named entries, or a model that is described more than once and changed | unknown |
+| DBT902 | YAML that cannot be parsed, a symbolic link that changed and cannot be followed inside the repository, `models` that is not a list of named entries, or a model that is described more than once and changed | unknown |
 
 Contract enforcement is read from the model's own `config.contract.enforced` (or `contract.enforced`). If it is inherited from `dbt_project.yml`, it is NOT seen, and the result says `contract: not stated here` on each DBT004 and DBT006.
 
-A model file is a `.sql` or `.py` file under the `model-paths` of its `dbt_project.yml` (`models` when not stated). A script with the same name elsewhere is not one.
+A model file is a `.sql` or `.py` file under the `model-paths` of its `dbt_project.yml` (`source-paths`, its old name, when only that is stated; `models` when neither is). A script with the same name elsewhere is not one.
 
 Settings are read from the top level of a model and from its `config`. Settings in a `config()` block inside a `.sql` file are not seen. What a model inherits from `dbt_project.yml` is not worked out either; a change there is DBT019.

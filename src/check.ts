@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, posix, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
+import { Links, type Seen } from './links.js';
 import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './dbt.js';
 import { Git, UserError, type Entry } from './git.js';
 import { diffSchemas, idsOf, type Finder, type SchemaDiffOptions } from './json-schema.js';
@@ -168,6 +169,13 @@ export function runCheck(opts: CheckOptions): Report {
   }
 }
 
+/** Files without an extension are searched for an `$id` when there are not too many of them, and not when they are big. */
+const MAX_BARE = 2000;
+const MAX_BARE_SIZE = 2 ** 20;
+
+const NO_WAY = 'it is a symbolic link that does not lead to a file in the repository';
+const STRAYED = 'This file is a symbolic link that changed and that cannot be followed inside the repository, so it cannot be compared.';
+
 function checkRepo(git: Git, opts: CheckOptions): Report {
   const schemaGlobs = (opts.schemas ?? []).map(globToRegExp);
   const dbtGlobs = (opts.dbt ?? []).map(globToRegExp);
@@ -179,13 +187,26 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   const mergeBase = git.mergeBase(base, headCommit);
   const wanted = (p: string): boolean => /\.(json|ya?ml|sql|py)$/i.test(p) || matches(schemaGlobs, p) || matches(dbtGlobs, p);
   const headTree = opts.head === undefined ? git.workingTree(wanted) : headCommit;
-  const oldTree = git.tree(mergeBase);
-  const newTree = git.tree(headTree);
+  const oldRaw = git.tree(mergeBase);
+  const newRaw = git.tree(headTree);
+  const blobs = git.blobs([...oldRaw.values(), ...newRaw.values()].filter((e) => e.mode === '120000'));
+  const content = (e: Entry): string => {
+    let buf = blobs.get(e.oid);
+    if (!buf) {
+      buf = git.blobs([e]).get(e.oid) as Buffer;
+      blobs.set(e.oid, buf);
+    }
+    return buf.toString('utf8');
+  };
+  const oldLinks = new Links(oldRaw, content);
+  const newLinks = new Links(newRaw, content);
+  const oldTree = oldLinks.view(wanted);
+  const newTree = newLinks.view(wanted);
   const renames = git.renames(mergeBase, headTree, schemaGlobs.length + dbtGlobs.length > 0 ? [] : ['*.json', '*.yml', '*.yaml']);
   // A file moved into a folder the tool skips is gone as far as the tool can tell.
-  for (const [from, to] of renames) if (inSkippedDir(to)) renames.delete(from);
+  for (const [from, to] of renames) if (inSkippedDir(to) || newTree.has(from)) renames.delete(from);
 
-  const pairs: { old?: Entry; now?: Entry }[] = [];
+  const pairs: { old?: Seen; now?: Seen }[] = [];
   const arrivals = new Set(renames.values());
   for (const old of oldTree.values()) {
     const now = newTree.get(renames.get(old.path) ?? old.path);
@@ -202,21 +223,11 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   const maybeDbt = (e: Entry): boolean => !inSkippedDir(e.path) && !isProjectFile(e.path) && (dbtGlobs.length > 0 ? matches(dbtGlobs, e.path) : inScope(e.path) && isYaml(e.path));
 
   // Unchanged files are read too: what they point to with $ref may have changed.
-  const blobs = git.blobs(
+  const read = git.blobs(
     [...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && ((maybeSchema(e) && !tooBig(e)) || maybeDbt(e) || (isProjectFile(e.path) && !inSkippedDir(e.path)))),
   );
-  const text = (e: Entry | undefined): string | undefined => {
-    if (!e || !isFile(e)) return undefined;
-    return content(e);
-  };
-  const content = (e: Entry): string => {
-    let buf = blobs.get(e.oid);
-    if (!buf) {
-      buf = git.blobs([e]).get(e.oid) as Buffer;
-      blobs.set(e.oid, buf);
-    }
-    return buf.toString('utf8');
-  };
+  for (const [oid, buf] of read) blobs.set(oid, buf);
+  const text = (e: Entry | undefined): string | undefined => (e && isFile(e) ? content(e) : undefined);
 
   const changes: Change[] = [];
   const skipped: Report['skipped'] = [];
@@ -224,34 +235,24 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   let found = 0;
 
   // JSON Schema
-  const targets = (tree: Map<string, Entry>): Targets => {
-    const links = [...tree.values()].filter((e) => !isFile(e));
-    /** The entry at a path, following symbolic links that stay in the repository. A submodule is returned for any path inside it. */
-    const at = (path: string): Entry | undefined => {
-      let p = path;
-      for (let hops = 0; hops < 20; hops++) {
-        const through = links.find((e) => p === e.path || p.startsWith(`${e.path}/`));
-        if (!through) return tree.get(p);
-        if (!isLink(through)) return through;
-        p = posix.normalize(posix.join(posix.dirname(through.path), content(through), p.slice(through.path.length)));
-        if (p.startsWith('../') || content(through).startsWith('/')) return through;
-      }
-      return undefined;
-    };
+  const targets = (tree: Map<string, Entry>, links: Links): Targets => {
     return new Targets(
-      (path) => text(at(path)),
+      (path) => text(links.file(path)),
       () => {
-        const list = [...tree.values()].filter((e) => isFile(e) && (/\.(json|ya?ml|jsonschema|schema)$/i.test(e.path) || matches(schemaGlobs, e.path)));
+        const all = [...tree.values()].filter(isFile);
+        const bare = all.filter((e) => !posix.basename(e.path).includes('.'));
+        const list = all.filter((e) => /\.(json|ya?ml|jsonschema|schema)$/i.test(e.path) || matches(schemaGlobs, e.path));
+        if (bare.length <= MAX_BARE) list.push(...bare);
         const size = git.sizes(list);
-        const small = list.filter((e) => (size.get(e.oid) ?? 0) <= MAX_JSON);
+        const small = list.filter((e) => (size.get(e.oid) ?? 0) <= (posix.basename(e.path).includes('.') ? MAX_JSON : MAX_BARE_SIZE));
         for (const [oid, buf] of git.blobs(small.filter((e) => !blobs.has(e.oid)))) blobs.set(oid, buf);
         return small.map((e) => e.path);
       },
-      (path) => at(path)?.oid ?? '',
+      (path) => links.mark(path),
     );
   };
-  const oldTargets = targets(oldTree);
-  const newTargets = targets(newTree);
+  const oldTargets = targets(oldRaw, oldLinks);
+  const newTargets = targets(newRaw, newLinks);
   const isSchema = (e: Entry | undefined): boolean => {
     if (!e || !maybeSchema(e)) return false;
     if (namedSchema(e.path)) return true;
@@ -260,9 +261,25 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
     const parsed = parseJson(t);
     return parsed.ok ? String(own(parsed.value, '$schema') ?? '').includes('json-schema.org') : /"\$schema"\s*:\s*"[^"]*json-schema\.org/.test(t);
   };
+  /** A link that cannot be followed leads somewhere else now, or to something else. */
+  const strayed = (old: Seen | undefined, now: Seen | undefined): boolean =>
+    !!old && !!now && (isLink(old) || isLink(now)) && (isLink(old) !== isLink(now) || old.oid !== now.oid || oldLinks.mark(old.path) !== newLinks.mark(now.path));
+  /** Reached through a link to the same folder in both revisions, and looked at where it really is. */
+  const seenElsewhere = (e: Seen | undefined): boolean => {
+    if (!e?.via || !e.real || !maybeSchema({ ...e, path: e.real })) return false;
+    const [a, b] = [oldLinks.walk(e.via.link), newLinks.walk(e.via.link)];
+    return !!a && !!b && 'path' in a && 'path' in b && a.path === b.path;
+  };
   for (const { old, now } of pairs) {
     const label = (now ?? old)?.path as string;
+    if ([old, now].every((e) => !e || seenElsewhere(e)) && (!old || !now || old.real === now.real)) continue;
     if (!isSchema(old) && !isSchema(now)) {
+      if ([old, now].some((e) => e && maybeSchema(e)) && strayed(old, now)) {
+        found++;
+        skipped.push({ file: label, reason: NO_WAY });
+        changes.push(change('JS902', label, '', STRAYED));
+        continue;
+      }
       if ([old, now].some((e) => e && tooBig(e))) {
         found++;
         skipped.push({ file: label, reason: 'larger than 20 MB and not named *.schema.json' });
@@ -271,8 +288,8 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
     }
     found++;
     if (isLink(old) || isLink(now)) {
-      skipped.push({ file: label, reason: 'it is a symbolic link' });
-      if (old && now && isLink(old) !== isLink(now)) changes.push(change('JS902', label, '', 'This file is a symbolic link in one of the revisions, so it cannot be compared.'));
+      skipped.push({ file: label, reason: NO_WAY });
+      if (strayed(old, now)) changes.push(change('JS902', label, '', STRAYED));
       else if (!now) changes.push(...diffSchemas({}, undefined, { file: label }));
       continue;
     }
@@ -285,8 +302,14 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
       }
       continue;
     }
-    const r = compareSchema(text(old) ?? '', text(now), { file: now?.path ?? old.path, oldFile: old.path, label, old: oldTargets, now: newTargets });
+    const compare = (oldFile: string, file: string): ReturnType<typeof compareSchema> => compareSchema(text(old) ?? '', text(now), { file, oldFile, label, old: oldTargets, now: newTargets });
+    const r = compare(old.path, now?.path ?? old.path);
     changes.push(...r.changes);
+    // Some readers look up a relative $ref next to the link, others next to the file it leads to.
+    if (now && (old.real ?? now.real) !== undefined && [old, now].some((e) => text(e)?.includes('"$ref"'))) {
+      const said = new Set(r.changes.map((c) => JSON.stringify(c)));
+      changes.push(...compare(old.real ?? old.path, now.real ?? now.path).changes.filter((c) => !said.has(JSON.stringify(c))));
+    }
     if (r.skipped) skipped.push({ file: label, reason: r.skipped });
   }
 
@@ -305,6 +328,20 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   const governs = (p: string): boolean => inScope(p) || git.prefix.startsWith(posix.dirname(p) === '.' ? '' : `${posix.dirname(p)}/`);
   const oldFiles: [string, string][] = [];
   const newFiles: [string, string][] = [];
+  const rootOf = (p: string): string => {
+    let d = posix.dirname(p);
+    while (d !== '.' && d !== '/' && !projects.has(d)) d = posix.dirname(d);
+    return d;
+  };
+  /** YAML that a link in the same project leads to. It is read once, at the link. */
+  const linked = (tree: Map<string, Seen>): ((e: Seen) => boolean) => {
+    const first = new Map<string, string>();
+    const key = (e: Seen): string => JSON.stringify([rootOf(e.path), e.real ?? e.path]);
+    for (const e of tree.values()) if (e.real !== undefined && maybeModels(e) && !first.has(key(e))) first.set(key(e), e.path);
+    return (e) => (first.get(key(e)) ?? e.path) !== e.path;
+  };
+  const doubles = new Map([[oldFiles, linked(oldTree)], [newFiles, linked(newTree)]]);
+  let described = 0;
   for (const { old, now } of pairs) {
     const label = (now ?? old)?.path as string;
     const sides = [[old, oldFiles], [now, newFiles]] as const;
@@ -315,30 +352,35 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
     }
     if (isProjectFile(label) && !inSkippedDir(label) && governs(label)) {
       found++;
-      if ([old, now].some((e) => e && !parseYaml(text(e) ?? '').ok)) skipped.push({ file: label, reason: 'could not be parsed as YAML' });
+      described++;
+      if (strayed(old, now)) changes.push(change('DBT902', label, '', STRAYED));
+      if (isLink(old) || isLink(now)) skipped.push({ file: label, reason: NO_WAY });
+      else if ([old, now].some((e) => e && !parseYaml(text(e) ?? '').ok)) skipped.push({ file: label, reason: 'could not be parsed as YAML' });
       continue;
     }
     if (!isDbt(old) && !isDbt(now)) {
       const link = [old, now].some((e) => maybeModels(e) && isLink(e));
       if (link || (dbtGlobs.length > 0 && (maybeModels(old) || maybeModels(now)))) {
         found++;
-        skipped.push({ file: label, reason: link ? 'it is a symbolic link' : 'it has no top-level models:' });
+        skipped.push({ file: label, reason: link ? NO_WAY : 'it has no top-level models:' });
+        if (strayed(old, now)) changes.push(change('DBT902', label, '', STRAYED));
       }
       continue;
     }
     found++;
     if (isLink(old) || isLink(now)) {
-      skipped.push({ file: label, reason: 'it is a symbolic link in one of the revisions' });
-      changes.push(change('DBT902', label, '', 'This file is a symbolic link in one of the revisions, so it cannot be compared.'));
+      skipped.push({ file: label, reason: NO_WAY });
+      changes.push(change('DBT902', label, '', STRAYED));
       continue;
     }
-    for (const [e, into] of sides) if (e) into.push([e.path, text(e) ?? '']);
+    for (const [e, into] of sides) if (e && !doubles.get(into)?.(e)) into.push([e.path, text(e) ?? '']);
     if ([old, now].some((e) => e && !parseYaml(text(e) ?? '').ok)) skipped.push({ file: label, reason: 'could not be parsed as YAML' });
   }
   changes.push(...diffDbt(Object.fromEntries(oldFiles), Object.fromEntries(newFiles)).filter((c) => !isProjectFile(c.file) || governs(c.file)));
 
   const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && p.endsWith('.schema.json')).length;
   if (ignored > 0) notes.push(`Not looked at: ${ignored} *.schema.json file(s) inside node_modules, target, dbt_packages or dist.`);
+  if (described > 0 && described === found) notes.push('No JSON Schema or dbt model files were found, only dbt_project.yml.');
   if (git.treeId(mergeBase) === git.treeId(headTree)) notes.push('The base and the head have the same content, so there was nothing to compare.');
   return finish(changes, found, skipped, notes);
 }

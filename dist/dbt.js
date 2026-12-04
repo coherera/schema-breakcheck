@@ -359,6 +359,9 @@ function diffSettings(was, now, what, model, handled, at, add) {
         else if (key === 'group' && [a, b].every((m) => String(m.get('access')?.value).toLowerCase() === 'private')) {
             add('DBT020', where, `${went}. The model is private, so the models of its old group can no longer use it.`);
         }
+        else if (key === 'group' && !b.has('access')) {
+            add('DBT901', where, `${went}. The YAML of the model does not state its access, which may be set in dbt_project.yml or in SQL. If it is private, the models of its old group can no longer use it.`);
+        }
         else if (HARMLESS.has(key))
             add('DBT017', where, `${went}.`);
         else

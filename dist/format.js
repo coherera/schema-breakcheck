@@ -93,7 +93,7 @@ export function toMarkdown(r, limit = COMMENT_LIMIT) {
             body.push('', `**${cls}**`, '', ...lines);
     }
     if (shown < r.changes.length) {
-        body.push('', `Cut to fit: ${r.changes.length - shown} of ${r.changes.length} changes are not listed here. The most serious ones are listed first. Run schema-breakcheck check to see all of them.`);
+        body.push('', `...and ${r.changes.length - shown} more (${r.changes.length} changes in all). The most serious ones are listed first. Run schema-breakcheck check to see all of them.`);
     }
     return `${[...head, ...body, ...tail].join('\n')}\n`;
 }

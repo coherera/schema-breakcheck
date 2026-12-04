@@ -114,8 +114,9 @@ export class Git {
       GIT_OBJECT_DIRECTORY: join(this.temp, 'objects'),
       GIT_ALTERNATE_OBJECT_DIRECTORIES: more ? `${objects}${delimiter}${more}` : objects,
     };
-    const changed = this.run(['ls-files', '-z', '--modified', '--deleted', '--others', '--exclude-standard']).toString('utf8').split('\0');
-    const list = [...new Set(changed)].filter((p) => p !== '' && !p.endsWith('/') && wanted(p));
+    const names = (...which: string[]): string[] => this.run(['ls-files', '-z', ...which]).toString('utf8').split('\0').filter((p) => p !== '' && !p.endsWith('/'));
+    // Any tracked file can be what a $ref or a link leads to.
+    const list = [...new Set([...names('--modified', '--deleted'), ...names('--others', '--exclude-standard').filter(wanted)])];
     if (list.length > 0) this.run(['update-index', '-z', '--add', '--remove', '--replace', '--stdin'], list.map((p) => `${p}\0`).join(''));
     return this.run(['write-tree', '--missing-ok']).toString('utf8').trim();
   }

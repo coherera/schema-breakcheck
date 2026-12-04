@@ -324,7 +324,7 @@ class Differ {
                 if (a.ref !== b.ref)
                     out.unshift({ rule: 'JS901', pointer: '/$ref', message: `$ref changed from ${show(a.ref)} to ${show(b.ref)}; neither can be resolved inside the repository.` });
                 else if (a.stamp !== b.stamp)
-                    out.unshift({ rule: 'JS901', pointer: '/$ref', message: `$ref ${show(a.ref)} points to something in the repository that changed and that the tool cannot read, or that several files claim to be.` });
+                    out.unshift({ rule: 'JS901', pointer: '/$ref', message: `$ref ${show(a.ref)} points to something in the repository that changed. The tool cannot use it: it cannot be read, its name differs in upper and lower case, or several files have this $id.` });
                 return this.declaredElsewhere(o, out);
             }
             const [ref, which] = a.kind === 'unresolved' ? [a.ref, 'old'] : [b.ref, 'new'];

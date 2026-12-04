@@ -181,17 +181,29 @@ it('hostile text stays inside code spans, and cannot start a workflow command', 
   expect(body.match(/JS001/g)).toHaveLength(nasty.length);
 });
 
-it('caps the comment and says what was cut', async () => {
+it('caps the comment and the job summary, and says what was cut', async () => {
   const r = new Repo();
-  const base = r.write('a.schema.json', props(...Array.from({ length: 3000 }, (_, i) => `property_${i}`))).commit();
-  r.write('a.schema.json', props()).commit();
+  const counts = [4600, 4600, 4532];
+  const total = 13_732;
+  counts.forEach((n, f) => r.write(`f${f}.schema.json`, props(...Array.from({ length: n }, (_, i) => `\u6f22\u5b57_${i}`))));
+  const base = r.commit();
+  counts.forEach((_, f) => r.write(`f${f}.schema.json`, props()));
+  r.commit();
   const gh = await github();
-  await act(r, base, gh.url);
+  const { summary } = await act(r, base, gh.url);
   const body = gh.comments[0]?.body ?? '';
+  // GitHub refuses a comment over 65,536 characters and a job summary over 1 MiB.
   expect(body.length).toBeLessThanOrEqual(COMMENT_LIMIT);
   expect(body.length).toBeGreaterThan(COMMENT_LIMIT - 2000);
-  const listed = body.match(/JS001/g)?.length ?? 0;
-  expect(body).toContain(`Cut to fit: ${3000 - listed} of 3000 changes`);
+  expect(COMMENT_LIMIT).toBeLessThan(65_536);
+  expect(Buffer.byteLength(summary)).toBeLessThan(2 ** 20);
+  for (const text of [body, summary]) {
+    const listed = text.match(/JS001/g)?.length ?? 0;
+    expect(listed).toBeGreaterThan(100);
+    expect(text).toContain(`and ${total - listed} more (${total} changes in all)`);
+    expect(text).toContain(`Breaking changes found: ${total} breaking, 0 unknown, 0 warning, 0 safe.`);
+    expect(text).toContain('checked 3 of 3 files');
+  }
   expect(body.trimEnd().endsWith(COREMODELS_LINE)).toBe(true);
 });
 

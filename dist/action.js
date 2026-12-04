@@ -7389,70 +7389,187 @@ import { resolve as resolve3 } from "node:path";
 
 // src/check.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { isAbsolute, posix as posix3, resolve as resolve2, sep } from "node:path";
+import { isAbsolute, posix as posix4, resolve as resolve2, sep } from "node:path";
 
-// src/dbt.ts
-var import_yaml = __toESM(require_dist(), 1);
+// src/links.ts
 import { posix } from "node:path";
 
-// src/types.ts
-var CLASS_ORDER = ["breaking", "unknown", "warning", "safe"];
-var RULES = {
-  JS001: "breaking",
-  JS002: "safe",
-  JS003: "breaking",
-  JS004: "warning",
-  JS005: "breaking",
-  JS006: "warning",
-  JS007: "breaking",
-  JS008: "warning",
-  JS009: "breaking",
-  JS010: "warning",
-  JS011: "breaking",
-  JS012: "warning",
-  JS013: "warning",
-  JS014: "breaking",
-  JS015: "warning",
-  JS016: "breaking",
-  JS017: "safe",
-  JS019: "warning",
-  JS021: "warning",
-  JS900: "unknown",
-  JS901: "unknown",
-  JS902: "unknown",
-  JS903: "unknown",
-  DBT001: "breaking",
-  DBT002: "warning",
-  DBT003: "breaking",
-  DBT004: "warning",
-  DBT005: "breaking",
-  DBT006: "warning",
-  DBT007: "breaking",
-  DBT008: "warning",
-  DBT009: "warning",
-  DBT010: "safe",
-  DBT011: "safe",
-  DBT012: "safe",
-  DBT013: "breaking",
-  DBT014: "breaking",
-  DBT015: "breaking",
-  DBT016: "warning",
-  DBT017: "safe",
-  DBT018: "breaking",
-  DBT019: "unknown",
-  DBT020: "breaking",
-  DBT900: "unknown",
-  DBT901: "unknown",
-  DBT902: "unknown"
+// src/git.ts
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+var UserError = class extends Error {
 };
-function change(rule, file, pointer, message) {
-  return { rule, class: RULES[rule] ?? "unknown", file, pointer, message };
-}
-function summarize(changes) {
-  const counts = { breaking: 0, unknown: 0, warning: 0, safe: 0 };
-  for (const c of changes) counts[c.class] = (counts[c.class] ?? 0) + 1;
-  return { class: CLASS_ORDER.find((c) => (counts[c] ?? 0) > 0) ?? "safe", counts };
-}
+var DEPTH = "This is a shallow clone. Fetch the full history: set fetch-depth: 0 on actions/checkout, or run git fetch --unshallow.";
+var PARTIAL = "This is a partial clone, and the objects it left out are needed. Clone without --filter.";
+var Git = class {
+  top;
+  /** The working directory inside the repository: '' or 'sub/folder/'. */
+  prefix;
+  env;
+  temp;
+  constructor(cwd) {
+    this.env = {
+      ...process.env,
+      // Reading a revision must never fetch from a remote, also not in a partial clone.
+      GIT_NO_LAZY_FETCH: "1",
+      GIT_ALLOW_PROTOCOL: "none",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_OPTIONAL_LOCKS: "0",
+      LC_ALL: "C"
+    };
+    this.top = cwd;
+    this.prefix = this.run(["rev-parse", "--show-prefix"]).toString("utf8").replace(/\n$/, "");
+    this.top = this.run(["rev-parse", "--show-toplevel"]).toString("utf8").replace(/\n$/, "");
+  }
+  run(args, input2 = "") {
+    try {
+      return execFileSync("git", args, { cwd: this.top, env: this.env, input: input2, maxBuffer: 2 ** 30, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (e) {
+      const err = e;
+      if (err.code === "ENOENT") throw new UserError(existsSync(this.top) ? "git was not found on the PATH." : `No such folder: ${this.top}`);
+      const said = err.stderr?.toString("utf8").trim().split("\n").slice(0, 3).join(" ");
+      throw new UserError(`git ${args[0] ?? ""} failed: ${said || err.message}${this.partial() ? ` ${PARTIAL}` : ""}`);
+    }
+  }
+  /** Was this repository cloned with --filter? Git would then fetch a missing object, which this tool does not let it do. */
+  partial() {
+    try {
+      const keys = execFileSync("git", ["config", "--name-only", "--get-regexp", "^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$"], { cwd: this.top, env: this.env, stdio: ["ignore", "pipe", "ignore"] });
+      return keys.length > 0;
+    } catch {
+      return false;
+    }
+  }
+  tryRun(args) {
+    try {
+      return this.run(args).toString("utf8").trim();
+    } catch (e) {
+      if (e instanceof UserError) return void 0;
+      throw e;
+    }
+  }
+  depthHint() {
+    return this.tryRun(["rev-parse", "--is-shallow-repository"]) === "true" ? ` ${DEPTH}` : "";
+  }
+  commit(ref, what) {
+    if (ref.startsWith("-")) throw new UserError(`The ${what} ref ${JSON.stringify(ref)} is refused: a ref cannot begin with "-".`);
+    const sha = ref === "" ? void 0 : this.tryRun(["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+    if (!sha) throw new UserError(`The ${what} commit ${JSON.stringify(ref)} was not found.${this.depthHint()}`);
+    return sha;
+  }
+  defaultBase() {
+    for (const ref of ["origin/HEAD", "origin/main", "origin/master"]) {
+      if (this.tryRun(["rev-parse", "--verify", "--quiet", `refs/remotes/${ref}^{commit}`])) return `refs/remotes/${ref}`;
+    }
+    throw new UserError(`No base to compare with: origin/HEAD, origin/main and origin/master do not exist here. Pass --base <git ref>.${this.depthHint()}`);
+  }
+  mergeBase(a, b) {
+    const sha = this.tryRun(["merge-base", a, b])?.split("\n")[0];
+    if (!sha) throw new UserError(`The base and the head have no common commit.${this.depthHint()}`);
+    return sha;
+  }
+  /** The working tree as a git tree, built in a temporary index and object folder. The repository is not touched. */
+  workingTree(wanted) {
+    const gitPath = (name) => resolve(this.top, this.run(["rev-parse", "--git-path", name]).toString("utf8").replace(/\n$/, ""));
+    const index = gitPath("index");
+    const objects = gitPath("objects");
+    this.temp = mkdtempSync(join(tmpdir(), "schema-breakcheck-"));
+    const tempIndex = join(this.temp, "index");
+    if (existsSync(index)) {
+      copyFileSync(index, tempIndex);
+      const seconds = Math.floor(statSync(index).mtimeMs / 1e3);
+      utimesSync(tempIndex, seconds, seconds);
+    }
+    mkdirSync(join(this.temp, "objects"));
+    const more = process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+    this.env = {
+      ...this.env,
+      GIT_INDEX_FILE: tempIndex,
+      GIT_OBJECT_DIRECTORY: join(this.temp, "objects"),
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: more ? `${objects}${delimiter}${more}` : objects
+    };
+    const names2 = (...which) => this.run(["ls-files", "-z", ...which]).toString("utf8").split("\0").filter((p) => p !== "" && !p.endsWith("/"));
+    const list = [.../* @__PURE__ */ new Set([...names2("--modified", "--deleted"), ...names2("--others", "--exclude-standard").filter(wanted)])];
+    if (list.length > 0) this.run(["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], list.map((p) => `${p}\0`).join(""));
+    return this.run(["write-tree", "--missing-ok"]).toString("utf8").trim();
+  }
+  treeId(treeish) {
+    return this.run(["rev-parse", "--verify", `${treeish}^{tree}`]).toString("utf8").trim();
+  }
+  /** Files, symbolic links (mode 120000) and submodules (mode 160000). Sizes are asked for later: git would need every blob for them. */
+  tree(treeish) {
+    const out = /* @__PURE__ */ new Map();
+    for (const line of this.run(["ls-tree", "-r", "-z", "--full-tree", treeish]).toString("utf8").split("\0")) {
+      if (line === "") continue;
+      const m = /^(\d+) (?:blob|commit) ([0-9a-f]+)\t(.*)$/s.exec(line);
+      if (!m) throw new UserError(`git ls-tree printed something unexpected: ${JSON.stringify(line)}`);
+      out.set(m[3], { path: m[3], mode: m[1], oid: m[2] });
+    }
+    return out;
+  }
+  known = /* @__PURE__ */ new Map();
+  /** Sizes by object id. Stops when an object is not there, whatever the version of git does about it. */
+  sizes(entries) {
+    const todo = [...new Map(entries.filter((e) => !this.known.has(e.oid)).map((e) => [e.oid, e])).values()];
+    if (todo.length > 0) {
+      const lines2 = this.run(["cat-file", "--batch-check"], todo.map((e) => `${e.oid}
+`).join("")).toString("utf8").split("\n");
+      todo.forEach((e, i) => {
+        const m = /^[0-9a-f]+ blob (\d+)$/.exec(lines2[i] ?? "");
+        if (!m) throw new UserError(`git has no content for ${JSON.stringify(e.path)} (${e.oid}). ${this.partial() ? PARTIAL : "The repository is not complete, for example because it was a partial clone."}`);
+        this.known.set(e.oid, Number(m[1]));
+      });
+    }
+    return this.known;
+  }
+  /** Old path to new path, from git's own rename detection. */
+  renames(from, to, pathspecs) {
+    const parts = this.run(["diff-tree", "-r", "-z", "-M", "-l0", "--name-status", "--no-ext-diff", from, to, "--", ...pathspecs]).toString("utf8").split("\0");
+    const out = /* @__PURE__ */ new Map();
+    for (let i = 0; i + 1 < parts.length; ) {
+      const status = parts[i];
+      if (/^[RC]/.test(status)) {
+        if (status.startsWith("R")) out.set(parts[i + 1], parts[i + 2]);
+        i += 3;
+      } else i += 2;
+    }
+    return out;
+  }
+  /** Contents by object id, read in batches. */
+  blobs(entries) {
+    const out = /* @__PURE__ */ new Map();
+    const todo = [...new Map(entries.map((e) => [e.oid, e])).values()];
+    const sizes = this.sizes(todo);
+    for (let next = 0; next < todo.length; ) {
+      const batch = [];
+      for (let bytes = 0; next < todo.length; next++) {
+        const e = todo[next];
+        const size = sizes.get(e.oid);
+        if (batch.length > 0 && bytes + size > 2 ** 26) break;
+        bytes += size;
+        batch.push(e);
+      }
+      const buf = this.run(["cat-file", "--batch"], batch.map((e) => `${e.oid}
+`).join(""));
+      let at = 0;
+      for (const e of batch) {
+        const eol = buf.indexOf(10, at);
+        const m = /^[0-9a-f]+ blob (\d+)$/.exec(buf.toString("utf8", at, eol));
+        if (!m) throw new UserError(`git has no content for ${JSON.stringify(e.path)}. ${PARTIAL}`);
+        const start = eol + 1;
+        out.set(e.oid, buf.subarray(start, start + Number(m[1])));
+        at = start + Number(m[1]) + 1;
+      }
+    }
+    return out;
+  }
+  close() {
+    if (this.temp) rmSync(this.temp, { recursive: true, force: true });
+    this.temp = void 0;
+  }
+};
 
 // src/util.ts
 function isObj(v) {
@@ -7522,6 +7639,156 @@ function globToRegExp(glob) {
   return new RegExp(`^${out}$`, "s");
 }
 
+// src/links.ts
+var MOST = 1e5;
+var Links = class {
+  constructor(tree, content) {
+    this.tree = tree;
+    this.content = content;
+    for (const e of tree.values()) if (!e.mode.startsWith("100")) this.stops.set(e.path, e);
+  }
+  tree;
+  content;
+  stops = /* @__PURE__ */ new Map();
+  folded;
+  /** The path something really has, or the link or submodule where the way out of the repository begins. */
+  walk(path) {
+    let p = path;
+    for (let hops = 0; hops < 40; hops++) {
+      const through = this.first(p);
+      if (!through) return { path: p };
+      const to = through.mode === "120000" ? this.content(through) : "/";
+      const next = posix.normalize(posix.join(posix.dirname(through.path), to, p.slice(through.path.length))).replace(/\/$/, "");
+      if (to.startsWith("/") || next === ".." || next.startsWith("../")) return { stop: through };
+      p = next;
+    }
+    return void 0;
+  }
+  /** The first link or submodule on the way to a path. */
+  first(p) {
+    if (this.stops.size === 0) return void 0;
+    for (let i = p.indexOf("/"); i >= 0; i = p.indexOf("/", i + 1)) {
+      const e = this.stops.get(p.slice(0, i));
+      if (e) return e;
+    }
+    return this.stops.get(p);
+  }
+  file(path) {
+    const to = this.walk(path);
+    return to && "path" in to ? this.tree.get(to.path) : void 0;
+  }
+  /** Changes when a thing that cannot be read changes: a link out of the repository, a submodule, or a file whose name differs in case. */
+  mark(path) {
+    const to = this.walk(path);
+    if (to && "stop" in to) return `${to.stop.path} ${to.stop.oid}`;
+    const there = to && this.tree.get(to.path);
+    if (there) return there.oid;
+    if (!this.folded) {
+      this.folded = /* @__PURE__ */ new Map();
+      for (const p of this.view(() => true).keys()) this.folded.set(p.toLowerCase(), [...this.folded.get(p.toLowerCase()) ?? [], p]);
+    }
+    const alike = [path, ...to ? [to.path] : []].flatMap((p) => this.folded?.get(p.toLowerCase()) ?? []);
+    return [...new Set(alike)].map((p) => this.file(p)?.oid ?? "").sort().join(" ");
+  }
+  /** All files, with links replaced by what they lead to. Links that cannot be followed stay links. */
+  view(wanted) {
+    const out = new Map(this.tree);
+    const under = /* @__PURE__ */ new Map();
+    let added = 0;
+    const follow2 = (link, via, above) => {
+      const to = this.walk(link);
+      if (!to || "stop" in to) return;
+      const file = this.tree.get(to.path);
+      if (file) {
+        if (wanted(link)) out.set(link, { ...file, path: link, real: to.path, ...via ? { via } : {} });
+        return;
+      }
+      const folder = to.path;
+      if (folder === "." || [link, ...above].some((p) => p === folder || p.startsWith(`${folder}/`))) return;
+      let files = under.get(folder);
+      if (!files) {
+        files = [...this.tree.values()].filter((e) => e.path.startsWith(`${folder}/`));
+        under.set(folder, files);
+      }
+      if (files.length > 0) out.delete(link);
+      for (const e of files) {
+        if (++added > MOST) throw new UserError(`Symbolic links lead to more than ${MOST} files.`);
+        const path = link + e.path.slice(folder.length);
+        const here = { link: via?.link ?? link, folder: via?.folder ?? folder };
+        if (e.mode === "120000") {
+          if (wanted(path)) out.set(path, { ...e, path, via: here });
+          follow2(path, here, [...above, link, folder]);
+        } else if (e.mode !== "160000" && wanted(path)) out.set(path, { ...e, path, real: e.path, via: here });
+      }
+    };
+    for (const e of this.stops.values()) if (e.mode === "120000" && !inSkippedDir(e.path)) follow2(e.path, void 0, []);
+    return out;
+  }
+};
+
+// src/dbt.ts
+var import_yaml = __toESM(require_dist(), 1);
+import { posix as posix2 } from "node:path";
+
+// src/types.ts
+var CLASS_ORDER = ["breaking", "unknown", "warning", "safe"];
+var RULES = {
+  JS001: "breaking",
+  JS002: "safe",
+  JS003: "breaking",
+  JS004: "warning",
+  JS005: "breaking",
+  JS006: "warning",
+  JS007: "breaking",
+  JS008: "warning",
+  JS009: "breaking",
+  JS010: "warning",
+  JS011: "breaking",
+  JS012: "warning",
+  JS013: "warning",
+  JS014: "breaking",
+  JS015: "warning",
+  JS016: "breaking",
+  JS017: "safe",
+  JS019: "warning",
+  JS021: "warning",
+  JS900: "unknown",
+  JS901: "unknown",
+  JS902: "unknown",
+  JS903: "unknown",
+  DBT001: "breaking",
+  DBT002: "warning",
+  DBT003: "breaking",
+  DBT004: "warning",
+  DBT005: "breaking",
+  DBT006: "warning",
+  DBT007: "breaking",
+  DBT008: "warning",
+  DBT009: "warning",
+  DBT010: "safe",
+  DBT011: "safe",
+  DBT012: "safe",
+  DBT013: "breaking",
+  DBT014: "breaking",
+  DBT015: "breaking",
+  DBT016: "warning",
+  DBT017: "safe",
+  DBT018: "breaking",
+  DBT019: "unknown",
+  DBT020: "breaking",
+  DBT900: "unknown",
+  DBT901: "unknown",
+  DBT902: "unknown"
+};
+function change(rule, file, pointer, message) {
+  return { rule, class: RULES[rule] ?? "unknown", file, pointer, message };
+}
+function summarize(changes) {
+  const counts = { breaking: 0, unknown: 0, warning: 0, safe: 0 };
+  for (const c of changes) counts[c.class] = (counts[c.class] ?? 0) + 1;
+  return { class: CLASS_ORDER.find((c) => (counts[c] ?? 0) > 0) ?? "safe", counts };
+}
+
 // src/dbt.ts
 function parseYaml(text) {
   try {
@@ -7537,7 +7804,7 @@ function isYaml(path) {
   return /\.ya?ml$/i.test(path);
 }
 function isProjectFile(path) {
-  return /^dbt_project\.ya?ml$/.test(posix.basename(path));
+  return /^dbt_project\.ya?ml$/.test(posix2.basename(path));
 }
 function describesModels(text) {
   if (text === void 0 || !text.includes("models")) return false;
@@ -7549,19 +7816,19 @@ function modelPaths(project) {
 }
 function modelFiles(paths, projects) {
   const code2 = paths.filter((p) => /\.(sql|py)$/i.test(p));
-  const stem = (p) => posix.basename(p).replace(/\.(sql|py)$/i, "");
+  const stem = (p) => posix2.basename(p).replace(/\.(sql|py)$/i, "");
   const byRoot = /* @__PURE__ */ new Map();
   const owned = /* @__PURE__ */ new Set();
   for (const [root, project] of projects) {
     const stated = project.value.ok ? modelPaths(project.value.value) : void 0;
     const list = [stated].flat();
     const dirs = list.every((d) => typeof d === "string" && !isJinja(d)) ? list : ["."];
-    const prefixes = dirs.map((d) => posix.join(root, d, "/")).map((d) => d === "./" ? "" : d);
+    const prefixes = dirs.map((d) => posix2.join(root, d, "/")).map((d) => d === "./" ? "" : d);
     const mine = code2.filter((p) => prefixes.some((d) => p.startsWith(d)));
     byRoot.set(root, new Set(mine.map(stem)));
     for (const p of code2) if (root === "" || p.startsWith(`${root}/`)) owned.add(p);
   }
-  const loose = new Set(code2.filter((p) => !owned.has(p) && posix.dirname(p).split("/").includes("models")).map(stem));
+  const loose = new Set(code2.filter((p) => !owned.has(p) && posix2.dirname(p).split("/").includes("models")).map(stem));
   return (stems, root) => {
     const sets = root === void 0 ? [...byRoot.values(), loose] : [byRoot.get(root) ?? loose];
     return stems.some((s) => sets.some((set) => set.has(s)));
@@ -7584,7 +7851,7 @@ function fileGroups(name, def) {
 }
 function read(files) {
   const paths = Object.keys(files).filter((p) => !inSkippedDir(p));
-  const dir = (p) => posix.dirname(p) === "." ? "" : posix.dirname(p);
+  const dir = (p) => posix2.dirname(p) === "." ? "" : posix2.dirname(p);
   const projects = new Map(paths.filter(isProjectFile).map((p) => [dir(p), { file: p, text: files[p], value: parseYaml(files[p]) }]));
   const roots = new Set(projects.keys());
   const rootOf = (p) => {
@@ -7818,6 +8085,8 @@ function diffSettings(was, now, what, model, handled, at, add) {
       unknown();
     } else if (key === "group" && [a, b].every((m) => String(m.get("access")?.value).toLowerCase() === "private")) {
       add("DBT020", where, `${went}. The model is private, so the models of its old group can no longer use it.`);
+    } else if (key === "group" && !b.has("access")) {
+      add("DBT901", where, `${went}. The YAML of the model does not state its access, which may be set in dbt_project.yml or in SQL. If it is private, the models of its old group can no longer use it.`);
     } else if (HARMLESS.has(key)) add("DBT017", where, `${went}.`);
     else unknown();
   }
@@ -8023,185 +8292,8 @@ function diffChecks(was, now, ca, cb, addAny) {
   }
 }
 
-// src/git.ts
-import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
-var UserError = class extends Error {
-};
-var DEPTH = "This is a shallow clone. Fetch the full history: set fetch-depth: 0 on actions/checkout, or run git fetch --unshallow.";
-var PARTIAL = "This is a partial clone, and the objects it left out are needed. Clone without --filter.";
-var Git = class {
-  top;
-  /** The working directory inside the repository: '' or 'sub/folder/'. */
-  prefix;
-  env;
-  temp;
-  constructor(cwd) {
-    this.env = {
-      ...process.env,
-      // Reading a revision must never fetch from a remote, also not in a partial clone.
-      GIT_NO_LAZY_FETCH: "1",
-      GIT_ALLOW_PROTOCOL: "none",
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_OPTIONAL_LOCKS: "0",
-      LC_ALL: "C"
-    };
-    this.top = cwd;
-    this.prefix = this.run(["rev-parse", "--show-prefix"]).toString("utf8").replace(/\n$/, "");
-    this.top = this.run(["rev-parse", "--show-toplevel"]).toString("utf8").replace(/\n$/, "");
-  }
-  run(args, input2 = "") {
-    try {
-      return execFileSync("git", args, { cwd: this.top, env: this.env, input: input2, maxBuffer: 2 ** 30, stdio: ["pipe", "pipe", "pipe"] });
-    } catch (e) {
-      const err = e;
-      if (err.code === "ENOENT") throw new UserError(existsSync(this.top) ? "git was not found on the PATH." : `No such folder: ${this.top}`);
-      const said = err.stderr?.toString("utf8").trim().split("\n").slice(0, 3).join(" ");
-      throw new UserError(`git ${args[0] ?? ""} failed: ${said || err.message}${this.partial() ? ` ${PARTIAL}` : ""}`);
-    }
-  }
-  /** Was this repository cloned with --filter? Git would then fetch a missing object, which this tool does not let it do. */
-  partial() {
-    try {
-      const keys = execFileSync("git", ["config", "--name-only", "--get-regexp", "^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$"], { cwd: this.top, env: this.env, stdio: ["ignore", "pipe", "ignore"] });
-      return keys.length > 0;
-    } catch {
-      return false;
-    }
-  }
-  tryRun(args) {
-    try {
-      return this.run(args).toString("utf8").trim();
-    } catch (e) {
-      if (e instanceof UserError) return void 0;
-      throw e;
-    }
-  }
-  depthHint() {
-    return this.tryRun(["rev-parse", "--is-shallow-repository"]) === "true" ? ` ${DEPTH}` : "";
-  }
-  commit(ref, what) {
-    if (ref.startsWith("-")) throw new UserError(`The ${what} ref ${JSON.stringify(ref)} is refused: a ref cannot begin with "-".`);
-    const sha = ref === "" ? void 0 : this.tryRun(["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
-    if (!sha) throw new UserError(`The ${what} commit ${JSON.stringify(ref)} was not found.${this.depthHint()}`);
-    return sha;
-  }
-  defaultBase() {
-    for (const ref of ["origin/HEAD", "origin/main", "origin/master"]) {
-      if (this.tryRun(["rev-parse", "--verify", "--quiet", `refs/remotes/${ref}^{commit}`])) return `refs/remotes/${ref}`;
-    }
-    throw new UserError(`No base to compare with: origin/HEAD, origin/main and origin/master do not exist here. Pass --base <git ref>.${this.depthHint()}`);
-  }
-  mergeBase(a, b) {
-    const sha = this.tryRun(["merge-base", a, b])?.split("\n")[0];
-    if (!sha) throw new UserError(`The base and the head have no common commit.${this.depthHint()}`);
-    return sha;
-  }
-  /** The working tree as a git tree, built in a temporary index and object folder. The repository is not touched. */
-  workingTree(wanted) {
-    const gitPath = (name) => resolve(this.top, this.run(["rev-parse", "--git-path", name]).toString("utf8").replace(/\n$/, ""));
-    const index = gitPath("index");
-    const objects = gitPath("objects");
-    this.temp = mkdtempSync(join(tmpdir(), "schema-breakcheck-"));
-    const tempIndex = join(this.temp, "index");
-    if (existsSync(index)) {
-      copyFileSync(index, tempIndex);
-      const seconds = Math.floor(statSync(index).mtimeMs / 1e3);
-      utimesSync(tempIndex, seconds, seconds);
-    }
-    mkdirSync(join(this.temp, "objects"));
-    const more = process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
-    this.env = {
-      ...this.env,
-      GIT_INDEX_FILE: tempIndex,
-      GIT_OBJECT_DIRECTORY: join(this.temp, "objects"),
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: more ? `${objects}${delimiter}${more}` : objects
-    };
-    const changed = this.run(["ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard"]).toString("utf8").split("\0");
-    const list = [...new Set(changed)].filter((p) => p !== "" && !p.endsWith("/") && wanted(p));
-    if (list.length > 0) this.run(["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], list.map((p) => `${p}\0`).join(""));
-    return this.run(["write-tree", "--missing-ok"]).toString("utf8").trim();
-  }
-  treeId(treeish) {
-    return this.run(["rev-parse", "--verify", `${treeish}^{tree}`]).toString("utf8").trim();
-  }
-  /** Files, symbolic links (mode 120000) and submodules (mode 160000). Sizes are asked for later: git would need every blob for them. */
-  tree(treeish) {
-    const out = /* @__PURE__ */ new Map();
-    for (const line of this.run(["ls-tree", "-r", "-z", "--full-tree", treeish]).toString("utf8").split("\0")) {
-      if (line === "") continue;
-      const m = /^(\d+) (?:blob|commit) ([0-9a-f]+)\t(.*)$/s.exec(line);
-      if (!m) throw new UserError(`git ls-tree printed something unexpected: ${JSON.stringify(line)}`);
-      out.set(m[3], { path: m[3], mode: m[1], oid: m[2] });
-    }
-    return out;
-  }
-  known = /* @__PURE__ */ new Map();
-  /** Sizes by object id. Stops when an object is not there, whatever the version of git does about it. */
-  sizes(entries) {
-    const todo = [...new Map(entries.filter((e) => !this.known.has(e.oid)).map((e) => [e.oid, e])).values()];
-    if (todo.length > 0) {
-      const lines2 = this.run(["cat-file", "--batch-check"], todo.map((e) => `${e.oid}
-`).join("")).toString("utf8").split("\n");
-      todo.forEach((e, i) => {
-        const m = /^[0-9a-f]+ blob (\d+)$/.exec(lines2[i] ?? "");
-        if (!m) throw new UserError(`git has no content for ${JSON.stringify(e.path)} (${e.oid}). ${this.partial() ? PARTIAL : "The repository is not complete, for example because it was a partial clone."}`);
-        this.known.set(e.oid, Number(m[1]));
-      });
-    }
-    return this.known;
-  }
-  /** Old path to new path, from git's own rename detection. */
-  renames(from, to, pathspecs) {
-    const parts = this.run(["diff-tree", "-r", "-z", "-M", "-l0", "--name-status", "--no-ext-diff", from, to, "--", ...pathspecs]).toString("utf8").split("\0");
-    const out = /* @__PURE__ */ new Map();
-    for (let i = 0; i + 1 < parts.length; ) {
-      const status = parts[i];
-      if (/^[RC]/.test(status)) {
-        if (status.startsWith("R")) out.set(parts[i + 1], parts[i + 2]);
-        i += 3;
-      } else i += 2;
-    }
-    return out;
-  }
-  /** Contents by object id, read in batches. */
-  blobs(entries) {
-    const out = /* @__PURE__ */ new Map();
-    const todo = [...new Map(entries.map((e) => [e.oid, e])).values()];
-    const sizes = this.sizes(todo);
-    for (let next = 0; next < todo.length; ) {
-      const batch = [];
-      for (let bytes = 0; next < todo.length; next++) {
-        const e = todo[next];
-        const size = sizes.get(e.oid);
-        if (batch.length > 0 && bytes + size > 2 ** 26) break;
-        bytes += size;
-        batch.push(e);
-      }
-      const buf = this.run(["cat-file", "--batch"], batch.map((e) => `${e.oid}
-`).join(""));
-      let at = 0;
-      for (const e of batch) {
-        const eol = buf.indexOf(10, at);
-        const m = /^[0-9a-f]+ blob (\d+)$/.exec(buf.toString("utf8", at, eol));
-        if (!m) throw new UserError(`git has no content for ${JSON.stringify(e.path)}. ${PARTIAL}`);
-        const start = eol + 1;
-        out.set(e.oid, buf.subarray(start, start + Number(m[1])));
-        at = start + Number(m[1]) + 1;
-      }
-    }
-    return out;
-  }
-  close() {
-    if (this.temp) rmSync(this.temp, { recursive: true, force: true });
-    this.temp = void 0;
-  }
-};
-
 // src/json-schema.ts
-import { posix as posix2 } from "node:path";
+import { posix as posix3 } from "node:path";
 var classOf = (f) => f.cls ?? RULES[f.rule] ?? "unknown";
 var ANNOTATIONS = /* @__PURE__ */ new Set(["title", "description", "examples", "default", "$comment", "deprecated", "readOnly", "writeOnly", "markdownDescription"]);
 var isAnnotation = (k) => ANNOTATIONS.has(k) || k.startsWith("x-") && !k.startsWith("x-kubernetes-");
@@ -8253,7 +8345,7 @@ function resolveUri(ref, base) {
   }
 }
 var isUrl = (s) => /^[a-z][a-z0-9+.-]*:/i.test(s);
-var keyOf = (file) => isUrl(file) ? file : posix2.normalize(file);
+var keyOf = (file) => isUrl(file) ? file : posix3.normalize(file);
 function decode(s) {
   try {
     return decodeURIComponent(s);
@@ -8339,7 +8431,7 @@ var Side = class {
   }
   relative(path, ctx) {
     if (isUrl(path) || path.startsWith("/") || isUrl(ctx.file)) return void 0;
-    const file = posix2.normalize(posix2.join(posix2.dirname(ctx.file), decode(path)));
+    const file = posix3.normalize(posix3.join(posix3.dirname(ctx.file), decode(path)));
     return file === ".." || file.startsWith("../") ? void 0 : file;
   }
   /** Differs between the revisions when an unreadable target in the repository changed. Empty for an external one. */
@@ -8479,7 +8571,7 @@ var Differ = class {
       if (a.kind === "unresolved" && b.kind === "unresolved") {
         const out2 = this.keywords(a.kw, b.kw);
         if (a.ref !== b.ref) out2.unshift({ rule: "JS901", pointer: "/$ref", message: `$ref changed from ${show(a.ref)} to ${show(b.ref)}; neither can be resolved inside the repository.` });
-        else if (a.stamp !== b.stamp) out2.unshift({ rule: "JS901", pointer: "/$ref", message: `$ref ${show(a.ref)} points to something in the repository that changed and that the tool cannot read, or that several files claim to be.` });
+        else if (a.stamp !== b.stamp) out2.unshift({ rule: "JS901", pointer: "/$ref", message: `$ref ${show(a.ref)} points to something in the repository that changed. The tool cannot use it: it cannot be read, its name differs in upper and lower case, or several files have this $id.` });
         return this.declaredElsewhere(o, out2);
       }
       const [ref, which] = a.kind === "unresolved" ? [a.ref, "old"] : [b.ref, "new"];
@@ -9186,6 +9278,10 @@ function runCheck(opts) {
     git.close();
   }
 }
+var MAX_BARE = 2e3;
+var MAX_BARE_SIZE = 2 ** 20;
+var NO_WAY = "it is a symbolic link that does not lead to a file in the repository";
+var STRAYED = "This file is a symbolic link that changed and that cannot be followed inside the repository, so it cannot be compared.";
 function checkRepo(git, opts) {
   const schemaGlobs = (opts.schemas ?? []).map(globToRegExp);
   const dbtGlobs = (opts.dbt ?? []).map(globToRegExp);
@@ -9196,10 +9292,23 @@ function checkRepo(git, opts) {
   const mergeBase = git.mergeBase(base, headCommit);
   const wanted = (p) => /\.(json|ya?ml|sql|py)$/i.test(p) || matches2(schemaGlobs, p) || matches2(dbtGlobs, p);
   const headTree = opts.head === void 0 ? git.workingTree(wanted) : headCommit;
-  const oldTree = git.tree(mergeBase);
-  const newTree = git.tree(headTree);
+  const oldRaw = git.tree(mergeBase);
+  const newRaw = git.tree(headTree);
+  const blobs = git.blobs([...oldRaw.values(), ...newRaw.values()].filter((e) => e.mode === "120000"));
+  const content = (e) => {
+    let buf = blobs.get(e.oid);
+    if (!buf) {
+      buf = git.blobs([e]).get(e.oid);
+      blobs.set(e.oid, buf);
+    }
+    return buf.toString("utf8");
+  };
+  const oldLinks = new Links(oldRaw, content);
+  const newLinks = new Links(newRaw, content);
+  const oldTree = oldLinks.view(wanted);
+  const newTree = newLinks.view(wanted);
   const renames = git.renames(mergeBase, headTree, schemaGlobs.length + dbtGlobs.length > 0 ? [] : ["*.json", "*.yml", "*.yaml"]);
-  for (const [from, to] of renames) if (inSkippedDir(to)) renames.delete(from);
+  for (const [from, to] of renames) if (inSkippedDir(to) || newTree.has(from)) renames.delete(from);
   const pairs = [];
   const arrivals = new Set(renames.values());
   for (const old of oldTree.values()) {
@@ -9214,52 +9323,33 @@ function checkRepo(git, opts) {
   const sizes = git.sizes([...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && maybeSchema(e)));
   const tooBig = (e) => maybeSchema(e) && !namedSchema(e.path) && (sizes.get(e.oid) ?? 0) > MAX_JSON;
   const maybeDbt = (e) => !inSkippedDir(e.path) && !isProjectFile(e.path) && (dbtGlobs.length > 0 ? matches2(dbtGlobs, e.path) : inScope(e.path) && isYaml(e.path));
-  const blobs = git.blobs(
+  const read2 = git.blobs(
     [...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && (maybeSchema(e) && !tooBig(e) || maybeDbt(e) || isProjectFile(e.path) && !inSkippedDir(e.path)))
   );
-  const text = (e) => {
-    if (!e || !isFile(e)) return void 0;
-    return content(e);
-  };
-  const content = (e) => {
-    let buf = blobs.get(e.oid);
-    if (!buf) {
-      buf = git.blobs([e]).get(e.oid);
-      blobs.set(e.oid, buf);
-    }
-    return buf.toString("utf8");
-  };
+  for (const [oid, buf] of read2) blobs.set(oid, buf);
+  const text = (e) => e && isFile(e) ? content(e) : void 0;
   const changes = [];
   const skipped = [];
   const notes = [];
   let found = 0;
-  const targets = (tree) => {
-    const links = [...tree.values()].filter((e) => !isFile(e));
-    const at = (path) => {
-      let p = path;
-      for (let hops = 0; hops < 20; hops++) {
-        const through = links.find((e) => p === e.path || p.startsWith(`${e.path}/`));
-        if (!through) return tree.get(p);
-        if (!isLink(through)) return through;
-        p = posix3.normalize(posix3.join(posix3.dirname(through.path), content(through), p.slice(through.path.length)));
-        if (p.startsWith("../") || content(through).startsWith("/")) return through;
-      }
-      return void 0;
-    };
+  const targets = (tree, links) => {
     return new Targets(
-      (path) => text(at(path)),
+      (path) => text(links.file(path)),
       () => {
-        const list = [...tree.values()].filter((e) => isFile(e) && (/\.(json|ya?ml|jsonschema|schema)$/i.test(e.path) || matches2(schemaGlobs, e.path)));
+        const all = [...tree.values()].filter(isFile);
+        const bare = all.filter((e) => !posix4.basename(e.path).includes("."));
+        const list = all.filter((e) => /\.(json|ya?ml|jsonschema|schema)$/i.test(e.path) || matches2(schemaGlobs, e.path));
+        if (bare.length <= MAX_BARE) list.push(...bare);
         const size = git.sizes(list);
-        const small = list.filter((e) => (size.get(e.oid) ?? 0) <= MAX_JSON);
+        const small = list.filter((e) => (size.get(e.oid) ?? 0) <= (posix4.basename(e.path).includes(".") ? MAX_JSON : MAX_BARE_SIZE));
         for (const [oid, buf] of git.blobs(small.filter((e) => !blobs.has(e.oid)))) blobs.set(oid, buf);
         return small.map((e) => e.path);
       },
-      (path) => at(path)?.oid ?? ""
+      (path) => links.mark(path)
     );
   };
-  const oldTargets = targets(oldTree);
-  const newTargets = targets(newTree);
+  const oldTargets = targets(oldRaw, oldLinks);
+  const newTargets = targets(newRaw, newLinks);
   const isSchema = (e) => {
     if (!e || !maybeSchema(e)) return false;
     if (namedSchema(e.path)) return true;
@@ -9268,9 +9358,22 @@ function checkRepo(git, opts) {
     const parsed = parseJson(t);
     return parsed.ok ? String(own(parsed.value, "$schema") ?? "").includes("json-schema.org") : /"\$schema"\s*:\s*"[^"]*json-schema\.org/.test(t);
   };
+  const strayed = (old, now) => !!old && !!now && (isLink(old) || isLink(now)) && (isLink(old) !== isLink(now) || old.oid !== now.oid || oldLinks.mark(old.path) !== newLinks.mark(now.path));
+  const seenElsewhere = (e) => {
+    if (!e?.via || !e.real || !maybeSchema({ ...e, path: e.real })) return false;
+    const [a, b] = [oldLinks.walk(e.via.link), newLinks.walk(e.via.link)];
+    return !!a && !!b && "path" in a && "path" in b && a.path === b.path;
+  };
   for (const { old, now } of pairs) {
     const label = (now ?? old)?.path;
+    if ([old, now].every((e) => !e || seenElsewhere(e)) && (!old || !now || old.real === now.real)) continue;
     if (!isSchema(old) && !isSchema(now)) {
+      if ([old, now].some((e) => e && maybeSchema(e)) && strayed(old, now)) {
+        found++;
+        skipped.push({ file: label, reason: NO_WAY });
+        changes.push(change("JS902", label, "", STRAYED));
+        continue;
+      }
       if ([old, now].some((e) => e && tooBig(e))) {
         found++;
         skipped.push({ file: label, reason: "larger than 20 MB and not named *.schema.json" });
@@ -9279,8 +9382,8 @@ function checkRepo(git, opts) {
     }
     found++;
     if (isLink(old) || isLink(now)) {
-      skipped.push({ file: label, reason: "it is a symbolic link" });
-      if (old && now && isLink(old) !== isLink(now)) changes.push(change("JS902", label, "", "This file is a symbolic link in one of the revisions, so it cannot be compared."));
+      skipped.push({ file: label, reason: NO_WAY });
+      if (strayed(old, now)) changes.push(change("JS902", label, "", STRAYED));
       else if (!now) changes.push(...diffSchemas({}, void 0, { file: label }));
       continue;
     }
@@ -9293,23 +9396,41 @@ function checkRepo(git, opts) {
       }
       continue;
     }
-    const r = compareSchema(text(old) ?? "", text(now), { file: now?.path ?? old.path, oldFile: old.path, label, old: oldTargets, now: newTargets });
+    const compare = (oldFile, file) => compareSchema(text(old) ?? "", text(now), { file, oldFile, label, old: oldTargets, now: newTargets });
+    const r = compare(old.path, now?.path ?? old.path);
     changes.push(...r.changes);
+    if (now && (old.real ?? now.real) !== void 0 && [old, now].some((e) => text(e)?.includes('"$ref"'))) {
+      const said = new Set(r.changes.map((c) => JSON.stringify(c)));
+      changes.push(...compare(old.real ?? old.path, now.real ?? now.path).changes.filter((c) => !said.has(JSON.stringify(c))));
+    }
     if (r.skipped) skipped.push({ file: label, reason: r.skipped });
   }
   const projects = /* @__PURE__ */ new Set();
-  for (const e of [...oldTree.values(), ...newTree.values()]) if (isProjectFile(e.path) && !inSkippedDir(e.path)) projects.add(posix3.dirname(e.path));
+  for (const e of [...oldTree.values(), ...newTree.values()]) if (isProjectFile(e.path) && !inSkippedDir(e.path)) projects.add(posix4.dirname(e.path));
   const inProject = (p) => {
-    for (let d = posix3.dirname(p); ; d = posix3.dirname(d)) {
+    for (let d = posix4.dirname(p); ; d = posix4.dirname(d)) {
       if (projects.has(d)) return true;
       if (d === "." || d === "/") return false;
     }
   };
   const maybeModels = (e) => !!e && maybeDbt(e) && (dbtGlobs.length > 0 || inProject(e.path));
   const isDbt = (e) => maybeModels(e) && describesModels(text(e));
-  const governs = (p) => inScope(p) || git.prefix.startsWith(posix3.dirname(p) === "." ? "" : `${posix3.dirname(p)}/`);
+  const governs = (p) => inScope(p) || git.prefix.startsWith(posix4.dirname(p) === "." ? "" : `${posix4.dirname(p)}/`);
   const oldFiles = [];
   const newFiles = [];
+  const rootOf = (p) => {
+    let d = posix4.dirname(p);
+    while (d !== "." && d !== "/" && !projects.has(d)) d = posix4.dirname(d);
+    return d;
+  };
+  const linked = (tree) => {
+    const first = /* @__PURE__ */ new Map();
+    const key = (e) => JSON.stringify([rootOf(e.path), e.real ?? e.path]);
+    for (const e of tree.values()) if (e.real !== void 0 && maybeModels(e) && !first.has(key(e))) first.set(key(e), e.path);
+    return (e) => (first.get(key(e)) ?? e.path) !== e.path;
+  };
+  const doubles = /* @__PURE__ */ new Map([[oldFiles, linked(oldTree)], [newFiles, linked(newTree)]]);
+  let described = 0;
   for (const { old, now } of pairs) {
     const label = (now ?? old)?.path;
     const sides = [[old, oldFiles], [now, newFiles]];
@@ -9320,29 +9441,34 @@ function checkRepo(git, opts) {
     }
     if (isProjectFile(label) && !inSkippedDir(label) && governs(label)) {
       found++;
-      if ([old, now].some((e) => e && !parseYaml(text(e) ?? "").ok)) skipped.push({ file: label, reason: "could not be parsed as YAML" });
+      described++;
+      if (strayed(old, now)) changes.push(change("DBT902", label, "", STRAYED));
+      if (isLink(old) || isLink(now)) skipped.push({ file: label, reason: NO_WAY });
+      else if ([old, now].some((e) => e && !parseYaml(text(e) ?? "").ok)) skipped.push({ file: label, reason: "could not be parsed as YAML" });
       continue;
     }
     if (!isDbt(old) && !isDbt(now)) {
       const link = [old, now].some((e) => maybeModels(e) && isLink(e));
       if (link || dbtGlobs.length > 0 && (maybeModels(old) || maybeModels(now))) {
         found++;
-        skipped.push({ file: label, reason: link ? "it is a symbolic link" : "it has no top-level models:" });
+        skipped.push({ file: label, reason: link ? NO_WAY : "it has no top-level models:" });
+        if (strayed(old, now)) changes.push(change("DBT902", label, "", STRAYED));
       }
       continue;
     }
     found++;
     if (isLink(old) || isLink(now)) {
-      skipped.push({ file: label, reason: "it is a symbolic link in one of the revisions" });
-      changes.push(change("DBT902", label, "", "This file is a symbolic link in one of the revisions, so it cannot be compared."));
+      skipped.push({ file: label, reason: NO_WAY });
+      changes.push(change("DBT902", label, "", STRAYED));
       continue;
     }
-    for (const [e, into] of sides) if (e) into.push([e.path, text(e) ?? ""]);
+    for (const [e, into] of sides) if (e && !doubles.get(into)?.(e)) into.push([e.path, text(e) ?? ""]);
     if ([old, now].some((e) => e && !parseYaml(text(e) ?? "").ok)) skipped.push({ file: label, reason: "could not be parsed as YAML" });
   }
   changes.push(...diffDbt(Object.fromEntries(oldFiles), Object.fromEntries(newFiles)).filter((c) => !isProjectFile(c.file) || governs(c.file)));
   const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && p.endsWith(".schema.json")).length;
   if (ignored > 0) notes.push(`Not looked at: ${ignored} *.schema.json file(s) inside node_modules, target, dbt_packages or dist.`);
+  if (described > 0 && described === found) notes.push("No JSON Schema or dbt model files were found, only dbt_project.yml.");
   if (git.treeId(mergeBase) === git.treeId(headTree)) notes.push("The base and the head have the same content, so there was nothing to compare.");
   return finish(changes, found, skipped, notes);
 }
@@ -9420,7 +9546,7 @@ function toMarkdown(r, limit = COMMENT_LIMIT) {
     else body.push("", `**${cls}**`, "", ...lines2);
   }
   if (shown < r.changes.length) {
-    body.push("", `Cut to fit: ${r.changes.length - shown} of ${r.changes.length} changes are not listed here. The most serious ones are listed first. Run schema-breakcheck check to see all of them.`);
+    body.push("", `...and ${r.changes.length - shown} more (${r.changes.length} changes in all). The most serious ones are listed first. Run schema-breakcheck check to see all of them.`);
   }
   return `${[...head, ...body, ...tail].join("\n")}
 `;

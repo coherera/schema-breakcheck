@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync, mkdirSync, readdirSync, symlinkSync, unlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { diffJsonSchema } from '../src/index.js';
+import { diffDbt, diffJsonSchema } from '../src/index.js';
 import { check, cli, Repo } from './helpers.js';
 
 type Files = Record<string, unknown>;
@@ -186,4 +186,116 @@ describe('no false alarms', () => {
     expect(diff({ const: 'a' }, { enum: ['b'] }).map((x) => x.split(' ')[0])).toContain('JS007');
     expect(diff({ const: 'a' }, { enum: ['a'], const: 'b' }).map((x) => x.split(' ')[0])).toContain('JS007');
   });
+});
+
+describe('symbolic links are followed inside the repository', () => {
+  const s = (type: string, more: S = {}): S => ({ type: 'object', properties: { a: { type } }, ...more });
+  type Links = Record<string, string>;
+  /** Commits files and links, changes them, commits again and checks from `sub`. */
+  async function go(old: [Files, Links], now: [Files, Links], sub = '.'): Promise<Awaited<ReturnType<typeof check>>> {
+    const r = new Repo();
+    for (const [files, links] of [old, now]) {
+      for (const [f, c] of Object.entries(files)) {
+        if (c === undefined) r.git('rm', '-q', f);
+        else r.write(f, c);
+      }
+      for (const [f, to] of Object.entries(links)) {
+        mkdirSync(dirname(join(r.dir, f)), { recursive: true });
+        if (lstatSync(join(r.dir, f), { throwIfNoEntry: false })) unlinkSync(join(r.dir, f));
+        symlinkSync(to, join(r.dir, f));
+      }
+      r.commit();
+    }
+    return check(join(r.dir, sub), '--base', 'HEAD~1', '--head', 'HEAD');
+  }
+  const breaks = ['JS005 api.schema.json'];
+
+  it('a schema link that points elsewhere now, or whose target changed', async () => {
+    const two = { 'v1.json': s('number'), 'v2.json': s('integer') };
+    expect((await go([two, { 'api.schema.json': 'v1.json' }], [{}, { 'api.schema.json': 'v2.json' }])).rules).toEqual(breaks);
+    expect((await go([{ 'v1.txt': s('number') }, { 'api.schema.json': 'v1.txt' }], [{ 'v1.txt': s('integer') }, {}])).rules).toEqual(breaks);
+    const got = await go([{ 'v1.txt': s('number') }, { 'api.schema.json': 'v1.txt' }], [{ 'b.txt': 'b' }, {}]);
+    expect([got.rules, got.checked, got.found]).toEqual([[], 1, 1]);
+  });
+  it('a file that becomes a link to the same content is no change', async () => {
+    expect((await go([{ 'api.schema.json': s('number') }, {}], [{ 'v1.txt': s('number') }, { 'api.schema.json': 'v1.txt' }])).rules).toEqual([]);
+    expect((await go([{ 'api.schema.json': s('number') }, {}], [{ 'v1.txt': s('integer') }, { 'api.schema.json': 'v1.txt' }])).rules).toEqual(breaks);
+  });
+  it('a $ref in a linked schema is looked up next to the link and next to the file', async () => {
+    const a = { properties: { a: { $ref: 'defs.txt' } } };
+    expect((await go([{ 'x/v1.txt': a, 'x/defs.txt': { type: 'number' } }, { 'api.schema.json': 'x/v1.txt' }], [{ 'x/defs.txt': { type: 'integer' } }, {}])).rules).toEqual(breaks);
+    expect((await go([{ 'x/v1.txt': a, 'defs.txt': { type: 'number' } }, { 'api.schema.json': 'x/v1.txt' }], [{ 'defs.txt': { type: 'integer' } }, {}])).rules).toEqual(breaks);
+  });
+  it('a link to a folder', async () => {
+    const two = { 'v1/a.schema.json': s('number'), 'v2/a.schema.json': s('integer') };
+    expect((await go([two, { cur: 'v1' }], [{}, { cur: 'v2/' }])).rules).toEqual(['JS005 cur/a.schema.json']);
+    // The same link to a changed file: reported once, where the file is.
+    expect((await go([two, { cur: 'v1' }], [{ 'v1/a.schema.json': s('integer') }, {}])).rules).toEqual(['JS005 v1/a.schema.json']);
+    expect((await go([{ ...two, 'in/x.txt': 'x' }, { 'in/cur': '../v1' }], [{ 'v1/a.schema.json': s('integer') }, {}], 'in')).rules).toEqual(['JS005 in/cur/a.schema.json']);
+    // Links in a circle end.
+    expect((await go([two, { 'v1/up': '..', 'v1/b': '../v2', 'v2/b': '../v1', loop: 'loop' }], [{ 'v1/a.schema.json': s('integer') }, {}])).rules).toEqual(['JS005 v1/a.schema.json']);
+  });
+  it('is unknown when the link changed and cannot be followed', async () => {
+    for (const [a, b] of [['/x/1', '/x/2'], ['../../1', '../../2'], ['none1', 'none2']] as const) {
+      expect((await go([{}, { 'api.schema.json': a }], [{}, { 'api.schema.json': b }])).rules).toEqual(['JS902 api.schema.json']);
+      const dbt = { 'dbt_project.yml': 'name: p\n' };
+      expect((await go([dbt, { 'models/o.yml': a }], [{}, { 'models/o.yml': b }])).rules).toEqual(['DBT902 models/o.yml']);
+      expect((await go([{}, { 'dbt_project.yml': a }], [{}, { 'dbt_project.yml': b }])).rules).toEqual(['DBT902 dbt_project.yml']);
+    }
+    expect((await go([{ 'v1.txt': s('number') }, { 'api.schema.json': 'v1.txt' }], [{}, { 'api.schema.json': '/x' }])).rules).toEqual(['JS902 api.schema.json']);
+    const same = await go([{}, { 'api.schema.json': '/x' }], [{ 'b.txt': 'b' }, {}]);
+    expect([same.rules, same.checked, same.found]).toEqual([[], 0, 1]);
+  });
+  it('in the working tree', async () => {
+    const r = new Repo();
+    r.write('v1/a.txt', s('number')).write('v2/a.txt', s('integer')).write('b.schema.json', { $ref: 'v1/a.txt' });
+    symlinkSync('v1/a.txt', join(r.dir, 'api.schema.json'));
+    symlinkSync('v1', join(r.dir, 'cur'));
+    r.commit();
+    r.write('v1/a.txt', s('integer'));
+    expect((await check(r.dir, '--base', 'HEAD')).rules).toEqual(['JS005 api.schema.json', 'JS005 b.schema.json']);
+    r.write('v1/a.txt', s('number'));
+    expect((await check(r.dir, '--base', 'HEAD')).rules).toEqual([]);
+    unlinkSync(join(r.dir, 'cur'));
+    r.write('cur/a.txt', 'a');
+    expect((await check(r.dir, '--base', 'HEAD')).rules).toEqual([]);
+    unlinkSync(join(r.dir, 'api.schema.json'));
+    symlinkSync('v2/a.txt', join(r.dir, 'api.schema.json'));
+    expect((await check(r.dir, '--base', 'HEAD')).rules).toEqual(['JS005 api.schema.json']);
+  });
+  it('dbt files', async () => {
+    const yml = (type: string): string => `models:\n  - name: o\n    config: {contract: {enforced: true}}\n    columns:\n      - {name: id, data_type: ${type}}\n`;
+    const p = { 'dbt_project.yml': 'name: p\n', 'models/o.sql': 'x' };
+    expect((await go([{ ...p, 'models/v1.yml': yml('int') }, { 'models/o.yml': 'v1.yml' }], [{ 'models/v1.yml': undefined, 'meta/v2.txt': yml('text') }, { 'models/o.yml': '../meta/v2.txt' }])).rules).toEqual(['DBT005 models/o.yml']);
+    expect((await go([{ ...p, 'meta/o.yml': yml('int') }, { 'models/o.yml': '../meta/o.yml' }], [{ 'meta/o.yml': yml('text') }, {}])).rules).toEqual(['DBT005 models/o.yml']);
+    const shared = { 'p/dbt_project.yml': 'name: p\n', 'shared/o.sql': 'x', 'shared/o.yml': yml('int') };
+    expect((await go([shared, { 'p/models': '../shared' }], [{ 'shared/o.yml': yml('text') }, {}])).rules).toEqual(['DBT005 p/models/o.yml']);
+    expect((await go([shared, { 'p/models': '../shared' }], [{ 'shared/o.sql': undefined }, {}])).rules).toEqual(['DBT001 p/models/o.yml']);
+  });
+});
+
+it('a $ref that matches a file only when case is ignored', async () => {
+  const a = { 'a.schema.json': { $ref: 'Lib/Defs.json#/d' }, 'lib/defs.json': { d: { type: 'number' } } };
+  expect(await run(a, { 'lib/defs.json': { d: { type: 'integer' } } })).toEqual(['JS901 a.schema.json']);
+  expect(await run(a, { 'b.txt': 'b' })).toEqual([]);
+});
+
+it('a file without an extension is found by its $id', async () => {
+  const d = (type: string): S => ({ $id: 'https://ex.com/defs', definitions: { m: { type } } });
+  expect(await run({ 'a.schema.json': { $ref: 'https://ex.com/defs#/definitions/m' }, 'shared/defs': d('number') }, { 'shared/defs': d('integer') })).toEqual(['JS005 a.schema.json']);
+});
+
+it('group changed on a model whose access is not stated in its YAML', () => {
+  const m = (access: string, group: string): Record<string, string> => ({ 'dbt_project.yml': 'name: p', 'models/m.yml': `models:\n  - name: m\n    group: ${group}\n${access && `    access: ${access}\n`}` });
+  const go = (a: string, b: string): string[] => diffDbt(m(a, 'x'), m(b, 'y')).filter((c) => c.pointer.endsWith('group')).map((c) => c.rule);
+  expect([go('', ''), go('private', ''), go('protected', ''), go('public', '')]).toEqual([['DBT901'], ['DBT901'], ['DBT901'], ['DBT901']]);
+  expect([go('protected', 'protected'), go('public', 'public'), go('', 'public')]).toEqual([['DBT017'], ['DBT017'], ['DBT017']]);
+  expect(diffDbt(m('', 'x'), m('', 'y'))[0]?.message).toContain('dbt_project.yml or in SQL');
+});
+
+it('says so when only dbt_project.yml was found', async () => {
+  const r = new Repo();
+  r.write('dbt_project.yml', 'name: p\n').commit();
+  r.write('a.txt', 'a').commit();
+  expect((await cli(r.dir, 'check', '--base', 'HEAD~1')).out).toContain('No JSON Schema or dbt model files were found, only dbt_project.yml.');
 });
