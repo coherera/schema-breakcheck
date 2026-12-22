@@ -59,3 +59,8 @@ it.each(['profile: ', 'quoting:\n  identifier: '])('%s changed in dbt_project.ym
   const at = (v: string): Record<string, string> => ({ 'dbt_project.yml': `name: p\n${key}${v}\n`, 'models/orders.sql': '', 'models/s.yml': yml });
   expect(rules(at('true'), at('false'))).toEqual(['DBT019 ']);
 });
+
+it('an added property that only another alternative declares is safe, as RULES.md says under JS002', () => {
+  const kind = (k: string, more: S): S => ({ properties: { kind: { const: k }, ...more }, required: ['kind'] });
+  expect(verdict({ anyOf: [kind('a', { value: str }), kind('b', {})] }, { anyOf: [kind('a', { value: str }), kind('b', { value: str })] })).toBe('safe');
+});

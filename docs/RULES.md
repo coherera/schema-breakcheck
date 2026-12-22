@@ -18,7 +18,7 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | Rule | Change | Class |
 |---|---|---|
 | JS001 | property removed from `properties` | breaking |
-| JS002 | property added, not required. When a pattern in `patternProperties` or a schema in `additionalProperties` already covered the name, the new schema is also compared with that one, which can add JS005 and others. JS900 is added when the tool cannot tell whether a pattern covers the name, or when another part of the schema for the same object (a parent, an `allOf` branch, a `$ref` beside it) already declares or requires it, or a `dependent*` keyword names it | safe |
+| JS002 | property added, not required. When a pattern in `patternProperties` or a schema in `additionalProperties` already covered the name, the new schema is also compared with that one, which can add JS005 and others. JS900 is added when the tool cannot tell whether a pattern covers the name, or when another part of the schema for the same object (a parent, an `allOf` branch, a `$ref` beside it) already declares or requires it, or a `dependent*` keyword names it. Another `anyOf` branch does not count: when the `kind: b` branch gains `value`, that is safe although the `kind: a` branch has a `value`, and `{"kind": "b", "value": 5}` can now be rejected | safe |
 | JS003 | name added to `required` (existing or new property) | breaking |
 | JS004 | name removed from `required` | warning |
 | JS005 | allowed `type` set loses a member (`integer` counts as part of `number`; a missing `type` allows every type); a schema becomes `false`, or a property is added as `false` | breaking |

@@ -20,7 +20,7 @@ This is the most useful thing you can report. The two versions of the schema are
 - A fix comes with a test that fails without it.
 - Sign off your commits with `git commit -s`.
 - A new rule, or a change to one, starts as an issue with a real example. The maintainers decide, and say why.
-- An issue with an idea that does not fit what the tool is for is closed with a reason. That is not a judgement of the idea.
+- An idea that does not fit what the tool is for gets an answer that says why. That is not a judgement of the idea.
 - [CONTRIBUTING.md](CONTRIBUTING.md) has the commands and the sign-off.
 
 ## Rules and versions
