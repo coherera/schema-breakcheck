@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/coherera/schema-breakcheck/security/advisories/new
+    about: Report it privately. A breaking change that can be hidden behind a safe result on purpose belongs here too.

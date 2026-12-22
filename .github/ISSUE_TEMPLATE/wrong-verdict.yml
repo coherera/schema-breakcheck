@@ -1,0 +1,38 @@
+name: A wrong verdict
+description: The tool called a change safe, breaking, a warning or unknown, and it is not.
+labels: [bug]
+body:
+  - type: textarea
+    id: old
+    attributes:
+      label: The old version
+      description: Cut it down as far as you can. Leave out anything private.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: new
+    attributes:
+      label: The new version
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: printed
+    attributes:
+      label: What the tool printed
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What it should have said, and why
+      description: For a change called safe, data that was valid and is now rejected is the best proof.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `schema-breakcheck --version` prints, or the tag of the Action.

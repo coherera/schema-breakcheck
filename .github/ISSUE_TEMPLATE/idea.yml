@@ -1,0 +1,11 @@
+name: A new rule or another idea
+description: Something the tool should judge or do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: example
+    attributes:
+      label: A real example
+      description: The change you made, and what you wanted the tool to say.
+    validations:
+      required: true
