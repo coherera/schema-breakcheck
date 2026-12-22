@@ -1,6 +1,6 @@
 # Contributing
 
-Issues and pull requests are welcome. A sentence of what and why is enough.
+Issues and pull requests are welcome. A sentence of what and why is enough, and no template is required.
 
 ```sh
 npm ci
