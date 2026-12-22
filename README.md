@@ -51,7 +51,7 @@ Each change is `breaking`, `warning`, `safe` or `unknown`. `unknown` means the t
 
 **A column dropped from a model without an enforced contract is a warning, not breaking.** Without `contract: {enforced: true}`, the YAML is only documentation: dbt does not hold the model to it, so a column can leave the YAML and stay in the table, or the other way round. The files cannot prove which it was. With an enforced contract, the same change is breaking. Use `--strict` if you want warnings to fail too.
 
-Only a contract stated on the model itself counts. One that is inherited from `dbt_project.yml` is not seen. When `name`, `model-paths`, `vars` or `models` changes in that file, the result is `unknown` and names the changed keys.
+Only a contract stated on the model itself counts. One that is inherited from `dbt_project.yml` is not seen. When `name`, `profile`, `quoting`, `model-paths`, `vars` or `models` changes in that file, the result is `unknown` and names the changed keys. The same goes for a model whose file moves to a folder that has other settings there.
 
 ## Command line
 
@@ -125,7 +125,7 @@ It always writes the result to the job summary. It posts one comment on the pull
 
 Outputs: `result` (`breaking`, `unknown`, `warning`, `safe`, `no-files` or `error`), `breaking`, `warnings` and `unknown` (counts).
 
-When something is breaking, the comment ends with one line that links to CoreModels, a product of the company that makes this tool. The link carries `utm` tags, so that we can count visits that come from it; nothing else is counted. `coremodels-link: false` turns the line off.
+When something is breaking, the comment ends with one line that links to a free JSON Schema visualizer and names CoreModels. Both are made by the company that makes this tool. The link carries `utm` tags, so that we can count visits that come from it; nothing else is counted. `coremodels-link: false` turns the line off.
 
 ## What it does not do
 
@@ -153,6 +153,6 @@ console.log(summarize(changes).class);
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md) and [MAINTAINERS.md](https://github.com/coherera/schema-breakcheck/blob/main/MAINTAINERS.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). What changed in each version is in [CHANGELOG.md](https://github.com/coherera/schema-breakcheck/blob/main/CHANGELOG.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md) and [MAINTAINERS.md](https://github.com/coherera/schema-breakcheck/blob/main/MAINTAINERS.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 Built by ARAMAI (https://aramai.net)

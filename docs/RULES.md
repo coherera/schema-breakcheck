@@ -18,7 +18,7 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | Rule | Change | Class |
 |---|---|---|
 | JS001 | property removed from `properties` | breaking |
-| JS002 | property added, not required. When a pattern in `patternProperties` or a schema in `additionalProperties` already covered the name, the new schema is also compared with that one, which can add JS005 and others. JS900 is added when the tool cannot tell whether a pattern covers the name, or when another part of the schema for the same object (a parent, an `allOf` branch, a `$ref` beside it) already declares it | safe |
+| JS002 | property added, not required. When a pattern in `patternProperties` or a schema in `additionalProperties` already covered the name, the new schema is also compared with that one, which can add JS005 and others. JS900 is added when the tool cannot tell whether a pattern covers the name, or when another part of the schema for the same object (a parent, an `allOf` branch, a `$ref` beside it) already declares or requires it, or a `dependent*` keyword names it | safe |
 | JS003 | name added to `required` (existing or new property) | breaking |
 | JS004 | name removed from `required` | warning |
 | JS005 | allowed `type` set loses a member (`integer` counts as part of `number`; a missing `type` allows every type); a schema becomes `false`, or a property is added as `false` | breaking |
@@ -81,7 +81,7 @@ The same rules apply inside `properties`, `items` and a schema-valued `additiona
 | DBT016 | any other test or constraint removed or weakened (`relationships`, `check`, a custom test) | warning |
 | DBT018 | `materialized` changed to `ephemeral` (the table or view is no longer built) | breaking |
 | DBT017 | `materialized` changed to any other stated value, `docs`, `persist_docs`, indexes, clustering, partitioning or hooks changed; `access` widened; `enabled` set to true; `group` changed while the YAML of the model states `access: public` or `protected` | safe |
-| DBT019 | `name`, `model-paths` (or its old name `source-paths`), `vars` or anything under `models` changed in `dbt_project.yml`, or that file was removed while models below it are still described. The changed keys are named. Which models they reach is not worked out. Other keys in that file are ignored | unknown |
+| DBT019 | `name`, `profile`, `quoting`, `model-paths` (or its old name `source-paths`), `vars` or anything under `models` changed in `dbt_project.yml`, or that file was removed while models below it are still described. The changed keys are named. Which models they reach is not worked out. Other keys in that file are ignored. Also reported on a model whose file moved to a folder for which `models` in that file has other settings, unless they are only tags, docs, meta, indexes, hooks or a `materialized` that still builds something | unknown |
 | DBT020 | `group` changed on a model whose `access` is `private` in both revisions (the models of its old group can no longer use it) | breaking |
 | DBT901 | any other key changed on a model or a column that exists in both revisions. This includes `materialized` removed or set to a Jinja expression (either can mean `ephemeral`), a contract that goes between not stated and stated as not enforced, and settings of a test such as `name` or `store_failures`. Also `group` changed on a model whose YAML does not state `access`, which may be set in `dbt_project.yml` or in SQL | unknown |
 | DBT900 | a model with `versions:` whose `versions` block or `latest_version` changed | unknown |

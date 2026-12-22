@@ -7859,7 +7859,8 @@ function read(files) {
       if (roots.has(d) || d === "" || d === "/") return d;
     }
   };
-  const side = { models: /* @__PURE__ */ new Map(), duplicates: /* @__PURE__ */ new Map(), broken: /* @__PURE__ */ new Map(), roots, projects, hasFile: modelFiles(paths, projects) };
+  const code2 = paths.filter((p) => /\.(sql|py)$/i.test(p));
+  const side = { code: code2, models: /* @__PURE__ */ new Map(), duplicates: /* @__PURE__ */ new Map(), broken: /* @__PURE__ */ new Map(), roots, projects, hasFile: modelFiles(paths, projects) };
   for (const path of paths) {
     const root = rootOf(path);
     if (!isYaml(path) || isProjectFile(path)) continue;
@@ -7915,6 +7916,8 @@ function diffDbt(oldFiles, newFiles) {
         out.push(change("DBT001", next.file, ptr("models", was.name), `The .sql or .py file of model ${show(was.name)} was removed. Its YAML is still there.`));
         continue;
       }
+      const moved = otherFolder(was, next, old, now);
+      if (moved.length > 0) out.push(change("DBT019", next.file, ptr("models", was.name), `The file of model ${show(was.name)} moved to a folder that gets other settings from dbt_project.yml: ${moved.map((k) => clip(k, 100)).join(", ")}. The tool does not work out what they do to this model.`));
       const [da, db] = [old.duplicates.get(key), now.duplicates.get(nextKey)];
       if (da || db) {
         if (canon((da ?? [was]).map((m) => m.def)) !== canon((db ?? [next]).map((m) => m.def))) {
@@ -7941,6 +7944,42 @@ function fileGone(was, next, old, now) {
   if (a.has("") !== b.has("")) return old.hasFile([...a.values()].flat(), was.root) && !now.hasFile([...b.values()].flat(), next.root);
   return [...a].some(([id, stems]) => b.has(id) && old.hasFile(stems, was.root) && !now.hasFile([...stems, ...b.get(id)], next.root));
 }
+function folderSettings(model, side) {
+  const project = side.projects.get(model.root)?.value;
+  if (!project?.ok) return [];
+  const stems = new Set([...fileGroups(model.name, model.def).values()].flat());
+  const out = /* @__PURE__ */ new Map();
+  for (const dir of [modelPaths(project.value)].flat().filter((d) => typeof d === "string")) {
+    const top = posix2.join(model.root, dir, "/").replace(/^\.\/$/, "");
+    for (const path of side.code) {
+      const steps = path.slice(top.length).replace(/\.(sql|py)$/i, "").split("/");
+      if (!path.startsWith(top) || !stems.has(steps.at(-1))) continue;
+      const got = {};
+      let at = own(project.value, "models");
+      for (const step of [void 0, String(own(project.value, "name")), ...steps]) {
+        if (step !== void 0) at = own(at, step);
+        if (!isObj(at)) break;
+        for (const [k, v] of Object.entries(at)) if (k.startsWith("+") || !isObj(v)) got[k.replace(/^\+/, "")] = v;
+      }
+      out.set(canon(got), got);
+    }
+  }
+  return [...out.values()];
+}
+var NOT_FOR_READERS = /* @__PURE__ */ new Set(["tags", "meta", "docs", "persist_docs", "indexes", "pre_hook", "post_hook", "pre-hook", "post-hook"]);
+function otherFolder(was, next, old, now) {
+  const all = (m, s) => own(s.projects.get(m.root)?.value?.value, "models");
+  if (canon(all(was, old)) !== canon(all(next, now))) return [];
+  const [before, after] = [folderSettings(was, old), folderSettings(next, now)];
+  if (before.length === 0 || after.length === 0) return [];
+  const keys = new Set([...before, ...after].flatMap((o) => Object.keys(o)));
+  return [...keys].filter((k) => {
+    if (NOT_FOR_READERS.has(k)) return false;
+    const [x, y] = [before, after].map((list) => list.map((o) => own(o, k)));
+    if (canon(x) === canon(y)) return false;
+    return k !== "materialized" || y.some((v) => !filled(v) || isJinja(v) || String(v).toLowerCase() === "ephemeral");
+  });
+}
 function changedKeys(a, b, at) {
   if (canon(a) === canon(b)) return [];
   if (!isObj(a) || !isObj(b)) return [at];
@@ -7962,7 +8001,7 @@ function diffProjects(old, now, out) {
     }
     const [a, b] = [was.value.value, next.value.value];
     const keys = [
-      ...changedKeys(own(a, "name"), own(b, "name"), "name"),
+      ...["name", "profile", "quoting"].flatMap((k) => changedKeys(own(a, k), own(b, k), k)),
       ...changedKeys(modelPaths(a), modelPaths(b), "model-paths"),
       ...changedKeys(own(a, "vars"), own(b, "vars"), "vars"),
       ...changedKeys(own(a, "models"), own(b, "models"), "models")
@@ -8589,16 +8628,17 @@ var Differ = class {
   }
   /**
    * An added optional property is safe because data rarely carries undeclared names. When another schema that judges
-   * the same object (a parent, an allOf branch, a $ref next to it) already declares the name, that reason is gone.
+   * the same object (a parent, an allOf branch, a $ref next to it) already declares or requires the name, that reason is gone.
    */
   declaredElsewhere(old, found) {
     const added = found.filter((f) => (f.inner ?? f.rule) === "JS002");
     if (added.length === 0) return found;
-    if (closure([old]).length < 2) return found;
+    const parts = closure([old]);
+    if (parts.length < 2 && !parts.some((p) => DEPENDENT.some((k) => p.kw.has(k)))) return found;
     const out = [...found];
     for (const f of added) {
       if (found.some((x) => x.pointer === f.pointer && classOf(x) === "unknown") || !isDeclared(old, f.pointer)) continue;
-      out.push({ rule: "JS900", pointer: f.pointer, message: "The added property is already declared by another part of the schema that applies to the same object, so data that was valid may now be rejected." });
+      out.push({ rule: "JS900", pointer: f.pointer, message: "Another part of the schema that applies to the same object already declares or requires the added property, so data that was valid may now be rejected." });
     }
     return out;
   }
@@ -8998,6 +9038,13 @@ function disjoint(p, q) {
   const [a, b] = [literalPrefix(p), literalPrefix(q)];
   return a !== "" && b !== "" && !a.startsWith(b) && !b.startsWith(a);
 }
+var DEPENDENT = ["dependentRequired", "dependentSchemas", "dependencies"];
+function dependsOn(kw, name) {
+  return DEPENDENT.some((k) => {
+    const v = kw.get(k)?.v;
+    return isObj(v) && (Object.hasOwn(v, name) || Object.values(v).some((x) => Array.isArray(x) && x.includes(name)));
+  });
+}
 function closure(nodes, skip = /* @__PURE__ */ new Set()) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
@@ -9010,6 +9057,7 @@ function closure(nodes, skip = /* @__PURE__ */ new Set()) {
     if (e.kind === "split") stack.push(e.target, e.siblings);
     if (e.kind !== "schema" && e.kind !== "unresolved") continue;
     out.push({ raw: n.v, kw: e.kw });
+    if (e.kind === "schema" && e.ignored) stack.push({ v: e.ignored, ctx: n.ctx });
     for (const k of IN_PLACE) {
       const sub = e.kw.get(k);
       if (!sub) continue;
@@ -9074,8 +9122,9 @@ function isDeclared(root, pointer) {
   const here = keywordsOf(self);
   if (here && openness(here.get("additionalProperties")) === "closed") return false;
   return closure(pool, skip).some(({ raw, kw }) => {
+    if (dependsOn(kw, name)) return true;
     if (raw === self?.v) return false;
-    if (child(kw, "properties", name)) return true;
+    if (child(kw, "properties", name) || names(kw.get("required")?.v)?.has(name)) return true;
     const patterns = kw.get("patternProperties");
     if (patterns && isObj(patterns.v) && Object.entries(patterns.v).some(([p, v]) => matches(p, name) !== false && openness({ v, ctx: patterns.ctx }) !== "open")) return true;
     return ["additionalProperties", "unevaluatedProperties"].some((k) => ["schema", "bad"].includes(openness(kw.get(k))));
@@ -9480,7 +9529,7 @@ function exitCode(r, strict) {
 // src/format.ts
 var MARKER = "<!-- schema-breakcheck -->";
 var COMMENT_LIMIT = 6e4;
-var COREMODELS_LINE = "Meant to make this change? [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) keeps a schema's version history, with review and approval on team plans. (CoreModels is made by the company behind this tool.)";
+var COREMODELS_LINE = "Meant to make this change? You can see a JSON Schema as a diagram in the free [schema visualizer](https://www.schematica.io/app/json-schema-visualizer?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment). CoreModels keeps a schema's version history, with review and approval on team plans. (Both are made by the company behind this tool.)";
 var hex = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
 function visible(s) {
   return s.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g, hex).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "�");

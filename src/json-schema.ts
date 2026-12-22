@@ -363,16 +363,17 @@ class Differ {
 
   /**
    * An added optional property is safe because data rarely carries undeclared names. When another schema that judges
-   * the same object (a parent, an allOf branch, a $ref next to it) already declares the name, that reason is gone.
+   * the same object (a parent, an allOf branch, a $ref next to it) already declares or requires the name, that reason is gone.
    */
   private declaredElsewhere(old: Node, found: Found[]): Found[] {
     const added = found.filter((f) => (f.inner ?? f.rule) === 'JS002');
     if (added.length === 0) return found;
-    if (closure([old]).length < 2) return found;
+    const parts = closure([old]);
+    if (parts.length < 2 && !parts.some((p) => DEPENDENT.some((k) => p.kw.has(k)))) return found;
     const out = [...found];
     for (const f of added) {
       if (found.some((x) => x.pointer === f.pointer && classOf(x) === 'unknown') || !isDeclared(old, f.pointer)) continue;
-      out.push({ rule: 'JS900', pointer: f.pointer, message: 'The added property is already declared by another part of the schema that applies to the same object, so data that was valid may now be rejected.' });
+      out.push({ rule: 'JS900', pointer: f.pointer, message: 'Another part of the schema that applies to the same object already declares or requires the added property, so data that was valid may now be rejected.' });
     }
     return out;
   }
@@ -823,6 +824,16 @@ function disjoint(p: string, q: string): boolean {
   return a !== '' && b !== '' && !a.startsWith(b) && !b.startsWith(a);
 }
 
+const DEPENDENT = ['dependentRequired', 'dependentSchemas', 'dependencies'];
+
+/** Do these keywords say what comes with this property, or that it comes with another one? */
+function dependsOn(kw: Keywords, name: string): boolean {
+  return DEPENDENT.some((k) => {
+    const v = kw.get(k)?.v;
+    return isObj(v) && (Object.hasOwn(v, name) || Object.values(v).some((x) => Array.isArray(x) && x.includes(name)));
+  });
+}
+
 /** The given schemas and all others that judge the same value with them. */
 function closure(nodes: Node[], skip: Set<unknown> = new Set()): { raw: unknown; kw: Keywords }[] {
   const out: { raw: unknown; kw: Keywords }[] = [];
@@ -836,6 +847,8 @@ function closure(nodes: Node[], skip: Set<unknown> = new Set()): { raw: unknown;
     if (e.kind === 'split') stack.push(e.target, e.siblings);
     if (e.kind !== 'schema' && e.kind !== 'unresolved') continue;
     out.push({ raw: n.v, kw: e.kw });
+    // Draft 7 ignores what stands next to a $ref, but some validators apply it.
+    if (e.kind === 'schema' && e.ignored) stack.push({ v: e.ignored, ctx: n.ctx });
     for (const k of IN_PLACE) {
       const sub = e.kw.get(k);
       if (!sub) continue;
@@ -902,8 +915,9 @@ function isDeclared(root: Node, pointer: string): boolean {
   const here = keywordsOf(self);
   if (here && openness(here.get('additionalProperties')) === 'closed') return false;
   return closure(pool, skip).some(({ raw, kw }) => {
+    if (dependsOn(kw, name)) return true;
     if (raw === self?.v) return false;
-    if (child(kw, 'properties', name)) return true;
+    if (child(kw, 'properties', name) || names(kw.get('required')?.v)?.has(name)) return true;
     const patterns = kw.get('patternProperties');
     if (patterns && isObj(patterns.v) && Object.entries(patterns.v).some(([p, v]) => matches(p, name) !== false && openness({ v, ctx: patterns.ctx }) !== 'open')) return true;
     return ['additionalProperties', 'unevaluatedProperties'].some((k) => ['schema', 'bad'].includes(openness(kw.get(k))));

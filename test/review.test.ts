@@ -108,7 +108,7 @@ describe('dbt project', () => {
     for (const key of ['models.p.+schema', 'models.p.+enabled', 'models.p.+contract']) expect(got.changes[0]?.message).toContain(key);
     for (const [a, b] of [['vars:\n  x: 1\n', 'vars:\n  x: 2\n'], ['', 'model-paths: [models, more]\n']]) expect(await run({ ...base, ...project(a as string) }, project(b as string))).toEqual(['DBT019 dbt_project.yml']);
     expect(await run(base, { 'dbt_project.yml': 'name: q\n' })).toEqual(['DBT019 dbt_project.yml']);
-    expect(await run({ ...base, ...project('') }, { 'dbt_project.yml': 'name: p\nversion: "2"\nprofile: x\nclean-targets: [target]\n' })).toEqual([]);
+    expect(await run({ ...base, ...project('') }, { 'dbt_project.yml': 'name: p\nversion: "2"\nclean-targets: [target]\n' })).toEqual([]);
     expect(await run(base, { 'dbt_project.yml': 'name: [' })).toEqual(['DBT902 dbt_project.yml']);
   });
   it('DBT019 only for a project that has something to do with the current folder', async () => {

@@ -84,7 +84,8 @@ function read(files) {
                 return d;
         }
     };
-    const side = { models: new Map(), duplicates: new Map(), broken: new Map(), roots, projects, hasFile: modelFiles(paths, projects) };
+    const code = paths.filter((p) => /\.(sql|py)$/i.test(p));
+    const side = { code, models: new Map(), duplicates: new Map(), broken: new Map(), roots, projects, hasFile: modelFiles(paths, projects) };
     for (const path of paths) {
         const root = rootOf(path);
         if (!isYaml(path) || isProjectFile(path))
@@ -149,6 +150,9 @@ export function diffDbt(oldFiles, newFiles) {
                 out.push(change('DBT001', next.file, ptr('models', was.name), `The .sql or .py file of model ${show(was.name)} was removed. Its YAML is still there.`));
                 continue;
             }
+            const moved = otherFolder(was, next, old, now);
+            if (moved.length > 0)
+                out.push(change('DBT019', next.file, ptr('models', was.name), `The file of model ${show(was.name)} moved to a folder that gets other settings from dbt_project.yml: ${moved.map((k) => clip(k, 100)).join(', ')}. The tool does not work out what they do to this model.`));
             const [da, db] = [old.duplicates.get(key), now.duplicates.get(nextKey)];
             if (da || db) {
                 if (canon((da ?? [was]).map((m) => m.def)) !== canon((db ?? [next]).map((m) => m.def))) {
@@ -184,6 +188,55 @@ function fileGone(was, next, old, now) {
         return old.hasFile([...a.values()].flat(), was.root) && !now.hasFile([...b.values()].flat(), next.root);
     return [...a].some(([id, stems]) => b.has(id) && old.hasFile(stems, was.root) && !now.hasFile([...stems, ...b.get(id)], next.root));
 }
+/** What `models` in dbt_project.yml says for each file of a model: the settings of its folders, where the deepest one wins. */
+function folderSettings(model, side) {
+    const project = side.projects.get(model.root)?.value;
+    if (!project?.ok)
+        return [];
+    const stems = new Set([...fileGroups(model.name, model.def).values()].flat());
+    const out = new Map();
+    for (const dir of [modelPaths(project.value)].flat().filter((d) => typeof d === 'string')) {
+        const top = posix.join(model.root, dir, '/').replace(/^\.\/$/, '');
+        for (const path of side.code) {
+            const steps = path.slice(top.length).replace(/\.(sql|py)$/i, '').split('/');
+            if (!path.startsWith(top) || !stems.has(steps.at(-1)))
+                continue;
+            const got = {};
+            let at = own(project.value, 'models');
+            for (const step of [undefined, String(own(project.value, 'name')), ...steps]) {
+                if (step !== undefined)
+                    at = own(at, step);
+                if (!isObj(at))
+                    break;
+                // Without a plus sign, a key that holds a mapping is a folder.
+                for (const [k, v] of Object.entries(at))
+                    if (k.startsWith('+') || !isObj(v))
+                        got[k.replace(/^\+/, '')] = v;
+            }
+            out.set(canon(got), got);
+        }
+    }
+    return [...out.values()];
+}
+const NOT_FOR_READERS = new Set(['tags', 'meta', 'docs', 'persist_docs', 'indexes', 'pre_hook', 'post_hook', 'pre-hook', 'post-hook']);
+/** Settings that differ because the file of a model moved. When dbt_project.yml itself changed, that is reported for all models. */
+function otherFolder(was, next, old, now) {
+    const all = (m, s) => own(s.projects.get(m.root)?.value?.value, 'models');
+    if (canon(all(was, old)) !== canon(all(next, now)))
+        return [];
+    const [before, after] = [folderSettings(was, old), folderSettings(next, now)];
+    if (before.length === 0 || after.length === 0)
+        return [];
+    const keys = new Set([...before, ...after].flatMap((o) => Object.keys(o)));
+    return [...keys].filter((k) => {
+        if (NOT_FOR_READERS.has(k))
+            return false;
+        const [x, y] = [before, after].map((list) => list.map((o) => own(o, k)));
+        if (canon(x) === canon(y))
+            return false;
+        return k !== 'materialized' || y.some((v) => !filled(v) || isJinja(v) || String(v).toLowerCase() === 'ephemeral');
+    });
+}
 /** Where two values differ, as dotted keys. */
 function changedKeys(a, b, at) {
     if (canon(a) === canon(b))
@@ -192,7 +245,7 @@ function changedKeys(a, b, at) {
         return [at];
     return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => changedKeys(own(a, k), own(b, k), `${at}.${k}`));
 }
-/** What in dbt_project.yml can change every model: `name`, `model-paths`, `vars` and `models`. */
+/** What in dbt_project.yml can change every model: `name`, `profile`, `quoting`, `model-paths`, `vars` and `models`. */
 function diffProjects(old, now, out) {
     const arrived = [...now.projects].filter(([root]) => !old.projects.has(root)).map(([, p]) => p);
     const left = [...old.projects.keys()].filter((root) => !now.projects.has(root));
@@ -212,7 +265,7 @@ function diffProjects(old, now, out) {
         }
         const [a, b] = [was.value.value, next.value.value];
         const keys = [
-            ...changedKeys(own(a, 'name'), own(b, 'name'), 'name'),
+            ...['name', 'profile', 'quoting'].flatMap((k) => changedKeys(own(a, k), own(b, k), k)),
             ...changedKeys(modelPaths(a), modelPaths(b), 'model-paths'),
             ...changedKeys(own(a, 'vars'), own(b, 'vars'), 'vars'),
             ...changedKeys(own(a, 'models'), own(b, 'models'), 'models'),
