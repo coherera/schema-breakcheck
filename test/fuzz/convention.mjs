@@ -40,7 +40,7 @@ function twins(v) {
 }
 
 const CONDITIONS = {
-  'Any value': ({ before, data, path }) => VALUES.every((v) => { const d = put(data, path, v); return twins(d) > twins(data) || before(d); }),
+  'Any value': ({ before, data, path }) => VALUES.every((v) => { const d = put(data, path, v); return twins(d) > twins(data) || before(d) !== false; }),
   'Any name': ({ before, data, path, fresh }) => before(put(data, path, undefined, fresh)),
   'Nothing else': ({ after, renamed }) => after(renamed),
 };

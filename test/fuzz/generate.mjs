@@ -38,9 +38,13 @@ export function random(seed) {
   return { next, int, pick, chance, some, weighted };
 }
 
-/** Few names, so that they collide; some are also keywords, or names every JavaScript object has. */
+/**
+ * Few names, so that they collide; some are also keywords, or names every JavaScript object has. Those last ones only in
+ * draft 7: ajv takes them for evaluated in unevaluatedProperties, which draft 7 does not have.
+ */
 const PLAIN = ['id', 'note', 'o', 'kind', 'tag'];
-const ODD = ['ab_cd_id', 'aa', 'n1', 'x-note', 'properties', '$ref', 'items', 'required', 'constructor', 'toString', '__proto__', '0', 'a/b', 'a~1b', 'ä', 'not', 'length'];
+const PROTOTYPE = ['constructor', 'toString', '__proto__'];
+const ODD = ['ab_cd_id', 'aa', 'n1', 'x-note', 'properties', '$ref', 'items', 'required', ...PROTOTYPE, '0', 'a/b', 'a~1b', 'ä', 'not', 'length'];
 
 export class Generator {
   constructor(r, draft) {
@@ -48,7 +52,7 @@ export class Generator {
     this.draft = draft;
     this.keywords = DRAFTS[draft].keywords;
     this.often = this.keywords.flatMap((k) => (HOLDERS.has(k) ? [k, k, k] : [k]));
-    this.names = [...r.some(PLAIN, 2 + r.int(2)), ...r.some(ODD, r.chance(0.35) ? 2 : 0)];
+    this.names = [...r.some(PLAIN, 2 + r.int(2)), ...r.some(draft === 'draft 7' ? ODD : ODD.filter((n) => !PROTOTYPE.includes(n)), r.chance(0.35) ? 2 : 0)];
     this.used = {};
     this.defs = [];
   }
@@ -239,12 +243,26 @@ export class Generator {
     return typeof v === 'object' && v !== null ? this.places({ allOf: [{ properties: {} }], $defs: { v } }).flatMap((p) => (typeof p.s === 'object' && typeof p.s.properties === 'object' && p.s.properties !== null ? Object.keys(p.s.properties) : [])) : [];
   }
 
+  /** The names of the properties that `after` has and `before`, in the same place, has not, with all that they declare. */
+  grown(before, after) {
+    const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+    if (!isObj(after)) return [];
+    if (!isObj(before)) return this.declared(after);
+    const get = (o, k) => (o !== null && typeof o === 'object' ? Object.getOwnPropertyDescriptor(o, k)?.value : undefined);
+    return Object.keys(after).flatMap((k) => {
+      const [x, y] = [get(before, k), get(after, k)];
+      if (['const', 'enum', 'default', 'examples', 'required'].includes(k) || typeof y !== 'object' || y === null) return [];
+      const map = ['properties', 'patternProperties', 'dependentSchemas', 'dependencies', '$defs', 'definitions'].includes(k);
+      if (!map && !Array.isArray(y)) return this.grown(x, y);
+      return Object.keys(y).flatMap((n) => (get(x, n) === undefined ? [...(k === 'properties' ? [n] : []), ...this.declared(get(y, n))] : this.grown(get(x, n), get(y, n))));
+    });
+  }
+
   /** Changes a copy of the schema in one to three places. Returns it with the names of the properties it added. */
   edit(old) {
     const { r } = this;
     const doc = JSON.parse(JSON.stringify(old));
-    // What a new value declares more often than the value before it did.
-    const news = (before, after) => { const [was, is] = [this.declared(before), this.declared(after)]; const count = (l, n) => l.filter((x) => x === n).length; added.push(...is.filter((n) => count(is, n) > count(was, n))); if (JSON.stringify(after).includes('ef":"#')) added.push(...this.declared(doc)); };
+    const news = (before, after) => { added.push(...this.grown(before, after)); if (JSON.stringify(after).includes('ef":"#')) added.push(...this.declared(doc)); };
     const added = [];
     const kinds = [];
     const times = r.weighted([[13, 1], [5, 2], [2, 3]]);
@@ -281,7 +299,7 @@ export class Generator {
         }
       } else if (kind === 'add a branch') { const k = ['anyOf', 'allOf', 'oneOf'].find((x) => Array.isArray(s[x])); if (k) { const v = this.schema(1); news({}, v); s[k].push(v); } }
       else if (kind === 'shuffle') { for (const k of ['anyOf', 'allOf', 'oneOf', 'enum', 'required']) if (Array.isArray(s[k])) s[k].reverse(); }
-      else if (kind === 'behind a reference') { const p = r.pick(places); if (p.owner && doc.$defs) { doc.$defs.Moved = p.s; p.owner[p.key] = { $ref: '#/$defs/Moved' }; } }
+      else if (kind === 'behind a reference') { const p = r.pick(places); if (p.owner && doc.$defs) { const name = `Moved${i || ''}`; doc.$defs[name] = p.s; p.owner[p.key] = { $ref: `#/$defs/${name}` }; } }
       else if (kind === 'const or enum') { if (Object.hasOwn(s, 'const')) { s.enum = [s.const]; delete s.const; } else if (Array.isArray(s.enum) && s.enum.length === 1) { s.const = s.enum[0]; delete s.enum; } }
       else if (kind === 'replace') { const p = r.pick(places); if (p.owner) { const v = this.schema(1); news(p.s, v); def(p.owner, p.key, v); } }
     }

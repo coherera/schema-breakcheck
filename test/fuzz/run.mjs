@@ -20,10 +20,12 @@ const options = { strict: false, allErrors: true, validateFormats: false, logger
  * Where ajv does not do what the drafts say, so it is no judge. Such a pair is counted and left out.
  * - A dynamic reference that met no dynamic anchor: ajv takes the function that is running, and with a $ref in the
  *   schema there is more than one.
- * - `contains` that leads to a $ref, below unevaluatedProperties: { unevaluatedProperties: { contains: { $ref: '#/$defs/any' } } }
- *   accepts { a: ['x'], b: [] } although it rejects { b: [] }.
+ * - `contains: {}` beside unevaluatedItems evaluates no item, and the same behind a $ref evaluates all.
+ * And one that depends on the data: `contains` takes over the answer for the array before when an array is empty, so
+ * { additionalProperties: { contains: { type: 'object' } } } accepts { a: [{}], b: [] } although it rejects { b: [] }.
+ * There such data is left out.
  */
-const AJV_IS_WRONG = [['$dynamicRef', '$ref'], ['$recursiveRef', '$ref'], ['unevaluatedProperties', 'contains', '$ref']];
+const AJV_IS_WRONG = [['$dynamicRef', '$ref'], ['$recursiveRef', '$ref'], ['unevaluatedItems', 'contains', '$ref']];
 const VERSIONS = 6;
 const SAMPLES = 45;
 const BUDGET = 12; // milliseconds for one validator
@@ -34,21 +36,24 @@ class TooSlow extends Error {}
 
 export function judges() {
   const ajv = { 'draft 7': new Ajv(options), '2019-09': new Ajv2019(options), '2020-12': new Ajv2020(options) };
-  /** A validator, or undefined when ajv does not take the schema. */
+  /** A validator, or undefined when ajv does not take the schema. It answers undefined when ajv is no judge of this data. */
   return (draft, schema, external) => {
     const a = ajv[draft];
     try {
       if (external) a.addSchema(external);
       const f = a.compile(schema);
+      const contains = JSON.stringify(schema).includes('"contains":');
+      const no = (d) => contains && JSON.stringify(d).includes('[]');
       // A schema that refers to itself several times over can take ajv seconds for one value: such a pair is cut short, and counted.
       const judge = (d) => {
-        if (judge.spent > BUDGET) return undefined;
+        if (judge.spent > BUDGET || no(d)) return undefined;
         const from = performance.now();
         try { return f(d); } catch { return undefined; } finally { judge.spent += performance.now() - from; }
       };
       judge.spent = 0;
       judge.free = (d) => {
         if (judge.spent > 40 * BUDGET) throw new TooSlow();
+        if (no(d)) return undefined;
         const from = performance.now();
         try { return f(d); } catch { return undefined; } finally { judge.spent += performance.now() - from; }
       };
@@ -137,7 +142,7 @@ export function fuzz({ diffJsonSchema, summarize }, { pairs, seed, show = 10, un
           if (v !== 'safe' && v !== 'warning') return false;
           const [x, y] = [compile(draft, o, external), compile(draft, w, external)];
           // What the cuts left in only one of the two is an added property now.
-          const more = g.declared(w).filter((name) => !g.declared(o).includes(name));
+          const more = g.grown(o, w);
           return !!x && !!y && wrong(v, x, y, [bad.data], [...added, ...more], names)?.why === bad.why;
         } catch { return false; } });
         if (external && JSON.stringify(hit.old).includes('elsewhere')) hit.external = external;
