@@ -54,8 +54,7 @@ export function builds(model, project = {}) {
   for (const version of versions) {
     const c = merged(project, model.config, version?.config);
     const id = version === undefined ? '' : String(version.v);
-    // https://docs.getdbt.com/reference/resource-configs/access: private models belong to a group.
-    if (c.access === 'private' && !c.group && c.enabled !== false) return undefined;
+    // https://docs.getdbt.com/reference/resource-configs/access: a public model has to be built.
     if (c.access === 'public' && c.materialized === 'ephemeral' && c.enabled !== false) return undefined;
     const enforced = c.contract?.enforced === true;
     const columns = columnsOf(model, version);
