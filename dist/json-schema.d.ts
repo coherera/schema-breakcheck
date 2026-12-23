@@ -7,8 +7,8 @@ interface Ctx {
     base: string;
     /** The schema that `#/...` points into. */
     root: unknown;
-    /** Draft 7 and older: keywords next to `$ref` are ignored. */
-    legacy: boolean;
+    /** The draft that this part is read by: see draftOf. Empty when no file says so. */
+    draft: string;
 }
 export interface Node {
     v: unknown;
@@ -16,8 +16,13 @@ export interface Node {
 }
 interface Doc {
     root: Node;
+    /** The schemas that the tool finds by name: those in the places where a draft from 6 on has schemas. */
     ids: Map<string, Node>;
     anchors: Map<string, Node>;
+    /** Every place where a schema can stand, with what applies there. */
+    known: Map<unknown, Ctx>;
+    /** The file has a `$schema` of its own. */
+    dated: boolean;
 }
 /** How to find files of one revision. */
 export interface Finder {
@@ -30,18 +35,35 @@ export interface Finder {
 declare class Side {
     private finder;
     private docs;
+    /** All that was read, in the order of explore. */
+    readonly files: Doc[];
     readonly rootDoc: Doc;
     /** Some schema read so far uses unevaluatedProperties or unevaluatedItems. */
     unevaluated: boolean;
-    private legacy;
-    /** A schema read so far is of a draft before 6, or may be: it uses `id`, which names a schema there and says nothing in a later draft. */
-    old: boolean;
-    private modern;
+    /** Why the tool may not know everything that judges a value, when there is a reason. Then no change is safe. */
+    doubt: string | undefined;
+    private surveys;
     constructor(schema: unknown, file: string, finder: Finder);
     /** The context that applies inside `v`: an `$id` starts a new base. */
     enter(v: unknown, ctx: Ctx): Node;
     private fileBase;
+    /** `inherited`: the draft for a file that names none itself. */
     private index;
+    /** Looks at every object in a file. It takes a name for a name wherever it stands, because validators do not agree on that. */
+    private survey;
+    /**
+     * The names in this file that only a survey finds. Data has an `id` too, and a list of schemas has their addresses
+     * there. So `id` counts only in a file that names a draft, or has `properties` or definitions at the top.
+     */
+    hiddenNames(): string[];
+    private fileName;
+    /**
+     * Reads every file that this schema leads to, and looks for references that the tool cannot follow although they lead,
+     * or may lead, into one of these files. One that leads to none of them is not in doubt: it leaves the repository.
+     */
+    explore(): void;
+    /** Where a reference may lead to, other than to what `resolve` answers. `missing`: it leads into a file that was read, and `resolve` finds nothing there. */
+    private elsewhere;
     private load;
     /** Where the target of a `$ref` may be: the file with that `$id`, the path next to this file, or the path from the top of the repository. */
     private places;
@@ -49,6 +71,8 @@ declare class Side {
     /** Differs between the revisions when an unreadable target in the repository changed. Empty for an external one. */
     stamp(ref: string, ctx: Ctx): string;
     resolve(ref: string, ctx: Ctx): Node | undefined;
+    /** Follows a JSON pointer. */
+    private point;
 }
 export interface SchemaDiffOptions {
     file?: string;
@@ -59,7 +83,11 @@ export interface SchemaDiffOptions {
     /** Name printed in the result, when it differs from the path used to resolve `$ref`. */
     label?: string;
 }
-export declare function idsOf(schema: unknown, file: string): string[];
+/** Every URL a document is known by. `hidden`: those of schemas in it that the tool does not find there by name. */
+export declare function idsOf(schema: unknown, file: string): {
+    ids: string[];
+    hidden: string[];
+};
 export declare function diffSchemas(oldSchema: unknown, newSchema: unknown, opts?: SchemaDiffOptions): Change[];
 export declare function diffJsonSchema(oldSchema: unknown, newSchema: unknown, opts?: {
     file?: string;

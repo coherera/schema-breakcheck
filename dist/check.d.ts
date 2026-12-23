@@ -1,3 +1,4 @@
+import { type Finder } from './json-schema.js';
 import { type Change, type Summary } from './types.js';
 export interface Report extends Summary {
     /** The most serious class, or `no-files` when there was nothing to check. */
@@ -27,6 +28,30 @@ type Parsed = {
     reason: string;
 };
 export declare function parseJson(text: string): Parsed;
+/** Reads `$ref` targets of one revision, and remembers the numbers in them that need an exact comparison. */
+export declare class Targets implements Finder {
+    private read;
+    private list;
+    private mark;
+    private parsed;
+    private ids;
+    /** For a name that no file is known by: the files that have it somewhere else. */
+    private hidden;
+    private used;
+    /**
+     * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
+     * with a target that `read` cannot return, such as a submodule.
+     */
+    constructor(read: (path: string) => string | undefined, list: () => string[], mark?: (path: string) => string);
+    private get;
+    resolve: (path: string) => unknown;
+    private claims;
+    private contents;
+    find: (uri: string) => string | undefined;
+    stamp: (uri: string, path: string | undefined) => string;
+    /** Numbers JavaScript would round, in the files read since the last call. */
+    takeBigNumbers(): string[];
+}
 export declare function runCheck(opts: CheckOptions): Report;
 /** Two files on disk, outside git. */
 export declare function runDiff(oldPath: string, newPath: string, cwd: string): Report;

@@ -32,7 +32,13 @@ JS020 passes on the proof of the change inside the branch.
 
 ## JSON Schema (drafts 7, 2019-09, 2020-12)
 
-Draft 6 is read like draft 7. In drafts 3 and 4 a schema can be named by `id`, which the tool does not follow. There it reports what breaks and answers `unknown` (JS900) to every other change, never `safe` and never `warning`. The same holds for a file that uses `id` as a keyword and names no draft from 6 on in `$schema`.
+Draft 6 is read like draft 7. In the drafts before 6 a schema can be named by `id`, which the tool does not follow. There it reports what breaks and answers `unknown` (JS900) to every other change of the content, never `safe` and never `warning`. This holds when any file that is read is of such a draft, or uses `id` as a keyword and names no known draft: see [References that the tool cannot follow](#references-that-the-tool-cannot-follow). A file that only moved is JS021 in every draft.
+
+**Which draft a file is read by.** The one in its own `$schema`, when that is a string and exactly the address of a draft: `http://` or `https://`, then `json-schema.org/draft-07/schema` (or another draft up to 7), `json-schema.org/draft/2019-09/schema`, `json-schema.org/draft/2020-12/schema` or the same with `next`, each also with `hyper-schema` and with a `#` at the end. Any other `$schema` names a draft the tool does not know, also when it has such an address inside.
+
+- A file that is reached by `$ref` and has no `$schema` is read by the draft of the file the check started from, not by that of the file that refers to it. Other tools do it the other way. So when a file on the way is of draft 7 or older and the first one is not, or the other way round, and any file reached by `$ref` has no `$schema`, every change that does not break is `unknown`.
+- When the file the check started from has no `$schema`, or one the tool does not know, it is read like 2019-09 and later, but `id` counts as a possible name. When its `$schema` is one the tool does not know and it has keywords beside a `$ref`, which some drafts ignore, every change that does not break is `unknown`.
+- When a file is read by another draft than before, the result is at least `unknown`.
 
 | Rule | Change | Class |
 |---|---|---|
@@ -71,6 +77,8 @@ Draft 6 is read like draft 7. In drafts 3 and 4 a schema can be named by `id`, w
 - two keywords differ and no rule above says something about it
 - keywords beside a `$ref` changed in draft 7 or older (the draft ignores them, some validators do not), or overlap with the target in a way that cannot be compared
 - a `$dynamicRef` or `$recursiveRef` changed or what it points to did, or it stands inside a keyword that is not analysed (`not`, `if`, a changed `oneOf` and so on) and anything in the file changed that validators read. Only `#` for the whole file is followed elsewhere
+- anything changed in the files that were read, and one of them has a reference that the tool cannot follow: see [below](#references-that-the-tool-cannot-follow)
+- a file is read by another draft than before
 - one place has more than 5000 changes, or the schema is nested too deeply to compare
 
 ### The convention
@@ -124,13 +132,28 @@ Between the root and the object, only `properties`, `patternProperties`, `additi
 | `contains` | `items` is compared as usual. A property added inside `items` is `unknown` when the `contains` schema names it |
 | `prefixItems`, `items` as a list, `additionalItems` | they judge other items than `items` does. Any change to them is `unknown` |
 
-A property that is removed or gets narrower is never `safe`, whatever stands beside it: it is `breaking`, or `unknown` in the places listed under JS900. A schema without a `$schema` is read like 2019-09 and later.
+A property that is removed or gets narrower is never `safe`, whatever stands beside it: it is `breaking`, or `unknown` in the places listed under JS900.
 
-Two tests have [ajv](https://ajv.js.org) as the judge: when it accepts data under the old schema and rejects it under the new one, the answer has to be `breaking` or `unknown`, or the convention above has to be the only reason. One runs a table of keywords, alone and in pairs. The other makes random schemas from every keyword of the three drafts, at every depth, and random edits of them. The test suite runs a few thousand of those, and `node test/fuzz/run.mjs --pairs 2000000 --workers 8` runs as many as you like. A test shows mistakes and cannot show that there are none. ajv ignores keywords it does not know, and it is no judge of a few mixes of keywords that it does not handle as the drafts say, which `test/fuzz/run.mjs` lists.
+Three tests have [ajv](https://ajv.js.org) as the judge: when it accepts data under the old schema and rejects it under the new one, the answer has to be `breaking` or `unknown`, or the convention above has to be the only reason. One runs a table of keywords, alone and in pairs. Another makes random schemas from every keyword of the three drafts, at every depth, and random edits of them. The test suite runs a few thousand of those, and `node test/fuzz/run.mjs --pairs 2000000 --workers 8` runs as many as you like. A test shows mistakes and cannot show that there are none. ajv ignores keywords it does not know, and it is no judge of a few mixes of keywords that it does not handle as the drafts say, which `test/fuzz/run.mjs` lists. The third makes up to three files that refer to each other and to schemas by name, in drafts 4 to 2020-12, with [ajv-draft-04](https://github.com/ajv-validator/ajv-draft-04) for draft 4: `node test/fuzz/names.mjs --pairs 200000 --workers 8`.
 
 The same rules apply inside `properties`, `items` and a schema-valued `additionalProperties`. Moving an identical schema behind a `$ref` is safe.
 
-**`$ref`.** Every `$ref` whose target is in the repository is resolved, each in its own revision, so a change in a shared definition is reported where it is used. The target may be JSON or YAML, may lie outside the globs, and may be named by a relative path, a path from the top of the repository, or a URL that equals the `$id` of a file. Files searched for an `$id` are `.json`, `.yml`, `.yaml`, `.jsonschema` and `.schema` files up to 20 MB, files that match the schema globs, and files without a dot in their name up to 1 MB (JSON only, and only when the repository has at most 2000 of them). An `$id` in any other file is not found, and a reference to it counts as external. A reference to anything outside the repository is not fetched. While its text stays the same, nothing is reported about it, and **its content is not checked**. A property that is added to an object which such a reference also applies to is `unknown`. A schema outside the repository that refers to one of yours is not seen: it may say something about an added property too.
+**`$ref`.** Every `$ref` whose target is in the repository is resolved, each in its own revision, so a change in a shared definition is reported where it is used. The target may be JSON or YAML, may lie outside the globs, and may be named by a relative path, a path from the top of the repository, or a URL that equals the `$id` of a file. Files searched for an `$id` are `.json`, `.yml`, `.yaml`, `.jsonschema` and `.schema` files up to 20 MB, files that match the schema globs, and files without a dot in their name up to 1 MB (JSON only, and only when the repository has at most 2000 of them). An `$id` in any other file is not found, and a reference to it counts as external. The top of a file can also be found by its `id`. A reference to anything outside the repository is not fetched. While its text stays the same, nothing is reported about it, and **its content is not checked**. A property that is added to an object which such a reference also applies to is `unknown`. A schema outside the repository that refers to one of yours is not seen: it may say something about an added property too.
+
+### References that the tool cannot follow
+
+A reference can lead into a file that the tool read, to a place that it does not find there. Then it does not know everything that judges the data. **Every change in the files that were read together is then `breaking` or `unknown`**: in the file the check started from and in every file that a `$ref` leads to, and also when the change is in another of these files than the reference. While nothing in them changes, nothing is reported. The message names the reference.
+
+The tool finds a schema by a JSON pointer, by the path or the URL of its file, and by an `$id`, `$anchor` or `$dynamicAnchor` that stands where a schema can stand. It does not find it, or cannot be sure that it is the one, when
+
+- the reference is a name such as `#item`, or a pointer, and nothing in the file has it. The file does not have to be the one with the reference: `b.json#item` leads into `b.json`
+- the name stands inside an annotation such as `x-taplo`, `default` or `readOnly`, or in a keyword the tool does not analyse. Validators do not agree on whether such a name counts
+- the name is an `id`, in a draft before 6 or where no known draft is named
+- two places have the name, or two files that were read have it and differ there
+- an `$id` beside a `$ref`, inside an annotation, or an `id`, may change which file a relative reference means, or the file next to the schema and the one that the `$id` leads to are two different ones
+- a `$dynamicRef` or `$recursiveRef` can end at an anchor in a part that nothing else refers to
+
+Names are looked for in the files that are read, and in the files that are searched for an `$id` (see above). In those, an `id` that is not at the top counts only when the file names a known draft, or has `properties`, `definitions` or `$defs` at the top, because other data has an `id` too. A reference that has its target in none of these files leaves the repository, and is treated as described under `$ref`.
 
 **What is not seen.** A schema file is read as JSON. One that is written in YAML and that you name with `--schemas` is listed as skipped, or is JS902 when its own text changed. When its text did not change but the target of a `$ref` in it did, nothing is reported apart from the line that it was skipped. YAML is read only as the target of a `$ref` in a JSON schema.
 

@@ -135,6 +135,7 @@ When something is breaking, the comment ends with one line that links to a free 
 - In dbt YAML it looks only at `models:`. Sources, seeds and snapshots are not checked, and neither is a model that has no YAML entry.
 - It does not read SQL. A setting in a `config()` block of a model file is not seen.
 - It does not fetch a `$ref` that leads outside the repository, so it does not check what is there. If the text of one changes, the result is `unknown`.
+- It does not follow every name. Where a `$ref` leads into a file by a name that the tool does not find there, such as an `id` in draft 4, every change in the files read together is `breaking` or `unknown`. See [docs/RULES.md](docs/RULES.md#references-that-the-tool-cannot-follow).
 - It does not check a partial clone (`git clone --filter`) that lacks the files it needs. It stops with exit code 3.
 
 ## How it differs

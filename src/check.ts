@@ -65,9 +65,11 @@ function parseTarget(text: string, path: string): Parsed {
 }
 
 /** Reads `$ref` targets of one revision, and remembers the numbers in them that need an exact comparison. */
-class Targets implements Finder {
+export class Targets implements Finder {
   private parsed = new Map<string, Parsed | undefined>();
   private ids: Map<string, string[]> | undefined;
+  /** For a name that no file is known by: the files that have it somewhere else. */
+  private hidden = new Map<string, string[]>();
   private used = new Set<string>();
 
   /**
@@ -101,10 +103,12 @@ class Targets implements Finder {
       for (const path of this.list()) {
         if (!/\bid["']?\s*:/.test(this.read(path) ?? '')) continue;
         const p = this.get(path);
-        if (p?.ok) for (const id of new Set(idsOf(p.value, path))) this.ids.set(id, [...(this.ids.get(id) ?? []), path]);
+        if (!p?.ok) continue;
+        const { ids, hidden } = idsOf(p.value, path);
+        for (const [into, names] of [[this.ids, ids], [this.hidden, hidden]] as const) for (const id of new Set(names)) into.set(id, [...(into.get(id) ?? []), path]);
       }
     }
-    const all = this.ids.get(uri) ?? [];
+    const all = this.ids.get(uri) ?? this.hidden.get(uri) ?? [];
     const first = all.filter((p) => !inSkippedDir(p));
     return first.length > 0 ? first : all;
   }

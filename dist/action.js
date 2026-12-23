@@ -1037,7 +1037,7 @@ var require_foldFlowLines = __commonJS({
         else
           end = lineWidth - indentAtStart;
       }
-      let split = void 0;
+      let split2 = void 0;
       let prev = void 0;
       let overflow = false;
       let i = -1;
@@ -1070,18 +1070,18 @@ var require_foldFlowLines = __commonJS({
           if (mode === FOLD_BLOCK)
             i = consumeMoreIndentedLines(text, i, indent.length);
           end = i + indent.length + endStep;
-          split = void 0;
+          split2 = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
             const next = text[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
-              split = i;
+              split2 = i;
           }
           if (i >= end) {
-            if (split) {
-              folds.push(split);
-              end = split + endStep;
-              split = void 0;
+            if (split2) {
+              folds.push(split2);
+              end = split2 + endStep;
+              split2 = void 0;
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
@@ -1094,7 +1094,7 @@ var require_foldFlowLines = __commonJS({
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
-              split = void 0;
+              split2 = void 0;
             } else {
               overflow = true;
             }
@@ -4628,13 +4628,13 @@ var require_resolve_block_scalar = __commonJS({
       return { mode, indent, chomp, comment: comment2, length };
     }
     function splitLines(source) {
-      const split = source.split(/\n( *)/);
-      const first = split[0];
+      const split2 = source.split(/\n( *)/);
+      const first = split2[0];
       const m = first.match(/^( *)/);
       const line0 = m?.[1] ? [m[1], first.slice(m[1].length)] : ["", first];
       const lines2 = [line0];
-      for (let i = 1; i < split.length; i += 2)
-        lines2.push([split[i], split[i + 1]]);
+      for (let i = 1; i < split2.length; i += 2)
+        lines2.push([split2[i], split2[i + 1]]);
       return lines2;
     }
     exports.resolveBlockScalar = resolveBlockScalar;
@@ -8821,33 +8821,43 @@ function* located(v, withDefs) {
     else if (SCHEMA_VALUES.has(k)) yield [sub, [k]];
   }
 }
-var MODERN = /draft-0[67]|draft\/(2019-09|2020-12|next)/;
+function draftOf($schema) {
+  const m = typeof $schema === "string" ? /^https?:\/\/json-schema\.org\/draft(?:-0([1-7])|\/(2019-09|2020-12|next))\/(?:hyper-)?schema#?$/.exec($schema) : null;
+  return m?.[1] ?? m?.[2] ?? `not known: ${canon($schema)}`;
+}
+var isOld = (draft) => /^[1-5]$/.test(draft);
+var isModern = (draft) => /^([67]|2019-09|2020-12|next)$/.test(draft);
+var isLegacy = (draft) => /^[1-7]$/.test(draft);
+var BEFORE_6 = 'Before draft 6 a schema can be named by "id", which the tool does not follow, so it cannot say that this is safe.';
+var MAX_BASES = 32;
+var split = (ref) => {
+  const hash = ref.indexOf("#");
+  return hash < 0 ? [ref, ""] : [ref.slice(0, hash), decode(ref.slice(hash + 1))];
+};
 var Side = class {
   constructor(schema, file, finder) {
     this.finder = finder;
-    const dialect = String(own(schema, "$schema") ?? "");
-    this.legacy = /draft-0[3-7]/.test(dialect);
-    this.modern = MODERN.test(dialect);
-    this.rootDoc = this.index(schema, file);
+    this.rootDoc = this.index(schema, file, "");
     this.docs.set(keyOf(file), this.rootDoc);
   }
   finder;
   docs = /* @__PURE__ */ new Map();
+  /** All that was read, in the order of explore. */
+  files = [];
   rootDoc;
   /** Some schema read so far uses unevaluatedProperties or unevaluatedItems. */
   unevaluated = false;
-  legacy = false;
-  /** A schema read so far is of a draft before 6, or may be: it uses `id`, which names a schema there and says nothing in a later draft. */
-  old = false;
-  modern = false;
+  /** Why the tool may not know everything that judges a value, when there is a reason. Then no change is safe. */
+  doubt;
+  surveys = /* @__PURE__ */ new Map();
   /** The context that applies inside `v`: an `$id` starts a new base. */
   enter(v, ctx) {
     if (ctx.root === v) return { v, ctx };
     let next = ctx;
     const dialect = own(v, "$schema");
-    if (typeof dialect === "string") next = { ...next, legacy: /draft-0[3-7]/.test(dialect) };
+    if (typeof dialect === "string") next = { ...next, draft: draftOf(dialect) };
     const id = own(v, "$id");
-    if (typeof id === "string" && id !== "" && !id.startsWith("#") && !(next.legacy && typeof own(v, "$ref") === "string")) {
+    if (typeof id === "string" && id !== "" && !id.startsWith("#") && !(isLegacy(next.draft) && typeof own(v, "$ref") === "string")) {
       next = { ...next, base: resolveUri(id, ctx.base), root: v };
     }
     return { v, ctx: next };
@@ -8856,17 +8866,24 @@ var Side = class {
     if (isUrl(file)) return file;
     return `repo:///${file.split("/").map(encodeURIComponent).join("/")}`;
   }
-  index(schema, file) {
+  /** `inherited`: the draft for a file that names none itself. */
+  index(schema, file, inherited) {
     const base = this.fileBase(file);
-    const root = this.enter(schema, { side: this, file, base, root: void 0, legacy: this.legacy });
+    const $schema = own(schema, "$schema");
+    const root = this.enter(schema, { side: this, file, base, root: void 0, draft: $schema === void 0 ? inherited : draftOf($schema) });
     if (root.ctx.root === void 0) root.ctx = { ...root.ctx, root: schema };
-    const doc = { root, ids: /* @__PURE__ */ new Map([[base, root]]), anchors: /* @__PURE__ */ new Map() };
+    const doc = { root, ids: /* @__PURE__ */ new Map([[base, root]]), anchors: /* @__PURE__ */ new Map(), known: /* @__PURE__ */ new Map(), dated: $schema !== void 0 };
+    this.files.push(doc);
     const stack = [root];
     while (stack.length > 0) {
       const n = stack.pop();
-      if (!isObj(n.v)) continue;
+      if (!isObj(n.v) || doc.known.has(n.v)) continue;
+      doc.known.set(n.v, n.ctx);
       if (Object.hasOwn(n.v, "unevaluatedProperties") || Object.hasOwn(n.v, "unevaluatedItems")) this.unevaluated = true;
-      if (/draft-0[1-5]/.test(String(own(n.v, "$schema") ?? "")) || !this.modern && typeof own(n.v, "id") === "string") this.old = true;
+      if (isOld(n.ctx.draft) || !isModern(n.ctx.draft) && typeof own(n.v, "id") === "string") this.doubt ??= BEFORE_6;
+      if (n.ctx.draft.startsWith("not known") && typeof own(n.v, "$ref") === "string" && besidesRef(n.v, true).some((k) => !IDENTITY.has(k))) {
+        this.doubt ??= "The $schema names a draft that the tool does not know, and drafts do not agree on keywords next to a $ref, so it cannot say that this is safe.";
+      }
       if (n.ctx.root === n.v && !doc.ids.has(n.ctx.base)) doc.ids.set(n.ctx.base, n);
       const id = own(n.v, "$id");
       for (const a of [own(n.v, "$anchor"), own(n.v, "$dynamicAnchor"), typeof id === "string" && id.startsWith("#") ? id.slice(1) : void 0]) {
@@ -8876,6 +8893,127 @@ var Side = class {
     }
     return doc;
   }
+  /** Looks at every object in a file. It takes a name for a name wherever it stands, because validators do not agree on that. */
+  survey(doc) {
+    const done = this.surveys.get(doc);
+    if (done) return done;
+    const out = { names: /* @__PURE__ */ new Map(), dynamic: /* @__PURE__ */ new Map(), bases: /* @__PURE__ */ new Map() };
+    this.surveys.set(doc, out);
+    const put = (into, key, x) => void (into.get(key)?.push(x) ?? into.set(key, [x]));
+    const stack = [{ v: doc.root.v, ctx: doc.root.ctx, bases: [this.fileBase(doc.root.ctx.file)] }];
+    while (stack.length > 0) {
+      const { v, ctx: above, bases: from } = stack.pop();
+      if (Array.isArray(v)) {
+        for (const x of v) if (typeof x === "object") stack.push({ v: x, ctx: above, bases: from });
+        continue;
+      }
+      if (!isObj(v)) continue;
+      const known = doc.known.get(v);
+      const n = { v, ctx: known ?? this.enter(v, above).ctx };
+      const ids = [own(v, "$id"), isModern(n.ctx.draft) ? void 0 : own(v, "id")].filter((x) => typeof x === "string").map(split);
+      const moved = ids.flatMap(([path]) => path === "" ? [] : from.map((b) => resolveUri(path, b)));
+      const sure = known && isModern(n.ctx.draft) && !(isLegacy(n.ctx.draft) && typeof own(v, "$ref") === "string");
+      const seen = out.bases.get(v);
+      const bases = moved.length === 0 && !seen ? from : [.../* @__PURE__ */ new Set([...seen ?? [], ...sure && moved.length > 0 ? [] : from, ...moved])];
+      if (seen && bases.length === seen.length) continue;
+      if (bases.length > MAX_BASES) {
+        this.doubt ??= `${show(this.fileName(n.ctx))} has too many schemas with a name inside each other, so the tool cannot say that this is safe.`;
+        continue;
+      }
+      out.bases.set(v, bases);
+      const name = (uri, fragment) => {
+        const key = fragment === "" ? uri : `${uri}#${fragment}`;
+        put(out.names, key, { node: n, hidden: (fragment === "" ? doc.ids : doc.anchors).get(key)?.v !== v });
+      };
+      for (const [path, fragment] of ids) for (const b of from) if (path !== "" || fragment !== "") name(path === "" ? b : resolveUri(path, b), fragment);
+      for (const k of ["$anchor", "$dynamicAnchor"]) if (typeof v[k] === "string" && Object.hasOwn(v, k)) for (const b of bases) name(b, v[k]);
+      if (typeof own(v, "$dynamicAnchor") === "string") put(out.dynamic, v.$dynamicAnchor, n);
+      if (own(v, "$recursiveAnchor") === true) put(out.dynamic, "", n);
+      for (const x of Object.values(v)) if (typeof x === "object") stack.push({ v: x, ctx: n.ctx, bases });
+    }
+    return out;
+  }
+  /**
+   * The names in this file that only a survey finds. Data has an `id` too, and a list of schemas has their addresses
+   * there. So `id` counts only in a file that names a draft, or has `properties` or definitions at the top.
+   */
+  hiddenNames() {
+    const { root } = this.rootDoc;
+    const schema = isOld(root.ctx.draft) || isModern(root.ctx.draft) || ["properties", ...DEFS].some((k) => isObj(own(root.v, k)));
+    return [...this.survey(this.rootDoc).names].filter(([, all]) => all.some((x) => x.hidden && (schema || typeof own(x.node.v, "$id") === "string"))).map(([name]) => name.replace(/#.*$/s, ""));
+  }
+  fileName(ctx) {
+    return isUrl(ctx.file) ? ctx.file : posix3.relative(posix3.dirname(this.rootDoc.root.ctx.file), ctx.file);
+  }
+  /**
+   * Reads every file that this schema leads to, and looks for references that the tool cannot follow although they lead,
+   * or may lead, into one of these files. One that leads to none of them is not in doubt: it leaves the repository.
+   */
+  explore() {
+    const seen = /* @__PURE__ */ new Set();
+    const refs = [];
+    const stack = [this.rootDoc.root];
+    const visit = () => {
+      while (stack.length > 0) {
+        const n = stack.pop();
+        if (!isObj(n.v) || seen.has(n.v)) continue;
+        seen.add(n.v);
+        for (const k of ["$ref", ...DYNAMIC]) {
+          const ref = own(n.v, k);
+          if (typeof ref !== "string") continue;
+          refs.push({ k, ref, n });
+          const to = this.resolve(ref, n.ctx);
+          if (to) stack.push(to);
+        }
+        const subs = [...located(n.v, n.ctx.file === this.rootDoc.root.ctx.file)].map(([sub, at]) => [ptr(...at), sub]).sort(([a], [b]) => a < b ? -1 : 1);
+        for (const [, sub] of subs) stack.push(this.enter(sub, n.ctx));
+        for (const k of Object.keys(n.v).sort()) if (isOpaque(k)) stack.push(...refsIn({ v: n.v[k], ctx: n.ctx }));
+      }
+    };
+    visit();
+    for (let size = -1; size !== seen.size + this.files.length; ) {
+      size = seen.size + this.files.length;
+      for (const { k, ref, n } of refs) {
+        const { missing, others } = this.elsewhere(k, ref, n, seen);
+        if (!missing && others.length === 0) continue;
+        this.doubt ??= `${k} ${show(ref)} in ${this.fileName(n.ctx)} ${missing ? "leads into a file that the tool read, to a place that it cannot find there" : "can lead to a place that the tool does not follow"}, so it cannot say that this is safe.`;
+        stack.push(...others);
+      }
+      visit();
+    }
+    const legacy = isLegacy(this.rootDoc.root.ctx.draft);
+    const undated = this.files.find((d) => d !== this.rootDoc && !d.dated);
+    if (undated && this.files.some((d) => isLegacy(d.root.ctx.draft) !== legacy)) this.doubt ??= `${this.fileName(undated.root.ctx)} names no draft, and it is read together with files of different drafts, so the tool cannot say that this is safe.`;
+  }
+  /** Where a reference may lead to, other than to what `resolve` answers. `missing`: it leads into a file that was read, and `resolve` finds nothing there. */
+  elsewhere(k, ref, n, seen) {
+    const [path, fragment] = split(ref);
+    const to = this.resolve(ref, n.ctx);
+    const others = /* @__PURE__ */ new Set();
+    const doc = this.docs.get(keyOf(n.ctx.file));
+    for (const base of this.survey(doc).bases.get(n.v) ?? [n.ctx.base]) {
+      const uri = path === "" ? base : resolveUri(path, base);
+      const at = [];
+      if (path !== "") {
+        const file = this.finder.find?.(uri) ?? (uri.startsWith("repo:///") ? decode(uri.slice("repo:///".length)) : void 0);
+        const other = file === void 0 || this.docs.get(keyOf(n.ctx.file))?.ids.has(uri) ? void 0 : this.load(file, n.ctx.file);
+        if (other) at.push(other.ids.get(uri) ?? other.root);
+      }
+      const pointer = fragment === "" || fragment.startsWith("/");
+      for (const d of this.files) for (const x of this.survey(d).names.get(pointer ? uri : `${uri}#${fragment}`) ?? []) {
+        if (x.hidden || !to || d !== this.docs.get(keyOf(to.ctx.file)) && !deepEqual(x.node.v, to.v)) at.push(x.node);
+      }
+      for (const x of at) {
+        const there = pointer ? this.point(x, fragment) : x;
+        const compared = k === "$dynamicRef" && !pointer && own(there?.v, "$dynamicAnchor") === fragment && seen.has(there?.v);
+        if (there && there.v !== to?.v && !compared) others.add(there);
+      }
+    }
+    if (k !== "$ref" && (!to || (k === "$dynamicRef" ? own(to.v, "$dynamicAnchor") === fragment : own(to.v, "$recursiveAnchor") === true))) {
+      for (const d of this.files) for (const x of this.survey(d).dynamic.get(k === "$dynamicRef" ? fragment : "") ?? []) if (!seen.has(x.v)) others.add(x);
+    }
+    return { missing: !to && this.resolve(path, n.ctx) !== void 0, others: [...others] };
+  }
   load(path, from) {
     if (this.docs.has(path)) return this.docs.get(path);
     let value;
@@ -8884,7 +9022,7 @@ var Side = class {
     } catch {
       value = void 0;
     }
-    const doc = value === void 0 ? void 0 : this.index(value, path);
+    const doc = value === void 0 ? void 0 : this.index(value, path, this.rootDoc.root.ctx.draft);
     this.docs.set(path, doc);
     return doc;
   }
@@ -8908,9 +9046,7 @@ var Side = class {
     return this.finder.stamp?.(uri, this.relative(path, ctx) ?? (uri.startsWith("repo:///") ? decode(uri.slice("repo:///".length)) : void 0)) ?? "";
   }
   resolve(ref, ctx) {
-    const hash = ref.indexOf("#");
-    const path = hash < 0 ? ref : ref.slice(0, hash);
-    const fragment = decode(hash < 0 ? "" : ref.slice(hash + 1));
+    const [path, fragment] = split(ref);
     let doc = this.docs.get(keyOf(ctx.file));
     let at = { v: ctx.root, ctx };
     if (path !== "") {
@@ -8919,14 +9055,20 @@ var Side = class {
       if (!at) {
         for (const file of this.places(path, uri, ctx)) {
           doc = this.load(file, ctx.file);
-          at = doc?.ids.get(uri) ?? doc?.root;
+          const named = doc && !doc.ids.has(uri) && this.finder.find?.(uri) === file ? this.survey(doc).names.get(uri) : void 0;
+          at = named?.every((x) => x.node.v !== doc?.root.v) ? void 0 : doc?.ids.get(uri) ?? doc?.root;
           if (at) break;
         }
       }
     }
     if (!at || fragment === "") return at;
-    if (!fragment.startsWith("/")) return doc?.anchors.get(`${at.ctx.base}#${fragment}`);
-    for (const raw of fragment.slice(1).split("/")) {
+    return fragment.startsWith("/") ? this.point(at, fragment) : doc?.anchors.get(`${at.ctx.base}#${fragment}`);
+  }
+  /** Follows a JSON pointer. */
+  point(from, pointer) {
+    let at = from;
+    if (pointer === "") return at;
+    for (const raw of pointer.slice(1).split("/")) {
       const key = raw.replaceAll("~1", "/").replaceAll("~0", "~");
       const parent = at.v;
       let next;
@@ -8938,6 +9080,27 @@ var Side = class {
     return at;
   }
 };
+function sameFiles(x, y) {
+  return x.files.length === y.files.length && x.files.every((d, i) => deepEqual(d.root.v, y.files[i]?.root.v));
+}
+var LISTED = /* @__PURE__ */ new Set([...SCHEMA_MAPS, ...SCHEMA_LISTS, ...SCHEMA_VALUES, ...IDENTITY, "$ref", "$dynamicRef", "$recursiveRef", "enum", "const"]);
+var isOpaque = (k) => !LISTED.has(k) && !isAnnotation(k);
+function refsIn(node) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const stack = [node];
+  while (stack.length > 0) {
+    const { v, ctx } = stack.pop();
+    if (typeof v !== "object" || v === null || seen.has(v)) continue;
+    seen.add(v);
+    if (Array.isArray(v)) for (const x of v) stack.push({ v: x, ctx });
+    if (!isObj(v)) continue;
+    const n = ctx.side.enter(v, ctx);
+    if (typeof own(v, "$ref") === "string") out.push(n);
+    for (const k of Object.keys(v).sort()) stack.push({ v: v[k], ctx: n.ctx });
+  }
+  return out;
+}
 function expand(node, seen = /* @__PURE__ */ new Set()) {
   const { v, ctx } = node;
   if (v === true) return { kind: "schema", kw: /* @__PURE__ */ new Map(), ctx };
@@ -8956,16 +9119,16 @@ function expand(node, seen = /* @__PURE__ */ new Set()) {
   for (const e of kw) (isAnnotation(e[0]) || IDENTITY.has(e[0]) ? notes : asserts).push(e);
   const assertObj = Object.fromEntries(asserts.map(([k, n]) => [k, n.v]));
   if (to.kind === "bad") return to;
-  if (asserts.length > 0 && !ctx.legacy && !(to.kind === "schema" && mergeable(to.kw, asserts))) {
+  if (asserts.length > 0 && !isLegacy(ctx.draft) && !(to.kind === "schema" && mergeable(to.kw, asserts))) {
     return { kind: "split", target, siblings: siblingNode(node) };
   }
   if (to.kind === "false") return to;
   if (to.kind === "split") return to;
   const merged = new Map([...to.kw].filter(([k]) => !IDENTITY.has(k)));
   for (const [k, n] of notes) merged.set(k, n);
-  if (!ctx.legacy || to.kind === "unresolved") for (const [k, n] of asserts) merged.set(k, n);
+  if (!isLegacy(ctx.draft) || to.kind === "unresolved") for (const [k, n] of asserts) merged.set(k, n);
   if (to.kind === "unresolved") return { kind: "unresolved", ref: to.ref, stamp: to.stamp, kw: merged };
-  const ignored = ctx.legacy && asserts.length > 0 ? { ...assertObj, ...to.ignored ? { $ref: to.ignored } : {} } : to.ignored;
+  const ignored = isLegacy(ctx.draft) && asserts.length > 0 ? { ...assertObj, ...to.ignored ? { $ref: to.ignored } : {} } : to.ignored;
   return { kind: "schema", kw: merged, ctx, ...ignored ? { ignored } : {} };
 }
 function mergeable(target, siblings) {
@@ -8989,7 +9152,7 @@ function siblingNode(node) {
 function standsAlone(node) {
   const n = node.ctx.side.enter(node.v, node.ctx);
   const e = expand(n);
-  return !n.ctx.legacy && e.kind === "schema" && !(isObj(n.v) && besideRef.has(n.v)) && [...e.kw.keys()].every(evaluatesKnown);
+  return !isLegacy(n.ctx.draft) && e.kind === "schema" && !(isObj(n.v) && besideRef.has(n.v)) && [...e.kw.keys()].every(evaluatesKnown);
 }
 function sites(node) {
   const beside = isObj(node.v) ? besideRef.get(node.v) : void 0;
@@ -9019,6 +9182,11 @@ var Differ = class {
   /** The same, with annotations left out. */
   equalLoose = /* @__PURE__ */ new Set();
   unequalLoose = /* @__PURE__ */ new Set();
+  /** Something that both revisions have is read by another draft now. */
+  redrafted = false;
+  drafts(a, b) {
+    if (a.ctx.draft !== b.ctx.draft && a.ctx.side !== ANY.ctx.side && b.ctx.side !== ANY.ctx.side) this.redrafted = true;
+  }
   pair(a, b) {
     const id = (v) => {
       const known = this.ids.get(v);
@@ -9161,6 +9329,7 @@ var Differ = class {
       for (const f of found) out.push({ ...f, pointer: at + f.pointer });
     };
     const val = (m, k) => m.get(k)?.v;
+    for (const [k, x] of allA) if (allB.has(k)) this.drafts(x, allB.get(k));
     const [a, b] = this.moves(allA, allB, add);
     const form = (m) => `${m.has("const")} ${m.has("enum")}`;
     if (form(a) !== form(b)) {
@@ -9430,12 +9599,10 @@ var Differ = class {
     else for (let key = current; key !== void 0; key = parents.get(key)) unequal.add(key);
     return ok;
   }
-  fileSame;
-  sameFile(x, y) {
-    return this.fileSame ??= canon(x.rootDoc.root.v) === canon(y.rootDoc.root.v);
-  }
+  allSame;
   /** Compares one level and leaves the subschemas for `later`. */
   sameNode(a, b, later, loose) {
+    this.drafts(a, b);
     const [ra, rb] = [own(a.v, "$ref"), own(b.v, "$ref")];
     if (typeof ra === "string" || typeof rb === "string") {
       if (typeof ra !== "string" || typeof rb !== "string") return false;
@@ -9451,18 +9618,21 @@ var Differ = class {
   sameKeyword(k, x, y, later) {
     const [a, b] = [x.v, y.v];
     if (DYNAMIC.includes(k) && a === b && typeof a === "string") {
-      if (!leaves(a) && !this.sameFile(x.ctx.side, y.ctx.side)) return false;
+      if (!(this.allSame ??= sameFiles(x.ctx.side, y.ctx.side))) return false;
       return later({ v: { $ref: a }, ctx: x.ctx }, { v: { $ref: b }, ctx: y.ctx });
     }
     if (["enum", "required", "type"].includes(k) && Array.isArray(a) && Array.isArray(b)) return deepEqual([...new Set(a.map(canon))].sort(), [...new Set(b.map(canon))].sort());
-    const sub = (p, q) => later({ v: p, ctx: x.ctx }, { v: q, ctx: y.ctx });
+    const sub = (p2, q2) => later({ v: p2, ctx: x.ctx }, { v: q2, ctx: y.ctx });
     if (SCHEMA_MAPS.has(k) && isObj(a) && isObj(b)) {
       const ks = Object.keys(a);
       return ks.length === Object.keys(b).length && ks.every((name) => Object.hasOwn(b, name) && sub(a[name], b[name]));
     }
     if (SCHEMA_LISTS.has(k) && Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => sub(v, b[i]));
     if (SCHEMA_VALUES.has(k) && !Array.isArray(a) && !Array.isArray(b)) return sub(a, b);
-    return deepEqual(a, b);
+    if (!deepEqual(a, b)) return false;
+    if (!isOpaque(k)) return true;
+    const [p, q] = [refsIn(x), refsIn(y)];
+    return p.length === q.length && p.every((n, i) => later(n, q[i]));
   }
 };
 function constForm(v) {
@@ -9578,15 +9748,18 @@ function selfContained(schema) {
   }
   return true;
 }
-function onlyWhatBreaks(found, same) {
-  const why = 'Before draft 6 a schema can be named by "id", which the tool does not follow, so it cannot say that this is safe.';
-  if (found.length === 0 && !same) return [{ rule: "JS900", pointer: "", message: `The schema changed. ${why}` }];
+function onlyWhatBreaks(found, why, same) {
+  if (found.length === 0 && !same) return [{ rule: "JS900", pointer: "", message: `The schema changed, or a file that it refers to. ${why}` }];
   return found.map((f) => ["safe", "warning"].includes(classOf(f)) ? { rule: "JS900", pointer: f.pointer, message: `${f.message} ${why}` } : f);
 }
 function idsOf(schema, file) {
-  const ids = [...new Side(schema, file, {}).rootDoc.ids.keys()].filter((id) => id !== `repo:///${file.split("/").map(encodeURIComponent).join("/")}`);
+  const side = new Side(schema, file, {});
+  const ids = [...side.rootDoc.ids.keys()].filter((id) => id !== `repo:///${file.split("/").map(encodeURIComponent).join("/")}`);
   const legacy = own(schema, "id");
-  return typeof legacy === "string" && isUrl(legacy) ? [...ids, resolveUri(legacy, "repo:///")] : ids;
+  return {
+    ids: typeof legacy === "string" && isUrl(legacy) ? [...ids, resolveUri(legacy, "repo:///")] : ids,
+    hidden: side.hiddenNames()
+  };
 }
 function diffSchemas(oldSchema, newSchema, opts = {}) {
   const file = opts.file ?? "";
@@ -9597,16 +9770,11 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
     if (selfContained(oldSchema) && selfContained(newSchema) && deepEqual(oldSchema, newSchema)) return [];
     const old = new Side(oldSchema, opts.oldFile ?? file, opts.old ?? {}).rootDoc.root;
     const now = new Side(newSchema, file, opts.now ?? {}).rootDoc.root;
-    const unevaluated = () => old.ctx.side.unevaluated || now.ctx.side.unevaluated;
-    const before = unevaluated();
+    for (const { ctx } of [old, now]) ctx.side.explore();
     const used = reached(old);
     const unused = definitions(old).filter((d) => !used.has(d.node.v));
-    const compare = () => {
-      const differ2 = new Differ(new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated));
-      return [differ2, [...differ2.diff(old, now)]];
-    };
-    let [differ, found] = compare();
-    if (unevaluated() !== before) [differ, found] = compare();
+    const differ = new Differ(new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated));
+    let found = [...differ.diff(old, now)];
     for (const { node, path } of unused) {
       const at = ptr(...path);
       const name = path.at(-1);
@@ -9619,7 +9787,9 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
       if (inside.every((f) => classOf(f) === "safe")) found.push(...inside.map((f) => ({ ...f, pointer: at + f.pointer })));
       else found.push({ rule: "JS900", pointer: at, message: `Definition ${show(name)} changed. Nothing in this file uses it, but another file might.` });
     }
-    if (old.ctx.side.old || now.ctx.side.old) found = onlyWhatBreaks(found, deepEqual(oldSchema, newSchema));
+    if (differ.redrafted && !found.some((f) => ["breaking", "unknown"].includes(classOf(f)))) found.push({ rule: "JS900", pointer: "", message: "A file is read by another draft than before, and the tool does not know what that changes." });
+    const doubt = old.ctx.side.doubt ?? now.ctx.side.doubt;
+    if (doubt !== void 0) found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side));
     return found.map((f) => change(f.rule, label, f.pointer, f.message, f.proof, f.cls));
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
@@ -9672,6 +9842,8 @@ var Targets = class {
   mark;
   parsed = /* @__PURE__ */ new Map();
   ids;
+  /** For a name that no file is known by: the files that have it somewhere else. */
+  hidden = /* @__PURE__ */ new Map();
   used = /* @__PURE__ */ new Set();
   get(path) {
     if (!this.parsed.has(path)) {
@@ -9692,10 +9864,12 @@ var Targets = class {
       for (const path of this.list()) {
         if (!/\bid["']?\s*:/.test(this.read(path) ?? "")) continue;
         const p = this.get(path);
-        if (p?.ok) for (const id of new Set(idsOf(p.value, path))) this.ids.set(id, [...this.ids.get(id) ?? [], path]);
+        if (!p?.ok) continue;
+        const { ids, hidden } = idsOf(p.value, path);
+        for (const [into, names2] of [[this.ids, ids], [this.hidden, hidden]]) for (const id of new Set(names2)) into.set(id, [...into.get(id) ?? [], path]);
       }
     }
-    const all = this.ids.get(uri) ?? [];
+    const all = this.ids.get(uri) ?? this.hidden.get(uri) ?? [];
     const first = all.filter((p) => !inSkippedDir(p));
     return first.length > 0 ? first : all;
   }
