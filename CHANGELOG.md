@@ -7,6 +7,6 @@ A change to what a rule means, or to its class, is a major version. [MAINTAINERS
 The first release.
 
 - `schema-breakcheck check` compares the JSON Schema files and dbt property YAML of two git revisions. `schema-breakcheck diff` compares two JSON Schema files.
-- Each change is `breaking`, `warning`, `safe` or `unknown`, under a rule in [docs/RULES.md](docs/RULES.md).
+- Each change is `breaking`, `warning`, `safe` or `unknown`, under a rule in [docs/RULES.md](docs/RULES.md). A change is `safe` only with a proof, which the JSON output names.
 - A GitHub Action does the same on a pull request, and keeps one comment up to date.
 - Output as text, JSON or Markdown, and a small library.

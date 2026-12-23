@@ -45,13 +45,13 @@ $ echo $?
 
 <!-- demo:end -->
 
-Each change is `breaking`, `warning`, `safe` or `unknown`. `unknown` means the tool cannot decide, and it says so instead of calling the change safe. [docs/RULES.md](docs/RULES.md) lists every rule.
+Each change is `breaking`, `warning`, `safe` or `unknown`. A change is `safe` only when the tool has a proof of it, and the JSON output names the proof. Without one it is `unknown`: the tool cannot decide, and says so. One convention is part of this: adding an optional property to an open object is `safe`, although data that already had an undeclared property with that name could now be rejected. [docs/RULES.md](docs/RULES.md) lists every rule.
 
 ## dbt
 
 **A column dropped from a model without an enforced contract is a warning, not breaking.** Without `contract: {enforced: true}`, the YAML is only documentation: dbt does not hold the model to it, so a column can leave the YAML and stay in the table, or the other way round. The files cannot prove which it was. With an enforced contract, the same change is breaking. Use `--strict` if you want warnings to fail too.
 
-Only a contract stated on the model itself counts. One that is inherited from `dbt_project.yml` is not seen. When `name`, `profile`, `quoting`, `model-paths`, `vars` or `models` changes in that file, the result is `unknown` and names the changed keys. The same goes for a model whose file moves to a folder that has other settings there.
+Only a contract stated on the model itself counts. One that is inherited from `dbt_project.yml` is not seen. When something in that file changes that can reach a model, such as `models`, `vars` or `data_tests`, the result is `unknown` and names the changed keys. The same goes for a model whose file moves to a folder that has other settings there.
 
 ## Command line
 
