@@ -236,6 +236,10 @@ describe('random repositories', () => {
     expect(got.wrong).toBe(0);
     expect(got.judged).toBeGreaterThan(1000);
   });
+  it('a property that is new in a schema inside examples counts as added', () => {
+    // The pair with this seed has a $ref to #/examples. Only the convention rejects its data.
+    expect(fuzzNames(tool, { pairs: 5, seed: 850879938 })).toMatchObject({ wrong: 0, excused: 1 });
+  });
   it('the judge reads # as the file it is in, also behind a pointer to a $ref', () => {
     const files = (ref: string, kind: S): Files => ({
       'a.json': { $schema: D19, properties: { kind: { $ref: ref }, tag: { $ref: '#' } } },

@@ -128,7 +128,9 @@ class Maker {
     // Behind a reference or a name that is new or another one, every property can be new.
     const links = (v) => JSON.stringify(v).match(/"(\$ref|\$?id|\$anchor)":"[^"]*"/g)?.join();
     const g = new Generator(random(1), '2020-12');
-    const added = links(now) === links(old) ? [...new Set(this.files.flatMap((f) => g.grown({ properties: { f: old[f] } }, { properties: { f: now[f] } })))] : PROPS;
+    // `grown` takes `examples` for data. Here it holds schemas that a reference can lead to, as the other annotations do.
+    const all = ({ examples, ...rest }) => ({ ...rest, ...(examples === undefined ? {} : { 'x-examples': examples }) });
+    const added = links(now) === links(old) ? [...new Set(this.files.flatMap((f) => g.grown({ properties: { f: all(old[f]) } }, { properties: { f: all(now[f]) } })))] : PROPS;
     return { now, added, where: [...where] };
   }
 
