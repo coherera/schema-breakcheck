@@ -281,24 +281,36 @@ describe('dbt rules', () => {
     expect(brief(diffDbt(files(yml({ name: 'm' }), 'models/m.sql'), p({ models: { p: { '+enabled': false } } })))).toEqual(['DBT019']);
   });
 
-  it('key by key: what is safe, or no change, is on this list, and everything else is not', () => {
+  /** What the model has beside the key, and what dbt_project.yml says about it. Each can make that a key is absent mean something else. */
+  const around: Record<string, (key: string) => [S, S | undefined]> = {
+    'on a model': () => [{}, undefined],
+    'on a model with versions': () => [{ versions: [{ v: 1 }, { v: 2, config: { alias: 'x', access: 'private', contract: { enforced: true } } }] }, undefined],
+    'on a model with versions, and dbt_project.yml states nothing': () => [{ versions: [{ v: 1 }] }, {}],
+    'and dbt_project.yml states it': (key) => [{}, { [`+${key}`]: 'a' }],
+  };
+  it.each(Object.entries(around))('key by key, %s: what is safe, or no change, is on this list, and everything else is not', (_name, context) => {
     const v = ['a', 'b', true, false, 1, null, '{{ x }}', ['a'], ['b'], { a: 1 }, { enforced: true }, { enforced: false }, 'view', 'table', 'ephemeral', 'public', 'protected', 'private', undefined];
     const keys = ['description', 'meta', 'tags', 'docs', 'persist_docs', 'indexes', 'cluster_by', 'buckets', 'materialized', 'enabled', 'access', 'group', 'contract', 'alias', 'schema', 'dataset', 'database', 'latest_version', 'versions', 'deprecation_date', 'constraints', 'tests', 'data_tests', 'columns', 'config', 'quoting', 'grants', 'hours_to_expiration', 'require_partition_filter', 'partition_by', 'pre-hook', 'post_hook', 'sql_header', 'full_refresh', 'on_schema_change', 'unique_key', 'time_spine', 'primary_key', 'never_seen', 'constructor'];
     const always = new Set(['description', 'meta', 'tags', 'docs', 'persist_docs', 'indexes', 'cluster_by', 'buckets']);
     const missing = (x: unknown): boolean => x === undefined || x === null;
     const bad: string[] = [];
+    /** For these, dbt or this file says that null is nothing. */
+    const empty = (key: string, where: string): boolean => always.has(key) || (where === 'top' && ['latest_version', 'versions', 'tests', 'data_tests', 'columns', 'constraints'].includes(key));
     for (const key of keys) for (const x of v) for (const y of v) {
-      if (JSON.stringify(x) === JSON.stringify(y) || (missing(x) && missing(y))) continue;
+      const [beside, models] = context(key);
+      if (x === y || JSON.stringify(x) === JSON.stringify(y) || key in beside) continue;
+      const model = (m: S): Record<string, string> => ({ ...(models ? { 'dbt_project.yml': stringify({ name: 'p', models }) } : {}), ...files(yml({ name: 'm', ...beside, ...m }), 'models/m.sql', 'models/m_v1.sql', 'models/m_v2.sql') });
       const place: [string, (z: unknown) => S][] = [['top', (z) => (z === undefined ? {} : { [key]: z })], ['config', (z) => (z === undefined ? {} : { config: { [key]: z } })]];
       for (const [where, at] of place) {
-        const got = one(at(x), at(y));
+        const got = diffDbt(model(at(x)), model(at(y)));
         for (const c of got) if ((c.class === 'safe') !== (c.proof !== undefined)) bad.push(`${key} ${c.rule} has no proof`);
         if (got.some((c) => c.class !== 'safe')) continue;
         const allowed =
+          (missing(x) && missing(y) && empty(key, where)) ||
           always.has(key) ||
           (key === 'materialized' && where === 'config' && ['view', 'table'].includes(y as string)) ||
-          (key === 'enabled' && ((x === false && (y === true || missing(y))) || (missing(x) && y === true))) ||
-          (key === 'access' && ((missing(x) && y === 'public') || (x === 'private' && (y === 'protected' || y === 'public' || missing(y))) || (x === 'protected' && y === 'public'))) ||
+          (key === 'enabled' && ((x === false && (y === true || missing(y))) || (missing(x) && y === true) || (models && !(`+${key}` in models) && x === true && y === undefined))) ||
+          (key === 'access' && ((models && !(`+${key}` in models) && ((x === undefined && y === 'protected') || (x === 'protected' && y === undefined))) || (missing(x) && y === 'public') || (x === 'private' && (y === 'protected' || y === 'public' || missing(y))) || (x === 'protected' && y === 'public'))) ||
           (['tests', 'data_tests'].includes(key) && where === 'top' && missing(x) && Array.isArray(y));
         if (!allowed) bad.push(`${where} ${key}: ${JSON.stringify(x)} -> ${JSON.stringify(y)}: ${got.map((c) => c.rule).join() || 'no change'}`);
       }

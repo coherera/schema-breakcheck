@@ -8211,10 +8211,14 @@ var READ_AT_TOP = /* @__PURE__ */ new Set(["access", "docs"]);
 var ACCESS = ["private", "protected", "public"];
 function settings(def, extraHandled) {
   const out = /* @__PURE__ */ new Map();
+  const nulls = /* @__PURE__ */ new Map();
   const config = own(def, "config");
   const put = (key, value, at) => {
-    if (!filled(value)) return;
     const name = canonicalKey(key);
+    if (!filled(value)) {
+      if (value === null) nulls.set(name, at);
+      return;
+    }
     const before = out.get(name);
     const all = before && before.all !== canon(value) ? `${before.all}|${canon(value)}` : canon(value);
     out.set(name, { value, at, all });
@@ -8223,10 +8227,29 @@ function settings(def, extraHandled) {
   if (isObj(config)) {
     for (const [k, v] of Object.entries(config)) if (!CONFIG_HANDLED.has(k)) put(k, v, ptr("config", k));
   } else put("config", config, "/config");
-  return out;
+  return { stated: out, nulls };
+}
+function versionsOf(def) {
+  const versions = own(def, "versions");
+  if (!filled(versions) || Array.isArray(versions) && versions.length === 0) return void 0;
+  return [versions].flat().map((v) => isObj(v) ? v : {});
+}
+var versionStates = (v, key) => [v, own(v, "config")].some((o) => isObj(o) && Object.keys(o).some((k) => canonicalKey(k) === key));
+function movesVersion(model, versions, x, y) {
+  return versions.some((v) => {
+    const id = own(v, "v");
+    if (versionStates(v, "alias") || !filled(id) || typeof id === "object") return false;
+    const usual = [`${model}_v${String(id)}`, `${model}_v${String(id).replaceAll(".", "_")}`];
+    return !(x === void 0 ? usual.includes(String(y)) : y === void 0 && usual.includes(String(x)));
+  });
 }
 function diffSettings(was, now, what, model, handled, at, add, says) {
-  const [a, b] = [settings(was, handled), settings(now, handled)];
+  const [{ stated: a, nulls: nullsA }, { stated: b, nulls: nullsB }] = [settings(was, handled), settings(now, handled)];
+  const versions = model === void 0 ? void 0 : versionsOf(now) ?? versionsOf(was);
+  for (const key of /* @__PURE__ */ new Set([...nullsA.keys(), ...nullsB.keys()])) {
+    if (nullsA.has(key) === nullsB.has(key) || a.has(key) || b.has(key) || STORAGE.has(key)) continue;
+    add("DBT901", at + (nullsB.get(key) ?? nullsA.get(key)), `${key} of ${what} ${nullsB.has(key) ? "is now stated as null" : "was stated as null and is now not stated"}. That is not the same as to say nothing, and the tool cannot say what it means.`);
+  }
   const counts = (key, s) => s !== void 0 && (READ_AT_TOP.has(key) || s.at.startsWith("/config/"));
   for (const key of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) {
     const [x, y] = [a.get(key), b.get(key)];
@@ -8236,12 +8259,16 @@ function diffSettings(was, now, what, model, handled, at, add, says) {
     const unknown = () => add("DBT901", where, `${went}. The tool cannot say what this means for readers.`);
     const byDefault = () => {
       if (x && y) unknown();
+      else if (nullsA.has(key) || nullsB.has(key)) unknown();
       else if (says(key)) add("DBT901", where, `${went}. dbt_project.yml may say something else when the model says nothing.`);
     };
     if (x?.all === y?.all) {
       add("DBT901", where, `${key} of ${what} moved ${counts(key, y) ? "into" : "out of"} config. dbt may not read it at the top level.`);
     } else if (model === void 0 || canon(x?.value) === canon(y?.value)) {
       unknown();
+    } else if (key === "alias" && versions) {
+      if (movesVersion(model, versions, x?.value, y?.value)) add("DBT013", where, `${went}. Each version without an alias of its own is now built with another name, so readers query a name that is no longer updated.`);
+      else unknown();
     } else if (LOCATION.has(key)) {
       const name = (s) => canon(s?.value ?? (key === "alias" ? model : void 0));
       if (name(x) !== name(y)) add("DBT013", where, `${went}, so readers query a name that is no longer updated.`);
@@ -8272,6 +8299,8 @@ function diffSettings(was, now, what, model, handled, at, add, says) {
       add("DBT020", where, `${went}. The model is private, so the models of its old group can no longer use it.`);
     } else if (key === "group" && !b.has("access")) {
       add("DBT901", where, `${went}. The YAML of the model does not state its access, which may be set in dbt_project.yml or in SQL. If it is private, the models of its old group can no longer use it.`);
+    } else if (key === "group" && versions?.some((v) => versionStates(v, "access"))) {
+      add("DBT901", where, `${went}. A version of the model states its own access. If it is private, the models of its old group can no longer use it.`);
     } else if (key === "group") {
       if (["protected", "public"].includes(String(b.get("access")?.value).toLowerCase())) add("DBT017", where, `${went}. Models of every group can use it.`, "more access");
       else unknown();
@@ -8315,9 +8344,14 @@ function diffModel(was, now, out, says) {
   } else if (before === "on" && filled(own(own(was.def, "config"), "contract")) !== filled(own(own(now.def, "config"), "contract"))) {
     add("DBT901", "/config/contract", `The contract of model ${model} moved into or out of config. dbt may not read it at the top level.`);
   }
+  const rawContract = (def) => [own(own(def, "config"), "contract"), own(def, "contract")];
   const contractRest = (def) => canon([own(def, "contract"), own(own(def, "config"), "contract")].filter(isObj).map((c) => Object.entries(c).filter(([k, v]) => k !== "enforced" && filled(v))).flat().map(canon).sort());
   if (contractRest(was.def) !== contractRest(now.def)) add("DBT901", "/config/contract", `A contract setting other than enforced changed on model ${model}.`);
+  else if (before === "absent" && after === "absent" && canon(rawContract(was.def)) !== canon(rawContract(now.def))) {
+    add("DBT901", "/config/contract", `What the contract of model ${model} states changed, and it does not say whether it is enforced.`);
+  }
   const enforced = before === "on";
+  const inherited = before === "absent" && says("contract");
   const note = before === "absent" ? "contract: not stated here" : "contract: stated as not enforced";
   const [docsA, docsB] = [docs(was.def), docs(now.def)];
   for (const what of Object.keys(docsA)) if (docsA[what] !== docsB[what]) add("DBT011", ptr(what), `The ${what} of model ${model} changed.${what === "tags" ? " A job that selects models by tag may now run other ones." : ""}`, "documentation");
@@ -8360,8 +8394,14 @@ function diffModel(was, now, out, says) {
   }
   const order = (m, other) => canon([...m.keys()].filter((k) => other.has(k)));
   if (before !== "on" && after === "on") {
-  } else if ((enforced || before === "absent" && says("contract")) && order(ca, cb) !== order(cb, ca)) add("DBT901", "/columns", `The order of the columns of model ${model} changed. With an enforced contract, dbt builds them in that order.`);
-  else if (enforced && [...cb.keys()].slice(0, [...ca.keys()].filter((k) => cb.has(k)).length).some((k) => !ca.has(k))) add("DBT901", "/columns", `A column was added to model ${model} before one that was there. With an enforced contract, dbt builds the columns in that order, and some queries read them by position.`);
+  } else if ((enforced || inherited) && order(ca, cb) !== order(cb, ca)) add("DBT901", "/columns", `The order of the columns of model ${model} changed. With an enforced contract, dbt builds them in that order.`);
+  else if ((enforced || inherited) && [...cb.keys()].slice(0, [...ca.keys()].filter((k) => cb.has(k)).length).some((k) => !ca.has(k))) add("DBT901", "/columns", `A column was added to model ${model} before one that was there. With an enforced contract, dbt builds the columns in that order, and some queries read them by position.`);
+  const built = (cols) => canon([...cols].map(([name, c]) => [name, own(c, "data_type") ?? void 0]));
+  if (built(ca) !== built(cb)) {
+    const some = (states) => [was.def, now.def].some((def) => versionsOf(def)?.some(states));
+    if (!enforced && some((v) => oddContract(v) || contract(v) === "on")) add("DBT900", "/columns", `The names, types or order of the columns of model ${model} changed, and a version of it states a contract of its own. The tool does not analyse versions.`);
+    else if ((enforced || inherited) && some((v) => filled(own(v, "columns")))) add("DBT900", "/columns", `The names, types or order of the columns of model ${model} changed, and a version of it states columns of its own. The tool does not analyse versions.`);
+  }
   diffChecks(was.def, now.def, ca, cb, add, says);
 }
 var LIMITS = ["where", "severity", "limit", "warn_if", "error_if", "fail_calc", "enabled"];
@@ -8410,9 +8450,9 @@ function checks(def) {
           }
           return got;
         };
+        const defaults = LIMITS.filter((k) => own(setting, k) === null).map((k) => `${k}: null`);
         const limits = take(setting, LIMITS);
         const off = isFalse(limits.enabled);
-        const defaults = [];
         if (filled(limits.enabled) && (off || isTrue(limits.enabled))) {
           if (!off) defaults.push("enabled");
           delete limits.enabled;

@@ -374,14 +374,18 @@ const canonicalKey = (key) => (Object.hasOwn(SYNONYMS, key) ? SYNONYMS[key] : ke
 /** dbt reads these at the top level of a model too. Any other setting counts only under `config`. */
 const READ_AT_TOP = new Set(['access', 'docs']);
 const ACCESS = ['private', 'protected', 'public'];
-/** Settings from the top level and from `config`, where `config` wins. */
+/** Settings from the top level and from `config`, where `config` wins. `nulls`: where a key is stated as null. */
 function settings(def, extraHandled) {
     const out = new Map();
+    const nulls = new Map();
     const config = own(def, 'config');
     const put = (key, value, at) => {
-        if (!filled(value))
-            return;
         const name = canonicalKey(key);
+        if (!filled(value)) {
+            if (value === null)
+                nulls.set(name, at);
+            return;
+        }
         const before = out.get(name);
         const all = before && before.all !== canon(value) ? `${before.all}|${canon(value)}` : canon(value);
         out.set(name, { value, at, all });
@@ -396,10 +400,49 @@ function settings(def, extraHandled) {
     }
     else
         put('config', config, '/config');
-    return out;
+    return { stated: out, nulls };
+}
+/** The versions of a model, as entries. Undefined when it has none. An entry that cannot be read is an empty one. */
+function versionsOf(def) {
+    const versions = own(def, 'versions');
+    if (!filled(versions) || (Array.isArray(versions) && versions.length === 0))
+        return undefined;
+    return [versions].flat().map((v) => (isObj(v) ? v : {}));
+}
+/** Does a version state this itself? Then what the model says about it does not reach that version. */
+const versionStates = (v, key) => [v, own(v, 'config')].some((o) => isObj(o) && Object.keys(o).some((k) => canonicalKey(k) === key));
+/**
+ * The name of what dbt builds for a model without versions is its alias, or else its own name:
+ * https://docs.getdbt.com/docs/build/custom-aliases
+ * With versions it builds one relation for each, and "the default resolved alias for a versioned model is
+ * <model_name>_v<v>": https://docs.getdbt.com/reference/resource-properties/versions#alias
+ * An alias can be set "within the version yaml, or the versioned model's definition" (the same page), and what the model
+ * says holds for every version that does not say how it differs:
+ * https://docs.getdbt.com/docs/mesh/govern/model-versions
+ *
+ * So an alias on the model that comes, goes or changes moves every version without an alias of its own, also when it is
+ * the name of the model. The documentation does not settle what is left: no version uses it, or it is the default name of
+ * one, which a macro of the project can change. Nor does it say in the YAML whether there is also a view with the name
+ * of the model: https://docs.getdbt.com/reference/resource-configs/latest_version_pointer
+ */
+function movesVersion(model, versions, x, y) {
+    return versions.some((v) => {
+        const id = own(v, 'v');
+        if (versionStates(v, 'alias') || !filled(id) || typeof id === 'object')
+            return false;
+        const usual = [`${model}_v${String(id)}`, `${model}_v${String(id).replaceAll('.', '_')}`];
+        return !(x === undefined ? usual.includes(String(y)) : y === undefined && usual.includes(String(x)));
+    });
 }
 function diffSettings(was, now, what, model, handled, at, add, says) {
-    const [a, b] = [settings(was, handled), settings(now, handled)];
+    const [{ stated: a, nulls: nullsA }, { stated: b, nulls: nullsB }] = [settings(was, handled), settings(now, handled)];
+    const versions = model === undefined ? undefined : (versionsOf(now) ?? versionsOf(was));
+    // dbt takes a null, and then not what dbt_project.yml says. Its documentation does not say what each one means.
+    for (const key of new Set([...nullsA.keys(), ...nullsB.keys()])) {
+        if (nullsA.has(key) === nullsB.has(key) || a.has(key) || b.has(key) || STORAGE.has(key))
+            continue;
+        add('DBT901', at + (nullsB.get(key) ?? nullsA.get(key)), `${key} of ${what} ${nullsB.has(key) ? 'is now stated as null' : 'was stated as null and is now not stated'}. That is not the same as to say nothing, and the tool cannot say what it means.`);
+    }
     const counts = (key, s) => s !== undefined && (READ_AT_TOP.has(key) || s.at.startsWith('/config/'));
     for (const key of new Set([...a.keys(), ...b.keys()])) {
         const [x, y] = [a.get(key), b.get(key)];
@@ -412,6 +455,8 @@ function diffSettings(was, now, what, model, handled, at, add, says) {
         const byDefault = () => {
             if (x && y)
                 unknown();
+            else if (nullsA.has(key) || nullsB.has(key))
+                unknown();
             else if (says(key))
                 add('DBT901', where, `${went}. dbt_project.yml may say something else when the model says nothing.`);
         };
@@ -420,6 +465,12 @@ function diffSettings(was, now, what, model, handled, at, add, says) {
         }
         else if (model === undefined || canon(x?.value) === canon(y?.value)) {
             unknown();
+        }
+        else if (key === 'alias' && versions) {
+            if (movesVersion(model, versions, x?.value, y?.value))
+                add('DBT013', where, `${went}. Each version without an alias of its own is now built with another name, so readers query a name that is no longer updated.`);
+            else
+                unknown();
         }
         else if (LOCATION.has(key)) {
             // Without an alias, the name of the model is used.
@@ -474,6 +525,9 @@ function diffSettings(was, now, what, model, handled, at, add, says) {
         }
         else if (key === 'group' && !b.has('access')) {
             add('DBT901', where, `${went}. The YAML of the model does not state its access, which may be set in dbt_project.yml or in SQL. If it is private, the models of its old group can no longer use it.`);
+        }
+        else if (key === 'group' && versions?.some((v) => versionStates(v, 'access'))) {
+            add('DBT901', where, `${went}. A version of the model states its own access. If it is private, the models of its old group can no longer use it.`);
         }
         else if (key === 'group') {
             if (['protected', 'public'].includes(String(b.get('access')?.value).toLowerCase()))
@@ -536,10 +590,16 @@ function diffModel(was, now, out, says) {
     else if (before === 'on' && filled(own(own(was.def, 'config'), 'contract')) !== filled(own(own(now.def, 'config'), 'contract'))) {
         add('DBT901', '/config/contract', `The contract of model ${model} moved into or out of config. dbt may not read it at the top level.`);
     }
+    const rawContract = (def) => [own(own(def, 'config'), 'contract'), own(def, 'contract')];
     const contractRest = (def) => canon([own(def, 'contract'), own(own(def, 'config'), 'contract')].filter(isObj).map((c) => Object.entries(c).filter(([k, v]) => k !== 'enforced' && filled(v))).flat().map(canon).sort());
     if (contractRest(was.def) !== contractRest(now.def))
         add('DBT901', '/config/contract', `A contract setting other than enforced changed on model ${model}.`);
+    else if (before === 'absent' && after === 'absent' && canon(rawContract(was.def)) !== canon(rawContract(now.def))) {
+        add('DBT901', '/config/contract', `What the contract of model ${model} states changed, and it does not say whether it is enforced.`);
+    }
     const enforced = before === 'on';
+    /** No contract is enforced as far as the YAML says, and dbt_project.yml has one. */
+    const inherited = before === 'absent' && says('contract');
     const note = before === 'absent' ? 'contract: not stated here' : 'contract: stated as not enforced';
     const [docsA, docsB] = [docs(was.def), docs(now.def)];
     for (const what of Object.keys(docsA))
@@ -602,10 +662,21 @@ function diffModel(was, now, out, says) {
     if (before !== 'on' && after === 'on') {
         // DBT021 says it.
     }
-    else if ((enforced || (before === 'absent' && says('contract'))) && order(ca, cb) !== order(cb, ca))
+    else if ((enforced || inherited) && order(ca, cb) !== order(cb, ca))
         add('DBT901', '/columns', `The order of the columns of model ${model} changed. With an enforced contract, dbt builds them in that order.`);
-    else if (enforced && [...cb.keys()].slice(0, [...ca.keys()].filter((k) => cb.has(k)).length).some((k) => !ca.has(k)))
+    else if ((enforced || inherited) && [...cb.keys()].slice(0, [...ca.keys()].filter((k) => cb.has(k)).length).some((k) => !ca.has(k)))
         add('DBT901', '/columns', `A column was added to model ${model} before one that was there. With an enforced contract, dbt builds the columns in that order, and some queries read them by position.`);
+    // For a version that enforces a contract of its own, the columns of the model are more than documentation. And a version
+    // that lists columns of its own has them after those of the model, so also one that is added at the end moves them:
+    // https://docs.getdbt.com/reference/resource-properties/versions#include
+    const built = (cols) => canon([...cols].map(([name, c]) => [name, own(c, 'data_type') ?? undefined]));
+    if (built(ca) !== built(cb)) {
+        const some = (states) => [was.def, now.def].some((def) => versionsOf(def)?.some(states));
+        if (!enforced && some((v) => oddContract(v) || contract(v) === 'on'))
+            add('DBT900', '/columns', `The names, types or order of the columns of model ${model} changed, and a version of it states a contract of its own. The tool does not analyse versions.`);
+        else if ((enforced || inherited) && some((v) => filled(own(v, 'columns'))))
+            add('DBT900', '/columns', `The names, types or order of the columns of model ${model} changed, and a version of it states columns of its own. The tool does not analyse versions.`);
+    }
     diffChecks(was.def, now.def, ca, cb, add, says);
 }
 const LIMITS = ['where', 'severity', 'limit', 'warn_if', 'error_if', 'fail_calc', 'enabled'];
@@ -664,9 +735,10 @@ function checks(def) {
                     }
                     return got;
                 };
+                // dbt_project.yml can set these for all tests, and what a null does then the documentation does not say.
+                const defaults = LIMITS.filter((k) => own(setting, k) === null).map((k) => `${k}: null`);
                 const limits = take(setting, LIMITS);
                 const off = isFalse(limits.enabled);
-                const defaults = [];
                 if (filled(limits.enabled) && (off || isTrue(limits.enabled))) {
                     if (!off)
                         defaults.push('enabled');
