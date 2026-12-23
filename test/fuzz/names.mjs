@@ -243,10 +243,21 @@ function declared(file, schema) {
   return out;
 }
 
+const NOTE = /^(title|description|examples|default|\$comment|deprecated|readOnly|writeOnly|markdownDescription|x-(intellij|taplo|tombi).*)$/;
+
+/** The references in a file, without those in an annotation that no reference leads into: they are no path to a file. */
+function pathsOf(schema, all) {
+  if (Array.isArray(schema)) return schema.flatMap((x) => pathsOf(x, all));
+  if (!isObj(schema)) return [];
+  return Object.entries(schema).flatMap(([k, v]) => (k === '$ref' && typeof v === 'string' ? [v.replace(/#.*$/, '')] : NOTE.test(k) && !all.includes(`/${k}`) ? [] : pathsOf(v, all)));
+}
+
 /** Is a name also in a file that no path leads to from the root? The tool does not read that file, and the judge gets it all the same. */
 function strayName(files) {
   const read = new Set([FILES[0]]);
-  for (const file of read) for (const [, ref] of JSON.stringify(files[file]).matchAll(/"\$ref":"([^"#]+)/g)) {
+  const all = JSON.stringify(files);
+  for (const file of read) for (const ref of pathsOf(files[file], all)) {
+    if (ref === '') continue;
     const root = [files[file].$id, files[file].id].find((x) => typeof x === 'string') ?? file;
     const to = Object.keys(files).find((f) => [f, files[f].$id, files[f].id].includes(resolveUri(root, ref)));
     if (to && files[to]) read.add(to);
