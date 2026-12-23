@@ -81,8 +81,6 @@ export function classFor(rule: string, proof: string | undefined, cls: ChangeCla
 }
 
 export function change(rule: string, file: string, pointer: string, message: string, proof?: string, cls?: ChangeClass): Change {
-  // The dbt rules do not name their proofs yet.
-  if (rule.startsWith('DBT') && proof === undefined) return { rule, class: RULES[rule] ?? 'unknown', file, pointer, message };
   const is = classFor(rule, proof, cls);
   return { rule, class: is, file, pointer, message, ...(is === 'safe' ? { proof: proof as string } : {}) };
 }

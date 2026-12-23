@@ -54,9 +54,6 @@ export function classFor(rule, proof, cls = RULES[rule]) {
     return cls === undefined || (cls === 'safe' && proof === undefined) ? 'unknown' : cls;
 }
 export function change(rule, file, pointer, message, proof, cls) {
-    // The dbt rules do not name their proofs yet.
-    if (rule.startsWith('DBT') && proof === undefined)
-        return { rule, class: RULES[rule] ?? 'unknown', file, pointer, message };
     const is = classFor(rule, proof, cls);
     return { rule, class: is, file, pointer, message, ...(is === 'safe' ? { proof: proof } : {}) };
 }

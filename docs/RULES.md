@@ -132,18 +132,18 @@ The same rules apply inside `properties`, `items` and a schema-valued `additiona
 | DBT007 | contract enforcement turned off (readers lose a guarantee; dbt also treats it as breaking) | breaking |
 | DBT008 | `not_null` or `unique` removed (as `tests`, `data_tests` or `constraints`) | warning |
 | DBT009 | `accepted_values` values added, or the check removed | warning |
-| DBT010 | `accepted_values` values removed | safe |
-| DBT011 | model or column added, contract turned on, description changed, `meta` or `tags` changed; `data_type` stated for the first time without an enforced contract, or respelled (case, spaces, `int`/`integer`, `bool`/`boolean`, `decimal`/`numeric`) | safe |
-| DBT012 | a test or constraint added | safe |
+| DBT010 | `accepted_values` values removed, and nothing else about the check got weaker | safe |
+| DBT011 | model or column added; a model that had a file is now described; contract turned on; description, `meta` or `tags` changed; `data_type` stated for the first time without an enforced contract, or respelled (case, spaces, `int`/`integer`, `bool`/`boolean`, `decimal`/`numeric`) when it is made of plain words and numbers | safe |
+| DBT012 | a test or constraint added, or made to apply in full | safe |
 | DBT013 | `alias`, `schema` or `database` changed (readers query the old name) | breaking |
 | DBT014 | `enabled` set to false | breaking |
 | DBT015 | `access` narrowed (`public` to `protected` or `private`, `protected` to `private`; `protected` when not stated) | breaking |
 | DBT016 | any other test or constraint removed or weakened (`relationships`, `check`, a custom test) | warning |
 | DBT018 | `materialized` changed to `ephemeral` (the table or view is no longer built) | breaking |
-| DBT017 | `materialized` changed to any other stated value, `docs`, `persist_docs`, indexes, clustering, partitioning or hooks changed; `access` widened; `enabled` set to true; `group` changed while the YAML of the model states `access: public` or `protected` | safe |
-| DBT019 | `name`, `profile`, `quoting`, `model-paths` (or its old name `source-paths`), `vars` or anything under `models` changed in `dbt_project.yml`, or that file was removed while models below it are still described. The changed keys are named. Which models they reach is not worked out. Other keys in that file are ignored. Also reported on a model whose file moved to a folder for which `models` in that file has other settings, unless they are only tags, docs, meta, indexes, hooks or a `materialized` that still builds something | unknown |
+| DBT017 | `materialized` under `config` changed to `table`, `view`, `incremental`, `materialized_view`, `dynamic_table` or `streaming_table`; `docs`, `persist_docs`, indexes or clustering changed; `access` widened; `enabled` set to true or no longer false; `group` changed while the YAML of the model states `access: public` or `protected` | safe |
+| DBT019 | a key of `dbt_project.yml` changed, or that file was added above, or removed from above, models that are described in both revisions. The changed keys are named. Which models they reach is not worked out. Left out are only keys that have nothing to do with how a model is built, named or tested: `version`, `config-version`, `require-dbt-version`, the paths of anything but models and macros, `clean-targets`, and the sections for seeds, snapshots, sources, exposures, metrics, semantic models, saved queries and unit tests. Also reported on a model whose file moved to a folder for which `models` in that file has other settings, unless they are only tags, docs, meta, indexes, clustering or a `materialized` from the list in DBT017 | unknown |
 | DBT020 | `group` changed on a model whose `access` is `private` in both revisions (the models of its old group can no longer use it) | breaking |
-| DBT901 | any other key changed on a model or a column that exists in both revisions. This includes `materialized` removed or set to a Jinja expression (either can mean `ephemeral`), a contract that goes between not stated and stated as not enforced, and settings of a test such as `name` or `store_failures`. Also `group` changed on a model whose YAML does not state `access`, which may be set in `dbt_project.yml` or in SQL | unknown |
+| DBT901 | any other key changed on a model or a column that exists in both revisions, and any change the tool has no proof for. This includes hooks (they run any SQL), partitioning (queries can depend on it), `materialized` removed or set to an expression or to a materialization that is not listed in DBT017, a contract that goes between not stated and stated as not enforced or that an expression now decides, a constraint of another type than dbt names, and settings of a test such as `name` or `store_failures`. Also `group` changed on a model whose YAML does not state `access`, and the order of the columns when a contract is or may be enforced, because dbt then builds them in that order | unknown |
 | DBT900 | a model with `versions:` whose `versions` block or `latest_version` changed | unknown |
 | DBT902 | YAML that cannot be parsed, a symbolic link that changed and cannot be followed inside the repository, `models` that is not a list of named entries, or a model that is described more than once and changed | unknown |
 
@@ -153,4 +153,10 @@ On a model, write `contract`, not `+contract`. dbt's documentation says that [th
 
 A model file is a `.sql` or `.py` file under the `model-paths` of its `dbt_project.yml` (`source-paths`, its old name, when only that is stated; `models` when neither is). A script with the same name elsewhere is not one.
 
-Settings are read from the top level of a model and from its `config`. Settings in a `config()` block inside a `.sql` file are not seen. What a model inherits from `dbt_project.yml` is not worked out either; a change there is DBT019.
+**A model that gets its first YAML.** When its `.sql` or `.py` file was there before, what the YAML says is compared with a model that says nothing, so `enabled: false` in it is DBT014. When there was no file, the model is new.
+
+**Defaults.** `alias` equal to the name of the model, `access: protected`, `enabled: true` and `severity: error` mean the same as saying nothing, unless `dbt_project.yml` says something else. When the tool finds the setting there, or cannot see that file, it is DBT901 when one of them is removed, and when one is added that could take something away.
+
+**What is not seen.** The tool reads YAML and the names of files. SQL, macros and the jobs that run dbt can read `tags`, `meta` and every other setting, and it does not see what they do with them.
+
+Settings are read from the top level of a model and from its `config`. dbt reads only some of them at the top level, so moving any but `access`, `docs`, `meta` and `tags` into or out of `config` is DBT901. Settings in a `config()` block inside a `.sql` file are not seen. What a model inherits from `dbt_project.yml` is not worked out either; a change there is DBT019.

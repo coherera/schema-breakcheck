@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { parseDocument } from 'yaml';
-import { change } from './types.js';
+import { change, RULES } from './types.js';
 import { canon, clip, inSkippedDir, isObj, own, ptr, show, showList } from './util.js';
 /** YAML 1.2 plus merge keys, so `yes`, `y` and `on` stay distinct strings. Repeated keys: the last one wins, as in dbt. */
 export function parseYaml(text) {
@@ -160,7 +160,7 @@ export function diffDbt(oldFiles, newFiles) {
                 }
             }
             else
-                diffModel(was, next, out);
+                diffModel(was, next, out, projectSays(was, next, old, now));
             continue;
         }
         if (now.broken.has(was.file) && newFiles[was.file] !== undefined)
@@ -176,8 +176,19 @@ export function diffDbt(oldFiles, newFiles) {
             out.push(change('DBT900', was.file, `${at}/versions`, `The versions of model ${show(was.name)} are no longer described.`));
     }
     for (const [key, m] of now.models) {
-        if (!matched.has(key))
-            out.push(change('DBT011', m.file, ptr('models', m.name), `Model ${show(m.name)} was added.`));
+        if (matched.has(key))
+            continue;
+        const at = ptr('models', m.name);
+        // A model that had a file but no YAML was there before: what the YAML says now is a change to it.
+        if (!old.hasFile([...fileGroups(m.name, m.def).values()].flat(), old.roots.has(m.root) ? m.root : undefined)) {
+            out.push(change('DBT011', m.file, at, `Model ${show(m.name)} was added.`, 'new name'));
+            continue;
+        }
+        out.push(change('DBT011', m.file, at, `Model ${show(m.name)} is now described in YAML; its file was there before.`, 'documentation'));
+        if (now.duplicates.has(key))
+            out.push(change('DBT902', m.file, at, `Model ${show(m.name)} is described more than once, so its changes cannot be judged.`));
+        else
+            diffModel({ ...m, def: { name: own(m.def, 'name') } }, m, out, projectSays(m, m, old, now));
     }
     return out;
 }
@@ -218,7 +229,19 @@ function folderSettings(model, side) {
     }
     return [...out.values()];
 }
-const NOT_FOR_READERS = new Set(['tags', 'meta', 'docs', 'persist_docs', 'indexes', 'pre_hook', 'post_hook', 'pre-hook', 'post-hook']);
+/** Settings that change how a relation is stored or described, and neither its name, its columns nor its rows. */
+const STORAGE = new Set(['docs', 'persist_docs', 'indexes', 'cluster_by', 'clustered_by', 'automatic_clustering', 'liquid_clustered_by', 'auto_liquid_cluster', 'buckets']);
+/** The materializations of dbt and its adapters that build something with the name of the model. A project can define others. */
+const BUILT = new Set(['table', 'view', 'incremental', 'materialized_view', 'dynamic_table', 'streaming_table']);
+function projectSays(was, next, old, now) {
+    const values = [old.projects.get(was.root), now.projects.get(next.root)].map((p) => p?.value);
+    const has = (v, key) => {
+        if (Array.isArray(v))
+            return v.some((x) => has(x, key));
+        return isObj(v) && Object.entries(v).some(([k, x]) => canonicalKey(k.replace(/^\+/, '')) === key || has(x, key));
+    };
+    return (key, section = 'models') => values.some((v) => !v?.ok || (section === 'models' ? ['models'] : ['tests', 'data_tests']).some((s) => has(own(v.value, s), key)));
+}
 /** Settings that differ because the file of a model moved. When dbt_project.yml itself changed, that is reported for all models. */
 function otherFolder(was, next, old, now) {
     const all = (m, s) => own(s.projects.get(m.root)?.value?.value, 'models');
@@ -229,12 +252,12 @@ function otherFolder(was, next, old, now) {
         return [];
     const keys = new Set([...before, ...after].flatMap((o) => Object.keys(o)));
     return [...keys].filter((k) => {
-        if (NOT_FOR_READERS.has(k))
+        if (['tags', 'meta'].includes(k) || STORAGE.has(k))
             return false;
         const [x, y] = [before, after].map((list) => list.map((o) => own(o, k)));
         if (canon(x) === canon(y))
             return false;
-        return k !== 'materialized' || y.some((v) => !filled(v) || isJinja(v) || String(v).toLowerCase() === 'ephemeral');
+        return k !== 'materialized' || y.some((v) => !BUILT.has(String(v)));
     });
 }
 /** Where two values differ, as dotted keys. */
@@ -245,10 +268,23 @@ function changedKeys(a, b, at) {
         return [at];
     return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => changedKeys(own(a, k), own(b, k), `${at}.${k}`));
 }
-/** What in dbt_project.yml can change every model: `name`, `profile`, `quoting`, `model-paths`, `vars` and `models`. */
+/** Keys of dbt_project.yml that say nothing about how a model is built, named or tested. A change to any other key is reported. */
+const NOT_FOR_MODELS = new Set([
+    'version', 'config-version', 'require-dbt-version', 'clean-targets', 'target-path', 'log-path', 'packages-install-path',
+    'test-paths', 'analysis-paths', 'docs-paths', 'asset-paths', 'seed-paths', 'data-paths', 'snapshot-paths',
+    'seeds', 'snapshots', 'sources', 'exposures', 'metrics', 'semantic-models', 'saved-queries', 'unit_tests',
+]);
+/** What in dbt_project.yml can change every model. */
 function diffProjects(old, now, out) {
     const arrived = [...now.projects].filter(([root]) => !old.projects.has(root)).map(([, p]) => p);
     const left = [...old.projects.keys()].filter((root) => !now.projects.has(root));
+    for (const [root, project] of now.projects) {
+        if (old.projects.has(root) || left.length === 1)
+            continue;
+        const under = (m) => root === '' || m.file.startsWith(`${root}/`);
+        if ([...old.models.values()].some(under) && [...now.models.values()].some(under))
+            out.push(change('DBT019', project.file, '', 'dbt_project.yml was added, and it applies to models that were there before.'));
+    }
     for (const [root, was] of old.projects) {
         const next = now.projects.get(root) ?? (arrived.length === 1 && left.length === 1 ? arrived[0] : undefined);
         if (!next) {
@@ -264,12 +300,8 @@ function diffProjects(old, now, out) {
             continue;
         }
         const [a, b] = [was.value.value, next.value.value];
-        const keys = [
-            ...['name', 'profile', 'quoting'].flatMap((k) => changedKeys(own(a, k), own(b, k), k)),
-            ...changedKeys(modelPaths(a), modelPaths(b), 'model-paths'),
-            ...changedKeys(own(a, 'vars'), own(b, 'vars'), 'vars'),
-            ...changedKeys(own(a, 'models'), own(b, 'models'), 'models'),
-        ];
+        const others = [...new Set([a, b].flatMap((v) => (isObj(v) ? Object.keys(v) : [])))].filter((k) => !NOT_FOR_MODELS.has(k) && k !== 'model-paths' && k !== 'source-paths');
+        const keys = [...changedKeys(modelPaths(a), modelPaths(b), 'model-paths'), ...others.flatMap((k) => changedKeys(own(a, k) ?? undefined, own(b, k) ?? undefined, k))];
         if (keys.length === 0)
             continue;
         const named = keys.slice(0, 20).map((k) => clip(k, 100)).join(', ');
@@ -294,13 +326,19 @@ function contract(def) {
 const isJinja = (v) => typeof v === 'string' && /\{[{%]/.test(v);
 const isTrue = (v) => v === true || (typeof v === 'string' && /^(true|yes|on)$/i.test(v.trim()));
 const isFalse = (v) => v === false || (typeof v === 'string' && /^(false|no|off)$/i.test(v.trim()));
+const contractParts = (def) => [own(own(def, 'config'), 'contract'), own(def, 'contract')].map((c) => c ?? null);
+/** Something else than a mapping with `enforced: true`, `false` or an expression. */
+const oddContract = (def) => contractParts(def).some((c) => {
+    const v = isObj(c) ? own(c, 'enforced') : undefined;
+    return c !== null && (!isObj(c) || (filled(v) && !isTrue(v) && !isFalse(v) && !isJinja(v)));
+});
 /** Columns by name, and whatever under `columns` could not be read that way. */
 function columns(def) {
     const cols = own(def, 'columns');
     const named = new Map();
     const odd = [];
     if (cols !== undefined && cols !== null && !Array.isArray(cols))
-        odd.push(cols);
+        odd.push({ columns: cols });
     for (const c of Array.isArray(cols) ? cols : []) {
         const name = own(c, 'name');
         if (!isObj(c) || name === undefined || name === null)
@@ -331,11 +369,9 @@ const CONFIG_HANDLED = new Set(['contract', 'meta', 'tags']);
 /** Other spellings dbt adapters accept for the same setting. */
 const SYNONYMS = { dataset: 'schema', project: 'database', catalog: 'database', 'pre-hook': 'pre_hook', 'post-hook': 'post_hook' };
 const LOCATION = new Set(['alias', 'schema', 'database']);
-const HARMLESS = new Set([
-    'materialized', 'docs', 'group', 'persist_docs', 'indexes', 'pre_hook', 'post_hook',
-    'cluster_by', 'clustered_by', 'automatic_clustering', 'liquid_clustered_by', 'auto_liquid_cluster', 'buckets',
-    'partition_by', 'partitioned_by',
-]);
+const canonicalKey = (key) => (Object.hasOwn(SYNONYMS, key) ? SYNONYMS[key] : key);
+/** dbt reads these at the top level of a model too. Any other setting counts only under `config`. */
+const READ_AT_TOP = new Set(['access', 'docs']);
 const ACCESS = ['private', 'protected', 'public'];
 /** Settings from the top level and from `config`, where `config` wins. */
 function settings(def, extraHandled) {
@@ -344,7 +380,7 @@ function settings(def, extraHandled) {
     const put = (key, value, at) => {
         if (!filled(value))
             return;
-        const name = Object.hasOwn(SYNONYMS, key) ? SYNONYMS[key] : key;
+        const name = canonicalKey(key);
         const before = out.get(name);
         const all = before && before.all !== canon(value) ? `${before.all}|${canon(value)}` : canon(value);
         out.set(name, { value, at, all });
@@ -361,16 +397,27 @@ function settings(def, extraHandled) {
         put('config', config, '/config');
     return out;
 }
-function diffSettings(was, now, what, model, handled, at, add) {
+function diffSettings(was, now, what, model, handled, at, add, says) {
     const [a, b] = [settings(was, handled), settings(now, handled)];
+    const counts = (key, s) => s !== undefined && (READ_AT_TOP.has(key) || s.at.startsWith('/config/'));
     for (const key of new Set([...a.keys(), ...b.keys()])) {
         const [x, y] = [a.get(key), b.get(key)];
-        if (x?.all === y?.all)
+        if (x?.all === y?.all && (model === undefined || STORAGE.has(key) || counts(key, x) === counts(key, y)))
             continue;
         const where = at + (y ?? x).at;
         const went = `${key} of ${what} went from ${x ? show(x.value) : 'not stated'} to ${y ? show(y.value) : 'not stated'}`;
         const unknown = () => add('DBT901', where, `${went}. The tool cannot say what this means for readers.`);
-        if (model === undefined || canon(x?.value) === canon(y?.value)) {
+        /** One revision states the default and the other states nothing: the same, unless dbt_project.yml states something else. */
+        const byDefault = () => {
+            if (x && y)
+                unknown();
+            else if (says(key))
+                add('DBT901', where, `${went}. dbt_project.yml may say something else when the model says nothing.`);
+        };
+        if (x?.all === y?.all) {
+            add('DBT901', where, `${key} of ${what} moved ${counts(key, y) ? 'into' : 'out of'} config. dbt may not read it at the top level.`);
+        }
+        else if (model === undefined || canon(x?.value) === canon(y?.value)) {
             unknown();
         }
         else if (LOCATION.has(key)) {
@@ -378,6 +425,8 @@ function diffSettings(was, now, what, model, handled, at, add) {
             const name = (s) => canon(s?.value ?? (key === 'alias' ? model : undefined));
             if (name(x) !== name(y))
                 add('DBT013', where, `${went}, so readers query a name that is no longer updated.`);
+            else
+                byDefault();
         }
         else if (key === 'enabled') {
             const state = (s) => (!s || isTrue(s.value) ? true : isFalse(s.value) ? false : undefined);
@@ -385,8 +434,13 @@ function diffSettings(was, now, what, model, handled, at, add) {
             if (q === false && p !== false)
                 add('DBT014', where, `${what} is now disabled, so it is no longer built.`);
             else if (p === false && q === true)
-                add('DBT017', where, `${what} is now enabled.`);
-            else if (p !== q || q === undefined)
+                add('DBT017', where, `${what} is now enabled.`, 'more access');
+            else if (p === true && q === true) {
+                // Stated for the first time, it cannot take anything away.
+                if (x && !y)
+                    byDefault();
+            }
+            else
                 unknown();
         }
         else if (key === 'access') {
@@ -397,14 +451,19 @@ function diffSettings(was, now, what, model, handled, at, add) {
             else if (q < p)
                 add('DBT015', where, `${went}${x ? '' : ' (dbt uses protected when nothing is stated)'}.`);
             else if (q > p)
-                add('DBT017', where, `${went}.`);
+                add('DBT017', where, `${went}.`, 'more access');
+            else
+                byDefault();
         }
         else if (key === 'materialized' && String(y?.value).toLowerCase() === 'ephemeral') {
             add('DBT018', where, `${went}, so its table or view is no longer built.`);
         }
-        else if (key === 'materialized' && (!y || isJinja(y.value))) {
-            // dbt_project.yml or an expression decides now, and either can say ephemeral.
-            unknown();
+        else if (key === 'materialized') {
+            // When nothing is stated, or an expression, or a materialization of the project itself, it may build nothing.
+            if (counts(key, y) && BUILT.has(String(y?.value)))
+                add('DBT017', where, `${went}.`, 'same relation');
+            else
+                unknown();
         }
         else if (key === 'group' && [a, b].some((m) => m.has('access') && !ACCESS.includes(String(m.get('access')?.value).toLowerCase()))) {
             unknown();
@@ -415,22 +474,35 @@ function diffSettings(was, now, what, model, handled, at, add) {
         else if (key === 'group' && !b.has('access')) {
             add('DBT901', where, `${went}. The YAML of the model does not state its access, which may be set in dbt_project.yml or in SQL. If it is private, the models of its old group can no longer use it.`);
         }
-        else if (HARMLESS.has(key))
-            add('DBT017', where, `${went}.`);
+        else if (key === 'group') {
+            if (['protected', 'public'].includes(String(b.get('access')?.value).toLowerCase()))
+                add('DBT017', where, `${went}. Models of every group can use it.`, 'more access');
+            else
+                unknown();
+        }
+        else if (STORAGE.has(key))
+            add('DBT017', where, `${went}.`, 'same relation');
         else
             unknown();
     }
 }
 /** Names that mean the same type wherever an adapter knows both. */
 const TYPE_NAMES = { int: 'integer', bool: 'boolean', decimal: 'numeric' };
+/** One spelling for a type made of plain words and numbers, or an array of one. In any other type, case and spaces may mean something: a quoted name, a value of an enum. */
 function sameType(stated) {
-    const t = stated.trim().replace(/\s+/g, ' ').replace(/ ?([(),]) ?/g, '$1').toLowerCase();
+    const t = stated.trim().replace(/\s+/g, ' ').replace(/ ?([(),<>]) ?/g, '$1').toLowerCase();
+    const inner = /^array<(.*)>$/.exec(t)?.[1];
+    if (inner !== undefined && PLAIN_TYPE.test(inner))
+        return `array<${inner}>`;
+    if (!PLAIN_TYPE.test(t))
+        return stated;
     const m = /^([a-z]+)(\([\d,]*\))?$/.exec(t);
     return m && Object.hasOwn(TYPE_NAMES, m[1]) ? `${TYPE_NAMES[m[1]]}${m[2] ?? ''}` : t;
 }
-function diffModel(was, now, out) {
+const PLAIN_TYPE = /^[a-z][a-z0-9_ ]*(\([\d,]*\)[a-z ]*)?(\[\])*$/;
+function diffModel(was, now, out, says) {
     const at = ptr('models', now.name);
-    const add = (rule, pointer, message) => void out.push(change(rule, now.file, at + pointer, message));
+    const add = (rule, pointer, message, proof) => void out.push(change(rule, now.file, at + pointer, message, proof));
     const model = show(now.name);
     const same = (key) => canon(own(was.def, key) ?? undefined) === canon(own(now.def, key) ?? undefined);
     const versioned = filled(own(was.def, 'versions')) || filled(own(now.def, 'versions'));
@@ -443,16 +515,25 @@ function diffModel(was, now, out) {
             add('DBT901', '/latest_version', `latest_version of model ${model} changed, but the model has no versions.`);
     }
     const [before, after] = [contract(was.def), contract(now.def)];
-    if (before === 'on' && after !== 'on') {
+    if ((oddContract(was.def) || oddContract(now.def)) && canon(contractParts(was.def)) !== canon(contractParts(now.def))) {
+        add('DBT901', '/config/contract', `The contract of model ${model} changed, and the tool cannot read it.`);
+    }
+    else if (before === 'on' && after !== 'on') {
         add('DBT007', '/config/contract', `The contract of model ${model} is no longer ${after === 'off' ? 'enforced' : 'stated as enforced here'}.`);
     }
+    else if (before === 'absent' && isJinja(contractValue(now.def))) {
+        add('DBT901', '/config/contract', `An expression now decides whether the contract of model ${model} is enforced. Until now dbt_project.yml could decide it.`);
+    }
     else if (before !== 'on' && after === 'on')
-        add('DBT011', '/config/contract', `The contract of model ${model} is now enforced.`);
+        add('DBT011', '/config/contract', `The contract of model ${model} is now enforced.`, 'stricter check');
     else if (before !== after) {
         add('DBT901', '/config/contract', `The contract of model ${model} was ${before === 'off' ? 'stated as not enforced and is now not stated' : 'not stated and is now stated as not enforced'}. dbt_project.yml decides when nothing is stated, and the tool does not read it.`);
     }
     else if (before === 'on' && (isJinja(contractValue(was.def)) || isJinja(contractValue(now.def))) && canon(contractValue(was.def)) !== canon(contractValue(now.def))) {
         add('DBT901', '/config/contract', `The expression that enforces the contract of model ${model} changed.`);
+    }
+    else if (before === 'on' && filled(own(own(was.def, 'config'), 'contract')) !== filled(own(own(now.def, 'config'), 'contract'))) {
+        add('DBT901', '/config/contract', `The contract of model ${model} moved into or out of config. dbt may not read it at the top level.`);
     }
     const contractRest = (def) => canon([own(def, 'contract'), own(own(def, 'config'), 'contract')].filter(isObj).map((c) => Object.entries(c).filter(([k, v]) => k !== 'enforced' && filled(v))).flat().map(canon).sort());
     if (contractRest(was.def) !== contractRest(now.def))
@@ -462,11 +543,21 @@ function diffModel(was, now, out) {
     const [docsA, docsB] = [docs(was.def), docs(now.def)];
     for (const what of Object.keys(docsA))
         if (docsA[what] !== docsB[what])
-            add('DBT011', ptr(what), `The ${what} of model ${model} changed.`);
-    diffSettings(was.def, now.def, `model ${model}`, now.name, [], '', add);
+            add('DBT011', ptr(what), `The ${what} of model ${model} changed.`, 'documentation');
+    diffSettings(was.def, now.def, `model ${model}`, now.name, [], '', add, says);
     const [{ named: ca, odd: oddA }, { named: cb, odd: oddB }] = [columns(was.def), columns(now.def)];
     if (canon(oddA) !== canon(oddB))
         add('DBT901', '/columns', `Columns of model ${model} that are repeated or have no name changed.`);
+    const columnSettings = (name, a, b) => {
+        const here = ptr('columns', name);
+        diffSettings(a, b, `column ${show(name)} in model ${model}`, undefined, ['data_type'], here, add, says);
+        for (const key of ['contract', 'versions', 'latest_version', 'columns']) {
+            if (canon(own(a, key) ?? undefined) !== canon(own(b, key) ?? undefined))
+                add('DBT901', here + ptr(key), `${key} of column ${show(name)} in model ${model} changed.`);
+        }
+        if (canon(own(own(a, 'config'), 'contract') ?? undefined) !== canon(own(own(b, 'config'), 'contract') ?? undefined))
+            add('DBT901', `${here}/config/contract`, `config.contract of column ${show(name)} in model ${model} changed.`);
+    };
     for (const [name, a] of ca) {
         const here = ptr('columns', name);
         const b = cb.get(name);
@@ -485,28 +576,31 @@ function diffModel(was, now, out) {
             if (enforced)
                 add('DBT005', `${here}/data_type`, `${text}; the contract was enforced.`);
             else if (x === '')
-                add('DBT011', `${here}/data_type`, `data_type of column ${show(name)} in model ${model} is now described as ${show(stated(b))}.`);
+                add('DBT011', `${here}/data_type`, `data_type of column ${show(name)} in model ${model} is now described as ${show(stated(b))}.`, 'documentation');
             else
                 add('DBT006', `${here}/data_type`, `${text} (${note}).`);
         }
         else if (stated(a) !== stated(b))
-            add('DBT011', `${here}/data_type`, `data_type of column ${show(name)} in model ${model} is the same type in another spelling, ${show(stated(b))}.`);
+            add('DBT011', `${here}/data_type`, `data_type of column ${show(name)} in model ${model} is the same type in another spelling, ${show(stated(b))}.`, 'same type');
         const [da, db] = [docs(a), docs(b)];
         for (const what of Object.keys(da))
             if (da[what] !== db[what])
-                add('DBT011', here + ptr(what), `The ${what} of column ${show(name)} in model ${model} changed.`);
-        diffSettings(a, b, `column ${show(name)} in model ${model}`, undefined, ['data_type'], here, add);
-        for (const key of ['contract', 'versions', 'latest_version', 'columns']) {
-            if (canon(own(a, key) ?? undefined) !== canon(own(b, key) ?? undefined))
-                add('DBT901', here + ptr(key), `${key} of column ${show(name)} in model ${model} changed.`);
-        }
-        if (canon(own(own(a, 'config'), 'contract') ?? undefined) !== canon(own(own(b, 'config'), 'contract') ?? undefined))
-            add('DBT901', `${here}/config/contract`, `config.contract of column ${show(name)} in model ${model} changed.`);
+                add('DBT011', here + ptr(what), `The ${what} of column ${show(name)} in model ${model} changed.`, 'documentation');
+        columnSettings(name, a, b);
     }
-    for (const name of cb.keys())
-        if (!ca.has(name))
-            add('DBT011', ptr('columns', name), `Column ${show(name)} was added to model ${model}.`);
-    diffChecks(was.def, now.def, ca, cb, add);
+    for (const [name, b] of cb) {
+        if (ca.has(name))
+            continue;
+        add('DBT011', ptr('columns', name), `Column ${show(name)} was added to model ${model}.`, 'new name');
+        // Only an enforced contract lists every column. Without one, this column may have been there, and its settings are new.
+        if (!enforced)
+            columnSettings(name, {}, b);
+    }
+    // With an enforced contract, dbt builds the columns in the order of the YAML.
+    const order = (m, other) => canon([...m.keys()].filter((k) => other.has(k)));
+    if ((enforced || after === 'on' || (before === 'absent' && says('contract'))) && order(ca, cb) !== order(cb, ca))
+        add('DBT901', '/columns', `The order of the columns of model ${model} changed. With an enforced contract, dbt builds them in that order.`);
+    diffChecks(was.def, now.def, ca, cb, add, says);
 }
 const LIMITS = ['where', 'severity', 'limit', 'warn_if', 'error_if', 'fail_calc', 'enabled'];
 const CHECK_NOTES = ['description', 'meta', 'tags'];
@@ -566,10 +660,16 @@ function checks(def) {
                 };
                 const limits = take(setting, LIMITS);
                 const off = isFalse(limits.enabled);
-                if (filled(limits.enabled) && (off || isTrue(limits.enabled)))
+                const defaults = [];
+                if (filled(limits.enabled) && (off || isTrue(limits.enabled))) {
+                    if (!off)
+                        defaults.push('enabled');
                     delete limits.enabled;
-                if (String(limits.severity ?? '').toLowerCase() === 'error')
+                }
+                if (String(limits.severity ?? '').toLowerCase() === 'error') {
+                    defaults.push('severity');
                     delete limits.severity;
+                }
                 const notes = take(setting, CHECK_NOTES);
                 const { columns: many, column_name: single } = take(given, ['columns', 'column_name']);
                 const on = many ?? single;
@@ -587,6 +687,8 @@ function checks(def) {
                     notes: text(notes),
                     extra: text(left(isKnown ? { ...setting, ...given } : setting)),
                     off,
+                    defaults: defaults.join(),
+                    free: key === 'constraints' && !['not_null', 'unique', 'primary_key', 'foreign_key', 'check'].includes(kind),
                 };
                 if (kind === 'primary_key') {
                     for (const c of cols)
@@ -606,7 +708,7 @@ function checks(def) {
         scan(c, name);
     return { list, odd: canon(odd) };
 }
-function diffChecks(was, now, ca, cb, addAny) {
+function diffChecks(was, now, ca, cb, addAny, says) {
     const [a, b] = [checks(was), checks(now)];
     if (a.odd !== b.odd)
         addAny('DBT901', '/tests', 'An entry under tests, data_tests or constraints that the tool cannot read changed.');
@@ -619,7 +721,9 @@ function diffChecks(was, now, ca, cb, addAny) {
     const [ga, gb] = [group(a.list), group(b.list)];
     for (const key of new Set([...ga.keys(), ...gb.keys()])) {
         const [allX, allY] = [ga.get(key) ?? [], gb.get(key) ?? []];
-        if (canon(allX.map(canon).sort()) === canon(allY.map(canon).sort()))
+        const unlisted = LIMITS.some((k) => says(k, 'tests'));
+        const as = (list) => canon(list.map((c) => canon({ ...c, defaults: unlisted ? c.defaults : '' })).sort());
+        if (as(allX) === as(allY))
             continue;
         const { kind, cols } = (allX[0] ?? allY[0]);
         // A removed or added column is reported once, as a column.
@@ -629,11 +733,21 @@ function diffChecks(was, now, ca, cb, addAny) {
         const at = only !== undefined && cb.has(only) ? ptr('columns', only, kind) : ptr(kind);
         const where = cols.length > 0 ? `${kind} on ${showList(cols)}` : kind;
         const rules = new Set();
+        const [x, y] = [allX.filter((c) => !c.off), allY.filter((c) => !c.off)];
+        // Every check that was there is still there or has a stricter one in its place. This is the proof for all that is safe below.
+        const kept = x.every((c) => y.some((d) => d.core === c.core && (d.limits === c.limits || (d.limits === '' && !c.limits.includes('fail_calc'))) && (kind !== 'accepted_values' || d.values.every((v) => c.values.includes(v)))));
+        const proven = kept && !allY.some((c) => c.free) && (x.length === 0 || canon([...new Set(x.map((c) => c.defaults))].sort()) === canon([...new Set(y.map((c) => c.defaults))].sort()) || !unlisted);
         const add = (rule, message) => {
             rules.add(rule);
-            addAny(rule, at, message);
+            if (RULES[rule] !== 'safe')
+                addAny(rule, at, message);
+            else if (rule === 'DBT011')
+                addAny(rule, at, message, 'documentation');
+            else if (proven)
+                addAny(rule, at, message, 'stricter check');
+            else if (!['DBT008', 'DBT009', 'DBT016'].some((r) => rules.has(r)))
+                addAny('DBT901', at, `${message} The tool cannot prove that every check that was there still applies.`);
         };
-        const [x, y] = [allX.filter((c) => !c.off), allY.filter((c) => !c.off)];
         const loss = kind === 'accepted_values' ? 'DBT009' : KNOWN.has(kind) ? 'DBT008' : 'DBT016';
         const cores = (list) => {
             const m = new Map();
@@ -667,7 +781,7 @@ function diffChecks(was, now, ca, cb, addAny) {
                 add('DBT009', `accepted_values on ${showList(cols)} now also allows ${showList(gained)}.`);
             if (lost.length > 0)
                 add('DBT010', `accepted_values on ${showList(cols)} no longer allows ${showList(lost)}.`);
-            if (canon([...va].sort()) === canon([...vb].sort()) && canon(va) !== canon(vb))
+            if (canon([...va].sort()) === canon([...vb].sort()) && canon(va) !== canon(vb) && proven)
                 rules.add('order');
         }
         if (x.length > 0 && y.length > 0) {
