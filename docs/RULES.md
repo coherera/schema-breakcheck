@@ -142,6 +142,8 @@ The same rules apply inside `properties`, `items` and a schema-valued `additiona
 
 **The same text in two places.** A YAML alias puts one schema in several places. What it means depends on the place: the file, the base URL that the `$id`s around it make, the schema that `#/...` starts from, and the draft. The tool compares it once for each place where one of these differs, and never takes the answer of one for another. Where all of them are the same, the text means the same, and one answer serves for all. When one schema stands in more than 32 places with different meanings, as in aliases that go round in a circle, every change that does not break is `unknown`. Keywords beside a `$ref` belong to the schema that they are written in: `#/...` in them starts there.
 
+Files that are copies of each other are the other case. When several files have the same text and the same `$id`, a reference to that `$id` can mean each of them, and the tool follows one. It compares what every reference in the others leads to, from where they are. When all of that is the same, as in two folders that are copies, one stands for all. When it is not, such as a `c.json` next to one of them that differs from the `c.json` next to the other, every change that does not break is `unknown`. The same holds for a schema with a name that two files have in them with the same text.
+
 ### References that the tool cannot follow
 
 A reference can lead into a file that the tool read, to a place that it does not find there. Then it does not know everything that judges the data. **Every change in the files that were read together is then `breaking` or `unknown`**: in the file the check started from and in every file that a `$ref` leads to, and also when the change is in another of these files than the reference. While nothing in them changes, nothing is reported. The message names the reference.
@@ -151,7 +153,7 @@ The tool finds a schema by a JSON pointer, by the path or the URL of its file, a
 - the reference is a name such as `#item`, or a pointer, and nothing in the file has it. The file does not have to be the one with the reference: `b.json#item` leads into `b.json`
 - the name stands inside an annotation such as `x-taplo`, `default` or `readOnly`, or in a keyword the tool does not analyse. Validators do not agree on whether such a name counts
 - the name is an `id`, in a draft before 6 or where no known draft is named
-- two places have the name, or two files that were read have it and differ there, or a reference is a URL that several different files have as their `$id`
+- two places have the name, or two files that were read have it and differ there, or a reference is a URL that several files have as their `$id` and they differ, in their text or in what their references lead to
 - the reference leads to nothing, and something in the repository has an address that may be the same: see [below](#when-two-addresses-are-the-same)
 - an `$id` beside a `$ref`, inside an annotation, or an `id`, may change which file a relative reference means, or the file next to the schema and the one that the `$id` leads to are two different ones
 - a `$dynamicRef` or `$recursiveRef` can end at an anchor in a part that nothing else refers to

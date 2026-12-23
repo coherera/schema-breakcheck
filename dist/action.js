@@ -8856,14 +8856,16 @@ var isLegacy = (draft) => /^[1-7]$/.test(draft);
 var BEFORE_6 = 'Before draft 6 a schema can be named by "id", which the tool does not follow, so it cannot say that this is safe.';
 var MAX_BASES = 32;
 var sides = 0;
+var twoFiles = (a, b) => JSON.stringify([a, b]);
 var split = (ref) => {
   const hash = ref.indexOf("#");
   return hash < 0 ? [ref, ""] : [ref.slice(0, hash), decode(ref.slice(hash + 1))];
 };
-var Side = class {
-  constructor(schema, file, finder) {
+var Side = class _Side {
+  /** `inherited`: the draft for a file that names none itself. */
+  constructor(schema, file, finder, inherited = "") {
     this.finder = finder;
-    this.rootDoc = this.index(schema, file, "");
+    this.rootDoc = this.index(schema, file, inherited);
     this.docs.set(keyOf(file), this.rootDoc);
   }
   finder;
@@ -8885,6 +8887,10 @@ var Side = class {
   placed = /* @__PURE__ */ new WeakMap();
   /** By the number of an object: the contexts it was seen in. */
   seenIn = /* @__PURE__ */ new Map();
+  /** By its path: a file on its own, with what it leads to. */
+  alone = /* @__PURE__ */ new Map();
+  /** By two paths: do these files, which have the same text, mean the same? */
+  copied = /* @__PURE__ */ new Map();
   number(v) {
     let nr = this.numbers.get(v);
     if (nr === void 0) this.numbers.set(v, nr = this.numbers.size);
@@ -9079,7 +9085,10 @@ var Side = class {
       if (path !== "") {
         const file = this.finder.find?.(uri) ?? fileOf(uri);
         const other = file === void 0 || this.docs.get(keyOf(n.ctx.file))?.ids.has(uri) ? void 0 : this.load(file, n.ctx.file);
-        if (other) at.push(other.ids.get(uri) ?? other.root);
+        if (other) {
+          at.push(other.ids.get(uri) ?? other.root);
+          for (const copy of this.finder.copies?.(uri) ?? []) if (copy !== file && !this.sameCopy(other, copy)) others.add((this.load(copy, n.ctx.file) ?? other).root);
+        }
         if (lost) {
           for (const maybe of this.finder.maybe?.(path, uri, this.relative(path, n.ctx)) ?? []) {
             const doc2 = this.load(maybe, n.ctx.file);
@@ -9090,7 +9099,7 @@ var Side = class {
       }
       const pointer = fragment === "" || fragment.startsWith("/");
       for (const d of this.files) for (const x of this.survey(d).names.get(pointer ? uri : `${uri}#${fragment}`) ?? []) {
-        if (x.hidden || !to || d !== this.docs.get(keyOf(to.ctx.file)) && !deepEqual(x.node.v, to.v)) at.push(x.node);
+        if (x.hidden || !to || d !== this.docs.get(keyOf(to.ctx.file)) && !this.alike(this.apart(x.node), this.apart(to))) at.push(x.node);
       }
       for (const x of at) {
         const there = pointer ? this.point(x, fragment) : x;
@@ -9103,6 +9112,70 @@ var Side = class {
       for (const d of this.files) for (const x of this.survey(d).dynamic.get(k === "$dynamicRef" ? fragment : "") ?? []) if (!seen.has(this.place(x))) others.add(x);
     }
     return { missing: !to && this.resolve(path, n.ctx) !== void 0, others: [...others] };
+  }
+  docOf(n) {
+    return this.docs.get(keyOf(n.ctx.file));
+  }
+  /** The same schema, read apart from the others, so that a look at what it leads to does not count as reading that. */
+  apart(n) {
+    const doc = this.docOf(n);
+    let side = this.alone.get(n.ctx.file);
+    if (!side) this.alone.set(n.ctx.file, side = new _Side(doc.root.v, n.ctx.file, this.finder, doc.root.ctx.draft));
+    return { v: n.v, ctx: { ...n.ctx, side } };
+  }
+  sameCopy(doc, path) {
+    const { file, draft } = doc.root.ctx;
+    const key = twoFiles(file, path);
+    let same = this.copied.get(key);
+    if (same === void 0) {
+      const value = this.finder.resolve?.(path, file);
+      same = value !== void 0 && this.alike(this.apart(doc.root), new _Side(value, path, this.finder, draft).rootDoc.root);
+      this.copied.set(key, same);
+    }
+    return same;
+  }
+  /** Do two schemas in two files say the same? Equal text does not, when a reference in it leads to something else from the other file. */
+  alike(a, b) {
+    const seen = /* @__PURE__ */ new Set();
+    const whole = [];
+    const stack = [[a, b]];
+    while (stack.length > 0) {
+      const [x, y] = stack.pop();
+      if (x.v === y.v && keyOf(x.ctx.file) === keyOf(y.ctx.file) && x.ctx.base === y.ctx.base && x.ctx.root === y.ctx.root && x.ctx.draft === y.ctx.draft) continue;
+      const key = `${placeOf(x)} ${placeOf(y)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (x.v === x.ctx.side.docOf(x).root.v && y.v === y.ctx.side.docOf(y).root.v) {
+        const files = twoFiles(x.ctx.file, y.ctx.file);
+        if (this.copied.get(files)) continue;
+        whole.push(files);
+      }
+      if (x.ctx.side.crowded || y.ctx.side.crowded || x.ctx.draft !== y.ctx.draft) return false;
+      if (!isObj(x.v) || !isObj(y.v)) {
+        if (!Array.isArray(x.v) || !Array.isArray(y.v)) {
+          if (!deepEqual(x.v, y.v)) return false;
+          continue;
+        }
+        if (x.v.length !== y.v.length) return false;
+        for (const [i, v] of x.v.entries()) stack.push([{ v, ctx: x.ctx }, { v: y.v[i], ctx: y.ctx }]);
+        continue;
+      }
+      const keys = Object.keys(x.v);
+      if (keys.length !== Object.keys(y.v).length) return false;
+      for (const k of keys) {
+        if (!Object.hasOwn(y.v, k)) return false;
+        stack.push([x.ctx.side.enter(x.v[k], x.ctx), y.ctx.side.enter(y.v[k], y.ctx)]);
+      }
+      for (const k of ["$ref", ...DYNAMIC]) {
+        const ref = own(x.v, k);
+        if (typeof ref !== "string") continue;
+        const [to, there] = [x.ctx.side.resolve(ref, x.ctx), y.ctx.side.resolve(ref, y.ctx)];
+        if (to && there) stack.push([to, there]);
+        else if (to || there || x.ctx.side.stamp(ref, x.ctx) !== y.ctx.side.stamp(ref, y.ctx)) return false;
+      }
+    }
+    for (const files of whole) this.copied.set(files, true);
+    return true;
   }
   load(path, from) {
     if (this.docs.has(path)) return this.docs.get(path);
@@ -10003,6 +10076,10 @@ var Targets = class {
   find = (uri) => {
     const paths = this.claims(uri);
     return this.contents(paths).length === 1 ? paths[0] : void 0;
+  };
+  copies = (uri) => {
+    const paths = this.claims(uri);
+    return this.contents(paths).length === 1 ? paths : [];
   };
   maybe = (ref, uri, path) => {
     this.index();

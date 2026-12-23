@@ -60,6 +60,7 @@ export declare class Targets implements Finder {
     private claims;
     private contents;
     find: (uri: string) => string | undefined;
+    copies: (uri: string) => string[];
     maybe: (ref: string, uri: string, path: string | undefined) => string[];
     stamp: (uri: string, path: string | undefined) => string;
     /** Numbers JavaScript would round, in the files read since the last call. */

@@ -29,6 +29,8 @@ export interface Finder {
     resolve?: RefResolver | undefined;
     /** The path of the file that has this URL as its `$id`. */
     find?: ((uri: string) => string | undefined) | undefined;
+    /** Every file that has this URL as its `$id`, when all of them have the same text. */
+    copies?: ((uri: string) => string[]) | undefined;
     /** For a target that is there but cannot be read: something that changes when it changes. */
     stamp?: ((uri: string, path: string | undefined) => string) | undefined;
     /** The files that a reference may mean, for one that leads to none: its text, its URL, and the path it stands for. */
@@ -54,7 +56,12 @@ declare class Side {
     private placed;
     /** By the number of an object: the contexts it was seen in. */
     private seenIn;
-    constructor(schema: unknown, file: string, finder: Finder);
+    /** By its path: a file on its own, with what it leads to. */
+    private alone;
+    /** By two paths: do these files, which have the same text, mean the same? */
+    private copied;
+    /** `inherited`: the draft for a file that names none itself. */
+    constructor(schema: unknown, file: string, finder: Finder, inherited?: string);
     private number;
     /**
      * The key for all that is remembered about a schema. The object alone is not enough: an alias in a YAML file is one
@@ -83,6 +90,12 @@ declare class Side {
     explore(): void;
     /** Where a reference may lead to, other than to what `resolve` answers. `missing`: it leads into a file that was read, and `resolve` finds nothing there. */
     private elsewhere;
+    private docOf;
+    /** The same schema, read apart from the others, so that a look at what it leads to does not count as reading that. */
+    private apart;
+    private sameCopy;
+    /** Do two schemas in two files say the same? Equal text does not, when a reference in it leads to something else from the other file. */
+    private alike;
     private load;
     /** Where the target of a `$ref` may be: the file with that `$id`, the path next to this file, or the path from the top of the repository. */
     private places;

@@ -2,7 +2,9 @@ import { Ajv } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { Targets } from '../src/check.js';
 import { diffJsonSchema, summarize } from '../src/index.js';
+import { diffSchemas } from '../src/json-schema.js';
 import { check, Repo } from './helpers.js';
 
 /*
@@ -107,5 +109,56 @@ describe('keywords beside a $ref in a schema with an $id', () => {
     expect([judge(files(str), { w: { q: 'x' } }), judge(files(int), { w: { q: 'x' } })]).toEqual([true, false]);
     expect(verdict(files(str), files(int))).toBe('breaking');
     expect(diff(files(str), files(str))).toEqual([]);
+  });
+});
+
+describe('two files with the same text and the same $id', () => {
+  const targets = (files: Files): Targets => new Targets((p) => (files[p] === undefined ? undefined : JSON.stringify(files[p])), () => Object.keys(files));
+  const go = (old: Files, now: Files): string => summarize(diffSchemas(old['a.json'], now['a.json'], { file: 'a.json', old: targets(old), now: targets(now) })).class;
+  const root = (more: Files = {}, ref = 'https://ex.com/b'): Files => ({ 'a.json': { $schema: D7, properties: { v: { $ref: ref }, ...more } } });
+  /** b.json in x/ and in y/, each with its own c.json next to it. */
+  const twice = (b: unknown, x: Files, y: Files, more: Files = {}, ref?: string): Files =>
+    ({ ...root(more, ref), 'x/b.json': b, 'y/b.json': b, ...Object.fromEntries([...Object.entries(x).map(([p, c]) => [`x/${p}`, c]), ...Object.entries(y).map(([p, c]) => [`y/${p}`, c])]) });
+  const leads = { $id: 'https://ex.com/b', properties: { q: { $ref: 'c.json' } } };
+
+  it('what the second one leads to gets narrower', () => {
+    expect(go(twice(leads, { 'c.json': str }, { 'c.json': str }), twice(leads, { 'c.json': str }, { 'c.json': int }))).toBe('unknown');
+    expect(go(twice(leads, { 'c.json': str }, { 'c.json': str }), twice(leads, { 'c.json': int }, { 'c.json': str }))).toBe('breaking');
+  });
+  it('they lead to different files, and something else changes', () => {
+    const files = (more: Files): Files => twice(leads, { 'c.json': str }, { 'c.json': int }, more);
+    expect(go(files({}), files({ n: str }))).toBe('unknown');
+    expect(go(files({}), files({}))).toBe('safe');
+  });
+  it('the difference is further away, or only one of them leads to a file', () => {
+    const via = { $ref: 'd.json#/definitions/t' };
+    const d = (t: unknown): unknown => ({ definitions: { t } });
+    expect(go(twice(leads, { 'c.json': via, 'd.json': d(str) }, { 'c.json': via, 'd.json': d(str) }), twice(leads, { 'c.json': via, 'd.json': d(str) }, { 'c.json': via, 'd.json': d(int) }))).toBe('unknown');
+    expect(go(twice(leads, { 'c.json': str }, {}), twice(leads, { 'c.json': str }, {}, { n: str }))).toBe('unknown');
+  });
+  it('folders that are copies of each other are no reason for doubt', () => {
+    const c = { properties: { back: { $ref: 'b.json' }, all: { $ref: '#' } } };
+    const files = (t: unknown, more: Files = {}): Files => twice(leads, { 'c.json': { ...c, ...(t as object) } }, { 'c.json': { ...c, ...(t as object) } }, more);
+    expect(go(files({}), files({}, { n: str }))).toBe('safe');
+    expect(go(files({}), files({ minProperties: 1 }))).toBe('breaking');
+    const alone = { $id: 'https://ex.com/b', definitions: { t: str }, properties: { q: { $ref: '#/definitions/t' } } };
+    expect(go(twice(alone, {}, {}), twice(alone, {}, {}, { n: str }))).toBe('safe');
+  });
+  it('two copies that mean the same say nothing about a third', () => {
+    const b = (name: string, next: string): unknown => ({ $id: `https://ex.com/${name}`, properties: { q: { $ref: next } } });
+    const folder = (at: string, c: unknown): Files => ({ [`${at}/b.json`]: b('b', 'e.json'), [`${at}/e.json`]: b('e', 'c.json'), [`${at}/c.json`]: c });
+    const files = (z: unknown): Files => ({ ...root({ e: { $ref: 'https://ex.com/e' } }), ...folder('x', str), ...folder('y', str), ...folder('z', z) });
+    expect(go(files(str), files(str))).toBe('safe');
+    expect(go(files(str), files(int))).toBe('unknown');
+  });
+  it('a named schema with the same text in two files that were read', () => {
+    const named = { $id: 'https://ex.com/b', definitions: { m: { $id: '#m', allOf: [{ $ref: 'c.json' }] }, z: str } };
+    const files = (c: unknown, more: Files = {}): Files => ({
+      'a.json': { $schema: D7, properties: { v: { $ref: 'https://ex.com/b#m' }, w: { $ref: 'y/b.json#/definitions/z' }, ...more }, definitions: { b: named } },
+      'y/b.json': { ...named, title: 'another text' }, 'c.json': str, 'y/c.json': c,
+    });
+    expect(go(files(str), files(str, { n: str }))).toBe('safe');
+    expect(go(files(str), files(int))).toBe('unknown');
+    expect(go(files(int), files(int, { n: str }))).toBe('unknown');
   });
 });

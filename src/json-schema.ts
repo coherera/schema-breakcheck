@@ -107,6 +107,8 @@ export interface Finder {
   resolve?: RefResolver | undefined;
   /** The path of the file that has this URL as its `$id`. */
   find?: ((uri: string) => string | undefined) | undefined;
+  /** Every file that has this URL as its `$id`, when all of them have the same text. */
+  copies?: ((uri: string) => string[]) | undefined;
   /** For a target that is there but cannot be read: something that changes when it changes. */
   stamp?: ((uri: string, path: string | undefined) => string) | undefined;
   /** The files that a reference may mean, for one that leads to none: its text, its URL, and the path it stands for. */
@@ -146,6 +148,7 @@ const BEFORE_6 = 'Before draft 6 a schema can be named by "id", which the tool d
 const MAX_BASES = 32;
 let sides = 0;
 
+const twoFiles = (a: string, b: string): string => JSON.stringify([a, b]);
 const split = (ref: string): [path: string, fragment: string] => {
   const hash = ref.indexOf('#');
   return hash < 0 ? [ref, ''] : [ref.slice(0, hash), decode(ref.slice(hash + 1))];
@@ -171,8 +174,14 @@ class Side {
   /** By the number of an object: the contexts it was seen in. */
   private seenIn = new Map<number, number[]>();
 
-  constructor(schema: unknown, file: string, private finder: Finder) {
-    this.rootDoc = this.index(schema, file, '');
+  /** By its path: a file on its own, with what it leads to. */
+  private alone = new Map<string, Side>();
+  /** By two paths: do these files, which have the same text, mean the same? */
+  private copied = new Map<string, boolean>();
+
+  /** `inherited`: the draft for a file that names none itself. */
+  constructor(schema: unknown, file: string, private finder: Finder, inherited = '') {
+    this.rootDoc = this.index(schema, file, inherited);
     this.docs.set(keyOf(file), this.rootDoc);
   }
 
@@ -389,7 +398,11 @@ class Side {
         // `resolve` takes the file next to this one before the one that the base URI leads to.
         const file = this.finder.find?.(uri) ?? fileOf(uri);
         const other = file === undefined || this.docs.get(keyOf(n.ctx.file))?.ids.has(uri) ? undefined : this.load(file, n.ctx.file);
-        if (other) at.push(other.ids.get(uri) ?? other.root);
+        if (other) {
+          at.push(other.ids.get(uri) ?? other.root);
+          // Which of several files with the same text is meant matters when a reference in it starts from where it is.
+          for (const copy of this.finder.copies?.(uri) ?? []) if (copy !== file && !this.sameCopy(other, copy)) others.add((this.load(copy, n.ctx.file) ?? other).root);
+        }
         if (lost) {
           // Whatever the name after the `#` is: the tool does not know that this is the file.
           for (const maybe of this.finder.maybe?.(path, uri, this.relative(path, n.ctx)) ?? []) {
@@ -402,7 +415,7 @@ class Side {
       const pointer = fragment === '' || fragment.startsWith('/');
       for (const d of this.files) for (const x of this.survey(d).names.get(pointer ? uri : `${uri}#${fragment}`) ?? []) {
         // Two files that were read can have the same name in them, and then it matters when they differ.
-        if (x.hidden || !to || (d !== this.docs.get(keyOf(to.ctx.file)) && !deepEqual(x.node.v, to.v))) at.push(x.node);
+        if (x.hidden || !to || (d !== this.docs.get(keyOf(to.ctx.file)) && !this.alike(this.apart(x.node), this.apart(to)))) at.push(x.node);
       }
       for (const x of at) {
         const there = pointer ? this.point(x, fragment) : x;
@@ -417,6 +430,75 @@ class Side {
       for (const d of this.files) for (const x of this.survey(d).dynamic.get(k === '$dynamicRef' ? fragment : '') ?? []) if (!seen.has(this.place(x))) others.add(x);
     }
     return { missing: !to && this.resolve(path, n.ctx) !== undefined, others: [...others] };
+  }
+
+  private docOf(n: Node): Doc {
+    return this.docs.get(keyOf(n.ctx.file)) as Doc;
+  }
+
+  /** The same schema, read apart from the others, so that a look at what it leads to does not count as reading that. */
+  private apart(n: Node): Node {
+    const doc = this.docOf(n);
+    let side = this.alone.get(n.ctx.file);
+    if (!side) this.alone.set(n.ctx.file, (side = new Side(doc.root.v, n.ctx.file, this.finder, doc.root.ctx.draft)));
+    return { v: n.v, ctx: { ...n.ctx, side } };
+  }
+
+  private sameCopy(doc: Doc, path: string): boolean {
+    const { file, draft } = doc.root.ctx;
+    const key = twoFiles(file, path);
+    let same = this.copied.get(key);
+    if (same === undefined) {
+      const value = this.finder.resolve?.(path, file);
+      same = value !== undefined && this.alike(this.apart(doc.root), new Side(value, path, this.finder, draft).rootDoc.root);
+      this.copied.set(key, same);
+    }
+    return same;
+  }
+
+  /** Do two schemas in two files say the same? Equal text does not, when a reference in it leads to something else from the other file. */
+  private alike(a: Node, b: Node): boolean {
+    const seen = new Set<string>();
+    const whole: string[] = [];
+    const stack: [Node, Node][] = [[a, b]];
+    while (stack.length > 0) {
+      const [x, y] = stack.pop() as [Node, Node];
+      if (x.v === y.v && keyOf(x.ctx.file) === keyOf(y.ctx.file) && x.ctx.base === y.ctx.base && x.ctx.root === y.ctx.root && x.ctx.draft === y.ctx.draft) continue;
+      const key = `${placeOf(x)} ${placeOf(y)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (x.v === x.ctx.side.docOf(x).root.v && y.v === y.ctx.side.docOf(y).root.v) {
+        const files = twoFiles(x.ctx.file, y.ctx.file);
+        if (this.copied.get(files)) continue;
+        whole.push(files);
+      }
+      if (x.ctx.side.crowded || y.ctx.side.crowded || x.ctx.draft !== y.ctx.draft) return false;
+      if (!isObj(x.v) || !isObj(y.v)) {
+        if (!Array.isArray(x.v) || !Array.isArray(y.v)) {
+          if (!deepEqual(x.v, y.v)) return false;
+          continue;
+        }
+        if (x.v.length !== y.v.length) return false;
+        for (const [i, v] of (x.v as unknown[]).entries()) stack.push([{ v, ctx: x.ctx }, { v: y.v[i], ctx: y.ctx }]);
+        continue;
+      }
+      const keys = Object.keys(x.v);
+      if (keys.length !== Object.keys(y.v).length) return false;
+      for (const k of keys) {
+        if (!Object.hasOwn(y.v, k)) return false;
+        stack.push([x.ctx.side.enter(x.v[k], x.ctx), y.ctx.side.enter(y.v[k], y.ctx)]);
+      }
+      for (const k of ['$ref', ...DYNAMIC]) {
+        const ref = own(x.v, k);
+        if (typeof ref !== 'string') continue;
+        const [to, there] = [x.ctx.side.resolve(ref, x.ctx), y.ctx.side.resolve(ref, y.ctx)];
+        if (to && there) stack.push([to, there]);
+        else if (to || there || x.ctx.side.stamp(ref, x.ctx) !== y.ctx.side.stamp(ref, y.ctx)) return false;
+      }
+    }
+    // Nothing was found to differ, so that holds for every two files on the way too.
+    for (const files of whole) this.copied.set(files, true);
+    return true;
   }
 
   private load(path: string, from: string): Doc | undefined {

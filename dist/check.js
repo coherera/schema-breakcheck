@@ -143,6 +143,10 @@ export class Targets {
         const paths = this.claims(uri);
         return this.contents(paths).length === 1 ? paths[0] : undefined;
     };
+    copies = (uri) => {
+        const paths = this.claims(uri);
+        return this.contents(paths).length === 1 ? paths : [];
+    };
     maybe = (ref, uri, path) => {
         this.index();
         const rough = [uri, ...(path === undefined ? [] : [fileUrl(path)])].flatMap((u) => this.rough.get(roughUrl(u)) ?? []);

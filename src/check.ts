@@ -162,6 +162,11 @@ export class Targets implements Finder {
     return this.contents(paths).length === 1 ? paths[0] : undefined;
   };
 
+  copies = (uri: string): string[] => {
+    const paths = this.claims(uri);
+    return this.contents(paths).length === 1 ? paths : [];
+  };
+
   maybe = (ref: string, uri: string, path: string | undefined): string[] => {
     this.index();
     const rough = [uri, ...(path === undefined ? [] : [fileUrl(path)])].flatMap((u) => this.rough.get(roughUrl(u)) ?? []);
