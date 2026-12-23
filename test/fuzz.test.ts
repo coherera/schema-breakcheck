@@ -53,6 +53,7 @@ const BREAKS: Record<string, [S, S, unknown]> = {
   'a pattern that excludes it by its first letter': [o({}, { patternProperties: { '^[^n]': str } }), o({ note: int }, { patternProperties: { '^[^n]': str } }), { note: 'x' }],
   'a pattern that excludes it by its length': [o({}, { patternProperties: { '^(.{0,3}|.{5,})$': int } }), o({ note: int }, { patternProperties: { '^(.{0,3}|.{5,})$': int } }), { note: 'x' }],
   'such a pattern in allOf, one level up': [o({ o: o({}) }, { allOf: [o({ o: { patternProperties: { '^(?!note$)': int } } })] }), o({ o: o({ note: int }) }, { allOf: [o({ o: { patternProperties: { '^(?!note$)': int } } })] }), { o: { note: 'x' } }],
+  'additionalProperties in another allOf branch has a schema for it': [{ allOf: [o({}), { additionalProperties: str }] }, { allOf: [o({ note: int }), { additionalProperties: str }] }, { note: 'x' }],
   'propertyNames with such a pattern': [o({}, { propertyNames: { pattern: '^[^m-z]|^note$' } }), o({ note: int }, { propertyNames: { pattern: '^[^m-z]|^note$' } }), { note: 'x' }],
   'inside not': [{ not: o({ note: int }, { required: ['note'] }) }, { not: o({ note: {} }, { required: ['note'] }) }, { note: 'x' }],
 };
@@ -83,9 +84,9 @@ describe('what cannot be evaluated makes an added property unknown', () => {
   });
   it('a pattern that is not run', () => expect(says({ patternProperties: { [REFUSED]: str } }, 'here')).toEqual(['unknown']));
   it('the object stands inside a keyword that is not on the list of what may lead to it', () => {
-    const at = (wrap: (s: S) => S): string[] => diffJsonSchema({ ...wrap({ $ref: '#/$defs/a' }), $defs: { a: o({ id: str }) } }, { ...wrap({ $ref: '#/$defs/a' }), $defs: { a: o({ id: str, note: int }) } }).map((c) => c.class);
+    const at = (wrap: (s: S) => S): string[] => diffJsonSchema({ ...wrap({ $ref: '#/$defs/a' }), $defs: { a: o({ id: str }) } }, { ...wrap({ $ref: '#/$defs/a' }), $defs: { a: o({ id: str, note: int }) } }).map((c) => (c.class === 'safe' ? 'safe' : c.message));
     for (const wrap of [(s: S): S => ({ properties: { a: s } }), (s: S): S => ({ items: s }), (s: S): S => ({ patternProperties: { '^a': s } }), (s: S): S => ({ allOf: [{ additionalProperties: s }], properties: { a: s } })]) expect(at(wrap)[0]).toBe('safe');
-    for (const k of ['not', 'if', 'then', 'else', 'contains', 'unevaluatedProperties']) expect(at((s) => ({ properties: { a: s }, [k]: s }))).toContain('unknown');
+    for (const k of ['not', 'if', 'then', 'else', 'contains', 'unevaluatedProperties']) expect(at((s) => ({ properties: { a: s }, [k]: s })).join()).toContain(`The object stands inside ${k}`);
   });
   it('a format is not proof that all is still accepted', () => {
     const pattern = (p: S): S => o(p, { patternProperties: { '^n': str } });
