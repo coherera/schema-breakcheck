@@ -107,6 +107,18 @@ describe('a reference into a file that was read, which the tool cannot follow', 
     }
   });
 
+  it('an id under readOnly, in a root that names no draft', () => {
+    const root = (type: S): S => ({ properties: { v: { $ref: '#x' } }, readOnly: { id: '#x', ...type } });
+    expect([str, int].map((s) => new Ajv04.default(options).compile(root(s))({ v: 's' }))).toEqual([true, false]);
+    expect(verdict({ [ROOT]: root(str) }, { [ROOT]: root(int) })).toBe('unknown');
+  });
+
+  it('a file that is new behind such a reference, when every other file is as it was', () => {
+    const old: Files = { [ROOT]: by(D7, '#x', { 'x-taplo': { $id: '#x', $ref: 'c.json' } }) };
+    expect(verdict(old, { ...old, 'c.json': int })).toBe('unknown');
+    expect(compare(old, structuredClone(old))).toEqual([]);
+  });
+
   it('says which reference it is', () => {
     const old = { [ROOT]: by(D7, 'b.json'), 'b.json': { properties: { x: { $ref: '#x' } }, title: 'a' } };
     const now = { ...old, 'b.json': { ...old['b.json'], title: 'b' } };
