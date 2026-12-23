@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { Targets } from '../src/check.js';
 import { diffJsonSchema, summarize } from '../src/index.js';
 import { diffSchemas } from '../src/json-schema.js';
-import { fuzzNames } from './fuzz/names.mjs';
+import { fuzzNames, judges } from './fuzz/names.mjs';
 import { check, Repo } from './helpers.js';
 
 /*
@@ -235,6 +235,15 @@ describe('random repositories', () => {
     expect(got.hits).toEqual([]);
     expect(got.wrong).toBe(0);
     expect(got.judged).toBeGreaterThan(1000);
+  });
+  it('the judge reads # as the file it is in, also behind a pointer to a $ref', () => {
+    const files = (ref: string, kind: S): Files => ({
+      'a.json': { $schema: D19, properties: { kind: { $ref: ref }, tag: { $ref: '#' } } },
+      'b.json': { $schema: D19, properties: { kind }, definitions: { d: { $ref: 'a.json' } } },
+    });
+    const ask = (ref: string, kind: S): unknown => judges()('2019-09', files(ref, kind))?.({ kind: { tag: { kind: 'a long text' } } });
+    expect([ask('b.json#/definitions/d', int), ask('a.json', int), ask('b.json', str)]).toEqual([true, true, true]);
+    expect(judges()('2019-09', files('b.json', int))?.({ kind: { kind: 'a long text' } })).toBe(false);
   });
   it('a tool that is silent about what it does not know is caught', () => {
     const silent: typeof diffSchemas = (...x) => diffSchemas(...x).filter((c) => c.class !== 'unknown');

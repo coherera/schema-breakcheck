@@ -139,7 +139,15 @@ class Maker {
   }
 }
 
-function judges() {
+/**
+ * ajv takes a short cut through a pointer to a schema with nothing but a `$ref` to another file, and then reads `#` in that
+ * file as the file the pointer is in. A keyword beside the `$ref` that accepts everything keeps it off that way.
+ */
+function noShortCut(schema) {
+  return JSON.parse(JSON.stringify(schema), (_, v) => (isObj(v) && typeof v.$ref === 'string' ? { ...v, minLength: 0 } : v));
+}
+
+export function judges() {
   const options = { strict: false, validateFormats: false, logger: false, ownProperties: true, validateSchema: false };
   const six = new Ajv(options);
   six.addMetaSchema(createRequire(import.meta.url)('ajv/dist/refs/json-schema-draft-06.json'));
@@ -149,7 +157,7 @@ function judges() {
     const a = ajv[draft];
     try {
       // The root too has a path, or its references would not start where those of the others do.
-      for (const [path, schema] of Object.entries(files)) a.addSchema(copy(schema), path);
+      for (const [path, schema] of Object.entries(files)) a.addSchema(noShortCut(schema), path);
       const f = a.getSchema(FILES[0]);
       if (!f) return undefined;
       const judge = (d) => { try { return f(d); } catch { return undefined; } };
