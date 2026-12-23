@@ -299,3 +299,43 @@ it('says so when only dbt_project.yml was found', async () => {
   r.write('a.txt', 'a').commit();
   expect((await cli(r.dir, 'check', '--base', 'HEAD~1')).out).toContain('No JSON Schema or dbt model files were found, only dbt_project.yml.');
 });
+
+describe('drafts 3 and 4, where `id` names a schema', () => {
+  const D4 = 'http://json-schema.org/draft-04/schema#';
+  const viaId = (head: S, base: S, ref = '#base', id = '#base'): S => ({ ...head, allOf: [{ $ref: ref }, { properties: { n: { type: 'integer' } } }], definitions: { base: { id, properties: base } } });
+  const classes = (a: S, b: S): string[] => diffJsonSchema(a, b).map((c) => `${c.rule} ${c.class}`);
+  const added = { k: {}, n: { minimum: 0 } };
+
+  it.each([
+    ['draft 4', { $schema: D4 }],
+    ['draft 3', { $schema: 'http://json-schema.org/draft-03/schema#' }],
+    ['no $schema', {}],
+    ['a $schema of another party', { $schema: 'https://example.com/dialect' }],
+  ])('a definition used by its `id` is never safe to change: %s', (_, head) => {
+    expect(new Set(classes(viaId(head, { k: {} }), viaId(head, added)))).toEqual(new Set(['JS900 unknown']));
+    expect(new Set(classes(viaId(head, { k: {} }, 'item.json', 'item.json'), viaId(head, added, 'item.json', 'item.json')))).toEqual(new Set(['JS900 unknown']));
+  });
+
+  it('says what breaks, and nothing else than unknown', () => {
+    const s = (x: S): S => ({ $schema: D4, type: 'object', ...x });
+    expect(classes(s({ properties: { a: { type: 'number' } } }), s({ properties: { a: { type: 'integer' } } }))).toEqual(['JS005 breaking']);
+    expect(classes(s({ required: ['a'] }), s({}))).toEqual(['JS900 unknown']);
+    expect(classes(s({ properties: { a: { const: 1 } } }), s({ properties: { a: { enum: [1] } } }))).toEqual(['JS900 unknown']);
+    expect(classes(s({ id: 'a.json' }), s({ id: 'b.json' }))).toEqual(['JS900 unknown']);
+    expect(classes(s({}), s({}))).toEqual([]);
+  });
+
+  it('holds when only one side, or only a schema inside, is that old', () => {
+    const D7 = 'http://json-schema.org/draft-07/schema#';
+    expect(classes({ $schema: D4, required: ['a'] }, { $schema: D7 })).not.toContain('JS004 safe');
+    expect(classes({ $schema: D7, required: ['a'], definitions: { o: { $schema: D4 } } }, { $schema: D7, definitions: { o: { $schema: D4 } } }).every((c) => !c.endsWith('safe') && !c.endsWith('warning'))).toBe(true);
+  });
+
+  it('a later draft keeps its answers, also with a property named id', () => {
+    for (const $schema of ['http://json-schema.org/draft-06/schema#', 'http://json-schema.org/draft-07/schema#', 'https://json-schema.org/draft/2019-09/schema', 'https://json-schema.org/draft/2020-12/schema']) {
+      const s = (x: S): S => ({ $schema, type: 'object', properties: { id: { type: 'string' } }, ...x });
+      expect(classes(s({ required: ['id'] }), s({}))).toEqual(classes({ type: 'object', required: ['id'] }, { type: 'object' }));
+      expect(classes(s({ required: ['id'] }), s({}))[0]).not.toContain('unknown');
+    }
+  });
+});

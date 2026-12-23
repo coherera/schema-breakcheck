@@ -34,6 +34,9 @@ declare class Side {
     /** Some schema read so far uses unevaluatedProperties or unevaluatedItems. */
     unevaluated: boolean;
     private legacy;
+    /** A schema read so far is of a draft before 6, or may be: it uses `id`, which names a schema there and says nothing in a later draft. */
+    old: boolean;
+    private modern;
     constructor(schema: unknown, file: string, finder: Finder);
     /** The context that applies inside `v`: an `$id` starts a new base. */
     enter(v: unknown, ctx: Ctx): Node;
@@ -56,7 +59,6 @@ export interface SchemaDiffOptions {
     /** Name printed in the result, when it differs from the path used to resolve `$ref`. */
     label?: string;
 }
-/** Every URL a document is known by. */
 export declare function idsOf(schema: unknown, file: string): string[];
 export declare function diffSchemas(oldSchema: unknown, newSchema: unknown, opts?: SchemaDiffOptions): Change[];
 export declare function diffJsonSchema(oldSchema: unknown, newSchema: unknown, opts?: {

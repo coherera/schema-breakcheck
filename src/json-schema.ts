@@ -126,15 +126,23 @@ function* located(v: unknown, withDefs: boolean): Generator<[unknown, string[]]>
   }
 }
 
+/** The drafts in which `$id` names a schema and `id` says nothing. */
+const MODERN = /draft-0[67]|draft\/(2019-09|2020-12|next)/;
+
 class Side {
   private docs = new Map<string, Doc | undefined>();
   readonly rootDoc: Doc;
   /** Some schema read so far uses unevaluatedProperties or unevaluatedItems. */
   unevaluated = false;
   private legacy = false;
+  /** A schema read so far is of a draft before 6, or may be: it uses `id`, which names a schema there and says nothing in a later draft. */
+  old = false;
+  private modern = false;
 
   constructor(schema: unknown, file: string, private finder: Finder) {
-    this.legacy = /draft-0[3-7]/.test(String(own(schema, '$schema') ?? ''));
+    const dialect = String(own(schema, '$schema') ?? '');
+    this.legacy = /draft-0[3-7]/.test(dialect);
+    this.modern = MODERN.test(dialect);
     this.rootDoc = this.index(schema, file);
     this.docs.set(keyOf(file), this.rootDoc);
   }
@@ -167,6 +175,7 @@ class Side {
       const n = stack.pop() as Node;
       if (!isObj(n.v)) continue;
       if (Object.hasOwn(n.v, 'unevaluatedProperties') || Object.hasOwn(n.v, 'unevaluatedItems')) this.unevaluated = true;
+      if (/draft-0[1-5]/.test(String(own(n.v, '$schema') ?? '')) || (!this.modern && typeof own(n.v, 'id') === 'string')) this.old = true;
       if (n.ctx.root === n.v && !doc.ids.has(n.ctx.base)) doc.ids.set(n.ctx.base, n);
       const id = own(n.v, '$id');
       for (const a of [own(n.v, '$anchor'), own(n.v, '$dynamicAnchor'), typeof id === 'string' && id.startsWith('#') ? id.slice(1) : undefined]) {
@@ -976,6 +985,13 @@ export interface SchemaDiffOptions {
 }
 
 /** Every URL a document is known by. */
+/** For a draft in which `id` names a schema: the tool does not follow it, so it may not know everything that judges a value. */
+function onlyWhatBreaks(found: Found[], same: boolean): Found[] {
+  const why = 'Before draft 6 a schema can be named by "id", which the tool does not follow, so it cannot say that this is safe.';
+  if (found.length === 0 && !same) return [{ rule: 'JS900', pointer: '', message: `The schema changed. ${why}` }];
+  return found.map((f) => (['safe', 'warning'].includes(classOf(f)) ? { rule: 'JS900', pointer: f.pointer, message: `${f.message} ${why}` } : f));
+}
+
 export function idsOf(schema: unknown, file: string): string[] {
   const ids = [...new Side(schema, file, {}).rootDoc.ids.keys()].filter((id) => id !== `repo:///${file.split('/').map(encodeURIComponent).join('/')}`);
   const legacy = own(schema, 'id');
@@ -1016,6 +1032,7 @@ export function diffSchemas(oldSchema: unknown, newSchema: unknown, opts: Schema
       if (inside.every((f) => classOf(f) === 'safe')) found.push(...inside.map((f) => ({ ...f, pointer: at + f.pointer })));
       else found.push({ rule: 'JS900', pointer: at, message: `Definition ${show(name)} changed. Nothing in this file uses it, but another file might.` });
     }
+    if (old.ctx.side.old || now.ctx.side.old) found = onlyWhatBreaks(found, deepEqual(oldSchema, newSchema));
     return found.map((f) => change(f.rule, label, f.pointer, f.message, f.proof, f.cls));
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;

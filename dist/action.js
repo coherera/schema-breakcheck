@@ -8821,10 +8821,13 @@ function* located(v, withDefs) {
     else if (SCHEMA_VALUES.has(k)) yield [sub, [k]];
   }
 }
+var MODERN = /draft-0[67]|draft\/(2019-09|2020-12|next)/;
 var Side = class {
   constructor(schema, file, finder) {
     this.finder = finder;
-    this.legacy = /draft-0[3-7]/.test(String(own(schema, "$schema") ?? ""));
+    const dialect = String(own(schema, "$schema") ?? "");
+    this.legacy = /draft-0[3-7]/.test(dialect);
+    this.modern = MODERN.test(dialect);
     this.rootDoc = this.index(schema, file);
     this.docs.set(keyOf(file), this.rootDoc);
   }
@@ -8834,6 +8837,9 @@ var Side = class {
   /** Some schema read so far uses unevaluatedProperties or unevaluatedItems. */
   unevaluated = false;
   legacy = false;
+  /** A schema read so far is of a draft before 6, or may be: it uses `id`, which names a schema there and says nothing in a later draft. */
+  old = false;
+  modern = false;
   /** The context that applies inside `v`: an `$id` starts a new base. */
   enter(v, ctx) {
     if (ctx.root === v) return { v, ctx };
@@ -8860,6 +8866,7 @@ var Side = class {
       const n = stack.pop();
       if (!isObj(n.v)) continue;
       if (Object.hasOwn(n.v, "unevaluatedProperties") || Object.hasOwn(n.v, "unevaluatedItems")) this.unevaluated = true;
+      if (/draft-0[1-5]/.test(String(own(n.v, "$schema") ?? "")) || !this.modern && typeof own(n.v, "id") === "string") this.old = true;
       if (n.ctx.root === n.v && !doc.ids.has(n.ctx.base)) doc.ids.set(n.ctx.base, n);
       const id = own(n.v, "$id");
       for (const a of [own(n.v, "$anchor"), own(n.v, "$dynamicAnchor"), typeof id === "string" && id.startsWith("#") ? id.slice(1) : void 0]) {
@@ -9571,6 +9578,11 @@ function selfContained(schema) {
   }
   return true;
 }
+function onlyWhatBreaks(found, same) {
+  const why = 'Before draft 6 a schema can be named by "id", which the tool does not follow, so it cannot say that this is safe.';
+  if (found.length === 0 && !same) return [{ rule: "JS900", pointer: "", message: `The schema changed. ${why}` }];
+  return found.map((f) => ["safe", "warning"].includes(classOf(f)) ? { rule: "JS900", pointer: f.pointer, message: `${f.message} ${why}` } : f);
+}
 function idsOf(schema, file) {
   const ids = [...new Side(schema, file, {}).rootDoc.ids.keys()].filter((id) => id !== `repo:///${file.split("/").map(encodeURIComponent).join("/")}`);
   const legacy = own(schema, "id");
@@ -9607,6 +9619,7 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
       if (inside.every((f) => classOf(f) === "safe")) found.push(...inside.map((f) => ({ ...f, pointer: at + f.pointer })));
       else found.push({ rule: "JS900", pointer: at, message: `Definition ${show(name)} changed. Nothing in this file uses it, but another file might.` });
     }
+    if (old.ctx.side.old || now.ctx.side.old) found = onlyWhatBreaks(found, deepEqual(oldSchema, newSchema));
     return found.map((f) => change(f.rule, label, f.pointer, f.message, f.proof, f.cls));
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;

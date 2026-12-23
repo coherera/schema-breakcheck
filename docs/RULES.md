@@ -32,6 +32,8 @@ JS020 passes on the proof of the change inside the branch.
 
 ## JSON Schema (drafts 7, 2019-09, 2020-12)
 
+Draft 6 is read like draft 7. In drafts 3 and 4 a schema can be named by `id`, which the tool does not follow. There it reports what breaks and answers `unknown` (JS900) to every other change, never `safe` and never `warning`. The same holds for a file that uses `id` as a keyword and names no draft from 6 on in `$schema`.
+
 | Rule | Change | Class |
 |---|---|---|
 | JS001 | property removed from `properties` | breaking |
