@@ -5,35 +5,56 @@ import { isObj, own, show, type Obj } from './util.js';
 /*
  * Whether an added property is safe. The answer is no unless there is a proof, and this file is where the proof is made.
  *
- * The convention in docs/RULES.md covers an added property when the old schema gives the same answer whatever value the
- * undeclared property had, and whatever its name was. That is so when nothing that judges the object, or a value which
- * holds the object, can tell that name from any other name or see its value. So the walk below goes from the root of the
- * old schema to every place where the object can stand. On the way it keeps every other schema that applies to the same
- * value, whichever keyword brings it in. A keyword counts as harmless only if it is on one of the two lists below.
+ * The convention in docs/RULES.md covers an added property when the old schema treats it like every other property that
+ * it does not name: the answer stays the same with any other value and with any other such name. The walk below goes from
+ * the root of the old schema to every place where the object can stand, and keeps every schema that applies to the same
+ * object, whichever keyword brings it in.
+ *
+ * The proof: a schema made only of the keywords in ALLOWED says the same about an object before and after such a
+ * property changes its value or its name. Each keyword there either says nothing about objects, or is named with the
+ * reason beside it, and the answer of a schema is made of the answers of its keywords. When that holds for every schema
+ * that applies to the object, it holds for the schemas of all values around it, because they see the object only through
+ * those, or through const, enum and uniqueItems, which look inside a value and are followed on their own.
+ *
+ * So these are lists of what is allowed. A keyword that is on none of them makes the answer unknown, and nothing here
+ * tries to tell a harmless pattern, count or condition from a harmful one.
  */
 
-/** Validators ignore these. Kubernetes is the exception: its API server enforces some x-kubernetes- keywords. */
+/** Validators ignore these. Any other x- keyword can mean something to somebody: the Kubernetes API server enforces some of its own. */
 const ANNOTATIONS = new Set(['title', 'description', 'examples', 'default', '$comment', 'deprecated', 'readOnly', 'writeOnly', 'markdownDescription']);
-export const isAnnotation = (k: string): boolean => ANNOTATIONS.has(k) || (k.startsWith('x-') && !k.startsWith('x-kubernetes-'));
+/** Those of editors: IntelliJ, Taplo and Tombi. */
+const EDITOR_X = /^x-(intellij|taplo|tombi)(-|$)/;
+export const isAnnotation = (k: string): boolean => ANNOTATIONS.has(k) || EDITOR_X.test(k);
 
 /** Editors and generators of types read these, and no validator does: those of Visual Studio Code and json-schema-to-typescript. */
 const EDITOR = ['enumDescriptions', 'markdownEnumDescriptions', 'defaultSnippets', 'deprecationMessage', 'errorMessage', 'patternErrorMessage', 'doNotSuggest', 'suggestSortText', 'allowComments', 'allowTrailingCommas', 'tsType', 'tsEnumNames'];
 
-/** These cannot tell one property name from another, and cannot see the value of a property. Neither can an annotation. */
-const CANNOT_JUDGE = new Set([
+/** These give every object the same answer, whatever properties it has. So does an annotation. */
+const SAME_FOR_OBJECTS = new Set([
   // They say nothing about data.
   '$schema', '$id', 'id', '$anchor', '$dynamicAnchor', '$recursiveAnchor', '$vocabulary', '$defs', 'definitions',
-  // They look at the type of a value, or at a number or a string.
+  // It looks at the type of a value, and these look at a number or a string.
   'type', 'multipleOf', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'pattern', 'format',
   'contentEncoding', 'contentMediaType', 'contentSchema',
-  // They count.
-  'minItems', 'maxItems', 'minProperties', 'maxProperties', 'minContains', 'maxContains',
+  // They look at an array.
+  'items', 'prefixItems', 'additionalItems', 'unevaluatedItems', 'contains', 'uniqueItems', 'minItems', 'maxItems', 'minContains', 'maxContains',
   ...EDITOR,
 ]);
-/** These can, and the walk evaluates what they say. Any other keyword makes the answer unknown. */
-const EVALUATED = new Set([
+/** May stand beside unevaluatedProperties or unevaluatedItems when these are compared: they evaluate nothing, or what they evaluate is known. */
+const EVALUATES_KNOWN = new Set([...SAME_FOR_OBJECTS, 'properties', 'patternProperties', 'additionalProperties', 'unevaluatedProperties', 'required', 'dependentRequired', 'propertyNames', 'minProperties', 'maxProperties', 'const', 'enum', 'not']);
+export const evaluatesKnown = (k: string): boolean => EVALUATES_KNOWN.has(k) || isAnnotation(k);
+/**
+ * What may apply to an object that a property is added to. `properties` and `required` only when they do not have the
+ * name, `additionalProperties` only when it allows everything. The others here pass on what other schemas say, and
+ * those are looked at too.
+ */
+const ALLOWED = new Set([...SAME_FOR_OBJECTS, '$ref', 'allOf', 'anyOf', 'oneOf', 'properties', 'required', 'additionalProperties']);
+/** The keywords that may stand between the root and that object. */
+const WAY = new Set(['$ref', 'allOf', 'anyOf', 'oneOf', 'properties', 'patternProperties', 'additionalProperties', 'items', 'prefixItems', 'additionalItems']);
+/** The walk knows which schemas these apply to which value. Around the object, any keyword that is on neither list makes the answer unknown. */
+const FOLLOWED = new Set([
   '$ref', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', 'dependentSchemas', 'dependencies',
-  'properties', 'patternProperties', 'additionalProperties', 'unevaluatedProperties', 'propertyNames', 'required', 'dependentRequired',
+  'properties', 'patternProperties', 'additionalProperties', 'unevaluatedProperties', 'propertyNames', 'required', 'dependentRequired', 'minProperties', 'maxProperties',
   'items', 'prefixItems', 'additionalItems', 'unevaluatedItems', 'contains', 'uniqueItems', 'const', 'enum',
 ]);
 const COMBINED = ['allOf', 'anyOf', 'oneOf'];
@@ -56,6 +77,8 @@ interface Place {
   upward: boolean;
   /** Why something here cannot be evaluated. */
   blind: string | undefined;
+  /** The first keyword on the way here that is not on the list. */
+  off: string | undefined;
 }
 /** Which children of a value: the one with this name, those whose name may be one of these, or the items. */
 type Step = { name: string } | { may: (name: string) => boolean; pattern?: string } | 'items';
@@ -86,18 +109,18 @@ export class Prover {
    * allowed; `open`, it allowed the name and any value.
    */
   added(site: unknown, name: string, how: 'closed' | 'included' | 'open'): Answer {
-    if (this.places.size === 0 && this.lost === undefined) for (const root of this.roots) this.visit(root, [], true, undefined);
+    if (this.places.size === 0 && this.lost === undefined) for (const root of this.roots) this.visit(root, [], true, undefined, undefined);
     if (this.lost !== undefined) return { why: this.lost };
     const places = isObj(site) ? this.places.get(site) : undefined;
     if (!places) return { why: 'The old schema has no object there that the property could be added to' };
     // Whatever stands around it: the object accepts all it accepted before, and all of this only passes that on.
     if (how !== 'open' && places.every((p) => p.upward)) return { proof: how === 'closed' ? 'not allowed before' : 'accepts all that was accepted' };
-    // The convention is about open objects only.
+    // The convention is about an open object that nothing else speaks about.
     if (how !== 'open') return { why: 'The object stands inside a keyword that turns the answer around' };
     const itself = new Map<string, Judge>();
     this.put({ v: site, ctx: (this.roots[0] as Node).ctx }, true, itself);
-    for (const { others, blind } of places) {
-      const why = blind ?? this.judged([...others, ...itself.values()], name);
+    for (const { others, blind, off } of places) {
+      const why = blind ?? (off === undefined ? this.judged([...others, ...itself.values()], name) : `The object stands inside ${off}`);
       if (why !== undefined) return { why };
     }
     return { proof: 'convention' };
@@ -135,14 +158,15 @@ export class Prover {
   /** The first keyword of this one schema that the walk cannot evaluate. */
   private unreadable(n: Node): string | undefined {
     for (const [k, x] of Object.entries(n.v as Obj)) {
-      if (CANNOT_JUDGE.has(k) || isAnnotation(k)) continue;
-      if (!EVALUATED.has(k)) return `The tool does not know whether ${show(k)} says something about it`;
+      if ((SAME_FOR_OBJECTS.has(k) && !FOLLOWED.has(k)) || isAnnotation(k)) continue;
+      if (!FOLLOWED.has(k)) return `The tool does not know whether ${show(k)} says something about it`;
       const form =
         k === '$ref' ? typeof x === 'string'
         : ['properties', 'patternProperties', 'dependentSchemas', 'dependencies', 'dependentRequired'].includes(k) ? isObj(x)
         : [...COMBINED, 'prefixItems', 'required', 'enum'].includes(k) ? Array.isArray(x)
         : k === 'items' ? isObj(x) || Array.isArray(x) || typeof x === 'boolean'
         : k === 'uniqueItems' ? typeof x === 'boolean'
+        : k === 'minProperties' || k === 'maxProperties' ? typeof x === 'number'
         : k === 'const' || isObj(x) || typeof x === 'boolean';
       if (!form) return `${k} does not have the form it should have`;
       if (k === '$ref' && !n.ctx.side.resolve(x as string, n.ctx)) return `$ref ${show(x)} cannot be resolved inside the repository, so the tool does not know whether it says something about it`;
@@ -164,7 +188,7 @@ export class Prover {
 
   private put(n: Node, sure: boolean, into: Map<string, Judge>): void {
     const key = `${this.id(n.v)}${sure ? '!' : ''}`;
-    if (Object.keys(n.v as Obj).some((k) => EVALUATED.has(k))) into.set(key, { key, schema: n, sure });
+    if (Object.keys(n.v as Obj).some((k) => FOLLOWED.has(k))) into.set(key, { key, schema: n, sure });
     this.putValues(n.v, into);
   }
 
@@ -183,10 +207,10 @@ export class Prover {
     if (++this.steps > MAX_STEPS) this.lost = 'The schema is too large to look at everything that could say something about it';
   }
 
-  private visit(n: Node, others: Judge[], upward: boolean, blindAbove: string | undefined): void {
+  private visit(n: Node, others: Judge[], upward: boolean, blindAbove: string | undefined, off: string | undefined): void {
     if (this.lost !== undefined || !isObj(n.v)) return;
     this.step();
-    const key = `${this.id(n.v)} ${upward} ${blindAbove ?? ''} ${others.map((o) => o.key).sort().join()}`;
+    const key = `${this.id(n.v)} ${upward} ${blindAbove ?? ''} ${off ?? ''} ${others.map((o) => o.key).sort().join()}`;
     if (this.seen.has(key)) return;
     this.seen.add(key);
     // A dynamic reference can lead to any schema with that anchor, also back to one that is looked at here.
@@ -205,7 +229,7 @@ export class Prover {
       for (const [k, j] of b.into) together.set(k, j);
     }
     const beside = [...others, ...together.values()];
-    this.places.set(n.v, [...(this.places.get(n.v) ?? []), { others: beside, upward, blind }]);
+    this.places.set(n.v, [...(this.places.get(n.v) ?? []), { others: beside, upward, blind, off }]);
 
     // Into each schema for the same value, with all the rest beside it.
     subs.forEach((s, i) => {
@@ -218,7 +242,7 @@ export class Prover {
         for (const [k, x] of brought[j]?.into ?? []) rest.set(k, x);
       });
       this.put(n, upward, rest);
-      this.visit(s.to, [...new Map([...others, ...rest.values()].map((o) => [o.key, o])).values()], upward && s.upward, why);
+      this.visit(s.to, [...new Map([...others, ...rest.values()].map((o) => [o.key, o])).values()], upward && s.upward, why, off ?? (WAY.has(s.k) ? undefined : s.k));
     });
 
     // Into the parts of the value. What this schema's own const and enum say about a part goes with it.
@@ -231,7 +255,7 @@ export class Prover {
       const same = this.parts({ key: '', schema: n, sure: upward }, step, found, k, sub);
       why ??= same;
       for (const o of [...beside, ...values.values()]) why ??= this.parts(o, step, found);
-      this.visit(this.enter(sub, n), [...found.values()], upward && up, why);
+      this.visit(this.enter(sub, n), [...found.values()], upward && up, why, off ?? (WAY.has(k) ? undefined : k));
     };
     const props = isObj(own(v, 'properties')) ? (v.properties as Obj) : {};
     const patterns = isObj(own(v, 'patternProperties')) ? (v.patternProperties as Obj) : {};
@@ -291,32 +315,17 @@ export class Prover {
     return blind;
   }
 
-  /** Why one of these tells an object with this property from one without it, or sees what the property holds. */
+  /** Why the convention does not hold: something that applies to the object is not on the list of what may. */
   private judged(judges: Judge[], name: string): string | undefined {
-    const open = (k: string, x: Judge): boolean => x.schema !== undefined && Object.hasOwn(x.schema.v as Obj, k) && anything(own(x.schema.v, k));
     for (const j of judges) {
       if (!j.schema) {
-        if (own(j.value, name) !== undefined) return 'A value in const or enum has the added property';
+        if (isObj(j.value)) return 'const or enum around the object says what is in it';
         continue;
       }
       const v = j.schema.v as Obj;
-      const declares = 'Another part of the schema that applies to the same object already declares or requires the added property';
-      if (own(own(v, 'properties'), name) !== undefined || list(own(v, 'required')).includes(name)) return declares;
-      for (const k of ['dependentRequired', 'dependentSchemas', 'dependencies']) {
-        const d = own(v, k);
-        if (isObj(d) && (Object.hasOwn(d, name) || Object.values(d).some((x) => list(x).includes(name)))) return `${k} names the added property`;
-      }
-      for (const p of Object.keys(isObj(own(v, 'patternProperties')) ? (v.patternProperties as Obj) : {})) {
-        const hit = matches(p, name);
-        if (hit !== false) return hit ? `The pattern ${show(p)} in patternProperties matches the added property` : `The tool does not run the pattern ${show(p)} in patternProperties, so it cannot tell whether it covered the added property`;
-      }
-      for (const k of ['additionalProperties', 'unevaluatedProperties']) {
-        if (Object.hasOwn(v, k) && v[k] !== false && !anything(v[k])) return `${k} has a schema for properties that are not declared, and the tool cannot compare the added property with it`;
-      }
-      if (Object.hasOwn(v, 'propertyNames') && !anything(v.propertyNames)) return 'propertyNames says which names a property may have, so undeclared ones are expected';
-      if (own(v, 'unevaluatedProperties') === false && judges.some((x) => x.schema?.v !== v && (open('additionalProperties', x) || open('unevaluatedProperties', x)))) {
-        return 'unevaluatedProperties is false, but another part of the schema may allow the added property';
-      }
+      if (own(own(v, 'properties'), name) !== undefined || list(own(v, 'required')).includes(name)) return 'Another part of the schema that applies to the same object already declares or requires the added property';
+      const k = Object.keys(v).find((x) => !(ALLOWED.has(x) || isAnnotation(x)) || (x === 'additionalProperties' && !anything(v[x])));
+      if (k !== undefined) return `${show(k)} also applies to that object, and it can treat one undeclared property differently from another`;
     }
     return undefined;
   }

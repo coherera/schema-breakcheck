@@ -20,10 +20,10 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | `annotation` | the keyword is on the list in JS017, and validators ignore those | JS017 |
 | `not allowed before` | the object did not allow the property at all, and nothing around the object turns that answer around | JS002 |
 | `accepts all that was accepted` | the new schema was compared with every schema that judged the property until now and does not reject more, and nothing around the object turns that answer around | JS002 |
-| `convention` | nothing but the open object itself allowed the property: see [The convention](#the-convention) | JS002 |
-| `documentation` | dbt does not use the text to build or name anything | DBT011 |
+| `convention` | the old schema treats the property like every other one that it does not name: see [The convention](#the-convention) | JS002 |
+| `documentation` | dbt does not use the text to build or name anything. A tag is more than text to the jobs around dbt: they may select models by tag, and the tool does not see them | DBT011 |
 | `new name` | the model had no file, or the column was not in the YAML, so nobody could rely on it from there | DBT011 |
-| `stricter check` | every check that was there is still there, or one that is as strict in its place | DBT010, DBT011, DBT012 |
+| `stricter check` | every check that was there is still there, or one that is as strict in its place | DBT010, DBT012 |
 | `same type` | the type is made of plain words and numbers, and only case, spaces or a known second name differ | DBT011 |
 | `same relation` | something with the same name is still built, and only how it is built or stored differs | DBT017 |
 | `more access` | whoever could query the model still can | DBT017 |
@@ -50,7 +50,7 @@ JS020 passes on the proof of the change inside the branch.
 | JS014 | `additionalProperties` becomes `false`, or goes from absent or `true` to a schema. When it is added beside `unevaluatedProperties`, it is compared with that one, or is JS900 when the two cannot be compared | breaking |
 | JS015 | `additionalProperties` loosened | warning |
 | JS016 | schema file removed, and git finds no file it moved to | breaking |
-| JS017 | `title`, `description`, `examples`, `default`, `$comment`, `deprecated`, `readOnly`/`writeOnly`, `markdownDescription` or any `x-` keyword changed (editors and generators read these, validators do not). Not `x-kubernetes-` keywords: the Kubernetes API server enforces some of them, so they are JS900 | safe |
+| JS017 | `title`, `description`, `examples`, `default`, `$comment`, `deprecated`, `readOnly`/`writeOnly`, `markdownDescription`, or a keyword of an editor that begins with `x-intellij`, `x-taplo` or `x-tombi` changed (editors and generators read these, validators do not). Any other `x-` keyword is JS900: some programs enforce theirs, as the Kubernetes API server does with `x-kubernetes-` | safe |
 | JS018 | `patternProperties`. A pattern kept in both revisions is compared like a property. A pattern added is breaking (data under it is now constrained), or a warning when the old `additionalProperties` was `false` (or `unevaluatedProperties` was, with nothing else that evaluates properties) and no declared property and no existing pattern can match the same names. A pattern removed is a warning, or breaking when `additionalProperties` is now `false` or a schema; JS900 is added when the schema uses `unevaluatedProperties` or `unevaluatedItems` | as stated |
 | JS019 | `anyOf`: branches only added | warning |
 | JS020 | `anyOf` or `allOf` where exactly one branch differs, in the same place, and every change inside it is `safe` or `warning`; `oneOf` where exactly one branch differs, in the same place, and only in JS017 keywords (a branch that accepts more can make data match twice) | the class of those changes |
@@ -73,14 +73,16 @@ JS020 passes on the proof of the change inside the branch.
 
 ### The convention
 
-Adding an optional property to an open object is `safe`, although data that already carried an undeclared property with that name and another type is now rejected. Schemas are almost never read that way, and flagging every new field would make the tool useless. This is the only data the tool leaves out of account, and only when nothing but the open object itself allowed the name. Exactly:
+Adding an optional property to an open object is `safe`, although data that already carried an undeclared property with that name and another type is now rejected. Schemas are almost never read that way, and flagging every new field would make the tool useless.
+
+**The convention assumes that nobody sends an undeclared property which the old schema treats exactly like every other property that it does not name.** This is the only data the tool leaves out of account. Exactly:
 
 <!-- convention:start (the tests read the names of the conditions from here) -->
 Data that was valid and is now rejected does not count when it has an added property for which all of this is true:
 
 1. **Any value.** The old schema also accepts the data with any other value under that name. (A value that makes two items of an array equal does not count: `uniqueItems` compares whole items, and names no property.)
-2. **Any name.** The old schema also accepts the data when the property has another name, one that stands nowhere in the schema.
-3. **Nothing else.** With that name instead, the new schema accepts the data as well.
+2. **Any name.** The old schema also accepts the data when the property has any other name that stands nowhere in the schema: every such name, and not only one of them.
+3. **Nothing else.** With each of those names instead, the new schema accepts the data as well.
 <!-- convention:end -->
 
 ### What judged it before
@@ -93,16 +95,26 @@ First, the object itself:
 |---|---|
 | nothing, or `additionalProperties` or `unevaluatedProperties` that is `true` or `{}` | the next step decides |
 | `additionalProperties: false` | `safe` (`not allowed before`), except inside a keyword that can turn the answer around (`not`, `if`, `oneOf`, `contains`), where the next step decides |
-| a pattern in `patternProperties` that matches, or else a schema in `additionalProperties` | compared with that schema. What it accepts is all still accepted: `safe`, with the same exception, where it is `unknown` |
-| `unevaluatedProperties` with a schema, or `false`, and no keyword beside it that may have evaluated the name | the same as `additionalProperties` |
+| a pattern in `patternProperties` that matches, or else a schema in `additionalProperties` | compared with that schema. What it accepts is all still accepted: `safe`, with the same exception, where it is `unknown`. When that rests on a property added deeper inside, the proof is `convention`. A `format` that is new or differs is JS013 |
+| `unevaluatedProperties` with a schema, or `false`, and beside it only keywords that evaluate nothing, or of which the tool knows what they evaluate | the same as `additionalProperties` |
 | a pattern that the tool does not run | `unknown`. It does not run a pattern with a repeated group, a back-reference, more than three `*` or `+`, or more than 500 characters, and it does not guess |
 
-Then, for the convention, everything else that applies to the object or to a value that holds it. The tool walks from the root of the old schema to every place where the object can stand, through every `$ref` and every `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, `else`, `dependentSchemas`, `items` and so on, and collects all the schemas that apply on the way. The answer is `safe` only when every keyword of all of them is one of these:
+Then, for the convention, everything that applies to the object. The tool walks from the root of the old schema to every place where the object can stand, and collects every schema that applies to the same object there, whatever brings it in: a `$ref`, a combinator, `not`, `if`, or the schema of a value around it. The answer is `safe` only when all of this is made of what these two closed lists allow. **Anything else is `unknown`.** The tool does not try to tell a harmless pattern, count or condition from a harmful one.
 
-- **A keyword that cannot tell one property name from another and does not look at the value of a property.** This is a closed list: the ones that say nothing about data (`$schema`, `$id`, `$anchor`, `$defs` and so on, annotations, and keywords that only editors read, such as `enumDescriptions`), the ones that look at a type, a number or a string (`type`, `maximum`, `pattern`, `format` and so on), and the ones that count (`minProperties`, `maxItems` and so on).
-- **A keyword that the tool evaluates, and that says nothing about the name.** `properties`, `required`, `patternProperties`, `additionalProperties`, `unevaluatedProperties`, `propertyNames`, `dependentRequired`, `dependentSchemas`, `dependencies`, `const` and `enum`. A `const` or `enum` counts at any height: `enum: [{"o": {"note": 5}}]` at the root says something about `note` inside `o`.
+In every schema that applies to the object, only these keywords may stand:
 
-Everything else makes the answer `unknown`: a keyword the tool has never heard of, one that does not have the form it should have, a `$ref` that cannot be resolved inside the repository, a pattern the tool does not run, a `$dynamicRef` or `$recursiveRef` anywhere the walk gets to, and a schema with more than 400,000 places.
+| Keyword | Why it treats every undeclared property the same |
+|---|---|
+| `properties` and `required`, when they do not have the added name | they speak about the names they have, and about no other |
+| `additionalProperties`, when it is `true` or only has annotations | it allows everything |
+| `type` | it looks at the type of the value, and an object stays an object |
+| `multipleOf`, `minimum`, `maxLength`, `pattern`, `format` and the others for numbers and strings; `items`, `contains`, `uniqueItems` and the others for arrays | they do not apply to an object |
+| `$ref` to something in the repository, `allOf`, `anyOf`, `oneOf` | their answer is made of the answers of schemas that are looked at too |
+| `$schema`, `$id`, `$anchor`, `$defs` and so on, the annotations in JS017, and keywords that only editors read, such as `enumDescriptions` | they say nothing about data |
+
+So `patternProperties`, `propertyNames`, `dependentRequired`, `dependentSchemas`, `dependencies`, `unevaluatedProperties`, `minProperties`, `maxProperties`, `not`, `if`, `then`, `else`, `const`, `enum`, a schema in `additionalProperties`, a `$ref` that cannot be resolved and any keyword the tool does not know make the answer `unknown`, also when they do not seem to have to do with the added name. When the changed schema is a branch of `anyOf`, the other branches do not count (see JS002).
+
+Between the root and the object, only `properties`, `patternProperties`, `additionalProperties`, `items`, `prefixItems`, `additionalItems`, `$ref`, `allOf`, `anyOf` and `oneOf` may stand. What applies only to a value around the object, and not to the object, may be any keyword the tool can follow. It can only see the object through a schema that is looked at, or through a `const` or `enum` that says what is in the object (`enum: [{"o": {"note": 5}}]` at the root does so for `o`), or through a `uniqueItems` inside a keyword that can turn the answer around. The last two make the answer `unknown`. A pattern around the object that the tool does not run counts as one that matches. So do a keyword the tool has never heard of, one that does not have the form it should have, a `$dynamicRef` or `$recursiveRef` anywhere the walk gets to, and a schema with more than 400,000 places.
 
 | Keyword that was already there | `items` is added, or changes |
 |---|---|
@@ -117,6 +129,8 @@ Two tests have [ajv](https://ajv.js.org) as the judge: when it accepts data unde
 The same rules apply inside `properties`, `items` and a schema-valued `additionalProperties`. Moving an identical schema behind a `$ref` is safe.
 
 **`$ref`.** Every `$ref` whose target is in the repository is resolved, each in its own revision, so a change in a shared definition is reported where it is used. The target may be JSON or YAML, may lie outside the globs, and may be named by a relative path, a path from the top of the repository, or a URL that equals the `$id` of a file. Files searched for an `$id` are `.json`, `.yml`, `.yaml`, `.jsonschema` and `.schema` files up to 20 MB, files that match the schema globs, and files without a dot in their name up to 1 MB (JSON only, and only when the repository has at most 2000 of them). An `$id` in any other file is not found, and a reference to it counts as external. A reference to anything outside the repository is not fetched. While its text stays the same, nothing is reported about it, and **its content is not checked**. A property that is added to an object which such a reference also applies to is `unknown`. A schema outside the repository that refers to one of yours is not seen: it may say something about an added property too.
+
+**What is not seen.** A schema file is read as JSON. One that is written in YAML and that you name with `--schemas` is listed as skipped, or is JS902 when its own text changed. When its text did not change but the target of a `$ref` in it did, nothing is reported apart from the line that it was skipped. YAML is read only as the target of a `$ref` in a JSON schema.
 
 **Symbolic links.** A link to a file or a folder in the repository is followed, and what it leads to is compared, for schemas and for dbt files. A relative `$ref` in a linked schema is looked up next to the link and next to the file. A link that leads out of the repository, into a submodule or nowhere is listed as skipped, and is JS902 or DBT902 when it changed.
 
@@ -133,8 +147,9 @@ The same rules apply inside `properties`, `items` and a schema-valued `additiona
 | DBT007 | contract enforcement turned off (readers lose a guarantee; dbt also treats it as breaking) | breaking |
 | DBT008 | `not_null` or `unique` removed (as `tests`, `data_tests` or `constraints`) | warning |
 | DBT009 | `accepted_values` values added, or the check removed | warning |
+| DBT021 | contract turned on. From then on dbt builds the columns in the order of the YAML, which may differ from the order of the SQL, and it can round a `numeric` whose type states no precision. The tool does not read the SQL, so it cannot rule this out | warning |
 | DBT010 | `accepted_values` values removed, and nothing else about the check got weaker | safe |
-| DBT011 | model or column added; a model that had a file is now described; contract turned on; description, `meta` or `tags` changed; `data_type` stated for the first time without an enforced contract, or respelled (case, spaces, `int`/`integer`, `bool`/`boolean`, `decimal`/`numeric`) when it is made of plain words and numbers | safe |
+| DBT011 | model or column added; a model that had a file is now described; description, `meta` or `tags` changed; `data_type` stated for the first time without an enforced contract, or respelled (case, spaces, `int`/`integer`, `bool`/`boolean`, `decimal`/`numeric`) when it is made of plain words and numbers | safe |
 | DBT012 | a test or constraint added, or made to apply in full | safe |
 | DBT013 | `alias`, `schema` or `database` changed (readers query the old name) | breaking |
 | DBT014 | `enabled` set to false | breaking |
@@ -144,7 +159,7 @@ The same rules apply inside `properties`, `items` and a schema-valued `additiona
 | DBT017 | `materialized` under `config` changed to `table`, `view`, `incremental`, `materialized_view`, `dynamic_table` or `streaming_table`; `docs`, `persist_docs`, indexes or clustering changed; `access` widened; `enabled` set to true or no longer false; `group` changed while the YAML of the model states `access: public` or `protected` | safe |
 | DBT019 | a key of `dbt_project.yml` changed, or that file was added above, or removed from above, models that are described in both revisions. The changed keys are named. Which models they reach is not worked out. Left out are only keys that have nothing to do with how a model is built, named or tested: `version`, `config-version`, `require-dbt-version`, the paths of anything but models and macros, `clean-targets`, and the sections for seeds, snapshots, sources, exposures, metrics, semantic models, saved queries and unit tests. Also reported on a model whose file moved to a folder for which `models` in that file has other settings, unless they are only tags, docs, meta, indexes, clustering or a `materialized` from the list in DBT017 | unknown |
 | DBT020 | `group` changed on a model whose `access` is `private` in both revisions (the models of its old group can no longer use it) | breaking |
-| DBT901 | any other key changed on a model or a column that exists in both revisions, and any change the tool has no proof for. This includes hooks (they run any SQL), partitioning (queries can depend on it), `materialized` removed or set to an expression or to a materialization that is not listed in DBT017, a contract that goes between not stated and stated as not enforced or that an expression now decides, a constraint of another type than dbt names, and settings of a test such as `name` or `store_failures`. Also `group` changed on a model whose YAML does not state `access`, and the order of the columns when a contract is or may be enforced, because dbt then builds them in that order | unknown |
+| DBT901 | any other key changed on a model or a column that exists in both revisions, and any change the tool has no proof for. This includes hooks (they run any SQL), partitioning (queries can depend on it), `materialized` removed or set to an expression or to a materialization that is not listed in DBT017, a contract that goes between not stated and stated as not enforced or that an expression now decides, a constraint of another type than dbt names, and settings of a test such as `name` or `store_failures`. Also `group` changed on a model whose YAML does not state `access`, and the order of the columns when a contract is or may be enforced, or a column added before one that was there when it is enforced, because dbt then builds them in that order | unknown |
 | DBT900 | a model with `versions:` whose `versions` block or `latest_version` changed | unknown |
 | DBT902 | YAML that cannot be parsed, a symbolic link that changed and cannot be followed inside the repository, `models` that is not a list of named entries, or a model that is described more than once and changed | unknown |
 

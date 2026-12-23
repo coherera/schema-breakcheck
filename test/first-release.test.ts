@@ -28,7 +28,8 @@ it.each<[string, S, S]>([
 
 it('an added property that nothing else mentions stays safe', () => {
   expect(verdict({ allOf: [{ required: ['c'] }, { properties: {} }] }, { allOf: [{ required: ['c'] }, { properties: { n: str } }] })).toBe('safe');
-  expect(verdict({ dependentRequired: { a: ['c'] } }, { dependentRequired: { a: ['c'] }, properties: { n: str } })).toBe('safe');
+  // dependentRequired counts whatever it names: it treats some names differently from others.
+  expect(verdict({ dependentRequired: { a: ['c'] } }, { dependentRequired: { a: ['c'] }, properties: { n: str } })).toBe('unknown');
   // A closed object did not allow the name at all.
   expect(verdict({ dependentRequired: { a: ['c'] }, additionalProperties: false }, { dependentRequired: { a: ['c'] }, additionalProperties: false, properties: { c: str } })).toBe('safe');
 });

@@ -1,5 +1,6 @@
 import type { Node } from './json-schema.js';
 export declare const isAnnotation: (k: string) => boolean;
+export declare const evaluatesKnown: (k: string) => boolean;
 type Answer = {
     proof: Proof;
 } | {
@@ -39,7 +40,7 @@ export declare class Prover {
     private visit;
     /** What a judge applies to these children of the value. `but`: leave out this subschema of this keyword, which is the way the walk goes. */
     private parts;
-    /** Why one of these tells an object with this property from one without it, or sees what the property holds. */
+    /** Why the convention does not hold: something that applies to the object is not on the list of what may. */
     private judged;
 }
 export {};

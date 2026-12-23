@@ -4,9 +4,14 @@
  */
 import { readFileSync } from 'node:fs';
 
-/** Names that stand nowhere in a schema of the tests. Of several kinds, because a pattern or a limit may take one kind only. */
+/**
+ * Names that stand nowhere in a schema of the tests, for "every other name". Of many kinds, because a pattern can single
+ * out a name by its letters, its first or last character or its length: a word, one letter, digits, capitals, an
+ * underscore, a sign, a long name, and names that begin or end like those of the generator.
+ * The long one has no long run of letters, on which a pattern such as ^([a-z]+_?)+$ would take for ever.
+ */
 const one = (i) => String.fromCodePoint(0x2460 + (i % 1000)); // one character, and no letter or digit
-const STYLES = [(i) => one(i), (i) => `${one(i)} another name`, (i) => `${one(i)}\u00a7`, (i) => `${one(i)}/b`];
+const STYLES = [(i) => one(i), (i) => `${one(i)} another name`, (i) => `${one(i)}/b`, (i) => `zebra${'e'.repeat(i)}`, (i) => 'qwyjuv'[i % 6] + 'z'.repeat(Math.floor(i / 6)), (i) => `90${i}`, (i) => `Q${i}`, (i) => `_q${i}`, (i) => `x-q${i}`, (i) => `nq${i}`, (i) => `iq${i}d`, (i) => `${'A9 '.repeat(12)}${i}`];
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const VALUES = ['x', '', 'a much longer text', 5, 0, -1000000, 1000000, 1.5, true, false, null, [], ['x'], [1, 2, 3, 4, 5, 6], {}, { id: 'x' }, { note: 5 }, { id: 5, note: 'x', o: {}, kind: 1, tag: 1, more: 1 }];
 
@@ -58,7 +63,7 @@ export function byConvention(before, after, data, added, names = Object.keys(CON
   const each = names.filter((n) => n !== 'Nothing else');
   // Deepest first, so that the path to an outer one stays right.
   const paths = [...occurrences(data, added)].sort((a, b) => b.length - a.length);
-  return STYLES.some((style) => {
+  return STYLES.every((style) => {
     const free = (d, i) => each.every((n) => CONDITIONS[n]({ before, data: d, path: paths[i], fresh: style(i) }));
     const rename = (d, i) => put(d, paths[i], undefined, style(i));
     const fine = (d) => CONDITIONS['Nothing else']({ after, renamed: d });

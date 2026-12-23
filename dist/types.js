@@ -45,6 +45,7 @@ export const RULES = {
     DBT018: 'breaking',
     DBT019: 'unknown',
     DBT020: 'breaking',
+    DBT021: 'warning',
     DBT900: 'unknown',
     DBT901: 'unknown',
     DBT902: 'unknown',

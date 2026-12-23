@@ -506,7 +506,7 @@ function diffModel(was: Model, now: Model, out: Change[], says: Says): void {
     add('DBT007', '/config/contract', `The contract of model ${model} is no longer ${after === 'off' ? 'enforced' : 'stated as enforced here'}.`);
   } else if (before === 'absent' && isJinja(contractValue(now.def))) {
     add('DBT901', '/config/contract', `An expression now decides whether the contract of model ${model} is enforced. Until now dbt_project.yml could decide it.`);
-  } else if (before !== 'on' && after === 'on') add('DBT011', '/config/contract', `The contract of model ${model} is now enforced.`, 'stricter check');
+  } else if (before !== 'on' && after === 'on') add('DBT021', '/config/contract', `The contract of model ${model} is now enforced. From now on dbt builds the columns in the order of the YAML, which may not be the order of the SQL, and it can round a numeric column whose type states no precision. The tool does not read the SQL.`);
   else if (before !== after) {
     add('DBT901', '/config/contract', `The contract of model ${model} was ${before === 'off' ? 'stated as not enforced and is now not stated' : 'not stated and is now stated as not enforced'}. dbt_project.yml decides when nothing is stated, and the tool does not read it.`);
   } else if (before === 'on' && (isJinja(contractValue(was.def)) || isJinja(contractValue(now.def))) && canon(contractValue(was.def)) !== canon(contractValue(now.def))) {
@@ -520,7 +520,7 @@ function diffModel(was: Model, now: Model, out: Change[], says: Says): void {
   const note = before === 'absent' ? 'contract: not stated here' : 'contract: stated as not enforced';
 
   const [docsA, docsB] = [docs(was.def), docs(now.def)];
-  for (const what of Object.keys(docsA)) if (docsA[what] !== docsB[what]) add('DBT011', ptr(what), `The ${what} of model ${model} changed.`, 'documentation');
+  for (const what of Object.keys(docsA)) if (docsA[what] !== docsB[what]) add('DBT011', ptr(what), `The ${what} of model ${model} changed.${what === 'tags' ? ' A job that selects models by tag may now run other ones.' : ''}`, 'documentation');
   diffSettings(was.def, now.def, `model ${model}`, now.name, [], '', add, says);
 
   const [{ named: ca, odd: oddA }, { named: cb, odd: oddB }] = [columns(was.def), columns(now.def)];
@@ -562,7 +562,10 @@ function diffModel(was: Model, now: Model, out: Change[], says: Says): void {
   }
   // With an enforced contract, dbt builds the columns in the order of the YAML.
   const order = (m: Map<string, Obj>, other: Map<string, Obj>): string => canon([...m.keys()].filter((k) => other.has(k)));
-  if ((enforced || after === 'on' || (before === 'absent' && says('contract'))) && order(ca, cb) !== order(cb, ca)) add('DBT901', '/columns', `The order of the columns of model ${model} changed. With an enforced contract, dbt builds them in that order.`);
+  if (before !== 'on' && after === 'on') {
+    // DBT021 says it.
+  } else if ((enforced || (before === 'absent' && says('contract'))) && order(ca, cb) !== order(cb, ca)) add('DBT901', '/columns', `The order of the columns of model ${model} changed. With an enforced contract, dbt builds them in that order.`);
+  else if (enforced && [...cb.keys()].slice(0, [...ca.keys()].filter((k) => cb.has(k)).length).some((k) => !ca.has(k))) add('DBT901', '/columns', `A column was added to model ${model} before one that was there. With an enforced contract, dbt builds the columns in that order, and some queries read them by position.`);
 
   diffChecks(was.def, now.def, ca, cb, add, says);
 }

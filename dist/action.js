@@ -7776,6 +7776,7 @@ var RULES = {
   DBT018: "breaking",
   DBT019: "unknown",
   DBT020: "breaking",
+  DBT021: "warning",
   DBT900: "unknown",
   DBT901: "unknown",
   DBT902: "unknown"
@@ -8209,7 +8210,7 @@ function diffModel(was, now, out, says) {
     add("DBT007", "/config/contract", `The contract of model ${model} is no longer ${after === "off" ? "enforced" : "stated as enforced here"}.`);
   } else if (before === "absent" && isJinja(contractValue(now.def))) {
     add("DBT901", "/config/contract", `An expression now decides whether the contract of model ${model} is enforced. Until now dbt_project.yml could decide it.`);
-  } else if (before !== "on" && after === "on") add("DBT011", "/config/contract", `The contract of model ${model} is now enforced.`, "stricter check");
+  } else if (before !== "on" && after === "on") add("DBT021", "/config/contract", `The contract of model ${model} is now enforced. From now on dbt builds the columns in the order of the YAML, which may not be the order of the SQL, and it can round a numeric column whose type states no precision. The tool does not read the SQL.`);
   else if (before !== after) {
     add("DBT901", "/config/contract", `The contract of model ${model} was ${before === "off" ? "stated as not enforced and is now not stated" : "not stated and is now stated as not enforced"}. dbt_project.yml decides when nothing is stated, and the tool does not read it.`);
   } else if (before === "on" && (isJinja(contractValue(was.def)) || isJinja(contractValue(now.def))) && canon(contractValue(was.def)) !== canon(contractValue(now.def))) {
@@ -8222,7 +8223,7 @@ function diffModel(was, now, out, says) {
   const enforced = before === "on";
   const note = before === "absent" ? "contract: not stated here" : "contract: stated as not enforced";
   const [docsA, docsB] = [docs(was.def), docs(now.def)];
-  for (const what of Object.keys(docsA)) if (docsA[what] !== docsB[what]) add("DBT011", ptr(what), `The ${what} of model ${model} changed.`, "documentation");
+  for (const what of Object.keys(docsA)) if (docsA[what] !== docsB[what]) add("DBT011", ptr(what), `The ${what} of model ${model} changed.${what === "tags" ? " A job that selects models by tag may now run other ones." : ""}`, "documentation");
   diffSettings(was.def, now.def, `model ${model}`, now.name, [], "", add, says);
   const [{ named: ca, odd: oddA }, { named: cb, odd: oddB }] = [columns(was.def), columns(now.def)];
   if (canon(oddA) !== canon(oddB)) add("DBT901", "/columns", `Columns of model ${model} that are repeated or have no name changed.`);
@@ -8261,7 +8262,9 @@ function diffModel(was, now, out, says) {
     if (!enforced) columnSettings(name, {}, b);
   }
   const order = (m, other) => canon([...m.keys()].filter((k) => other.has(k)));
-  if ((enforced || after === "on" || before === "absent" && says("contract")) && order(ca, cb) !== order(cb, ca)) add("DBT901", "/columns", `The order of the columns of model ${model} changed. With an enforced contract, dbt builds them in that order.`);
+  if (before !== "on" && after === "on") {
+  } else if ((enforced || before === "absent" && says("contract")) && order(ca, cb) !== order(cb, ca)) add("DBT901", "/columns", `The order of the columns of model ${model} changed. With an enforced contract, dbt builds them in that order.`);
+  else if (enforced && [...cb.keys()].slice(0, [...ca.keys()].filter((k) => cb.has(k)).length).some((k) => !ca.has(k))) add("DBT901", "/columns", `A column was added to model ${model} before one that was there. With an enforced contract, dbt builds the columns in that order, and some queries read them by position.`);
   diffChecks(was.def, now.def, ca, cb, add, says);
 }
 var LIMITS = ["where", "severity", "limit", "warn_if", "error_if", "fail_calc", "enabled"];
@@ -8450,9 +8453,10 @@ function disjoint(p, q) {
 
 // src/proof.ts
 var ANNOTATIONS = /* @__PURE__ */ new Set(["title", "description", "examples", "default", "$comment", "deprecated", "readOnly", "writeOnly", "markdownDescription"]);
-var isAnnotation = (k) => ANNOTATIONS.has(k) || k.startsWith("x-") && !k.startsWith("x-kubernetes-");
+var EDITOR_X = /^x-(intellij|taplo|tombi)(-|$)/;
+var isAnnotation = (k) => ANNOTATIONS.has(k) || EDITOR_X.test(k);
 var EDITOR = ["enumDescriptions", "markdownEnumDescriptions", "defaultSnippets", "deprecationMessage", "errorMessage", "patternErrorMessage", "doNotSuggest", "suggestSortText", "allowComments", "allowTrailingCommas", "tsType", "tsEnumNames"];
-var CANNOT_JUDGE = /* @__PURE__ */ new Set([
+var SAME_FOR_OBJECTS = /* @__PURE__ */ new Set([
   // They say nothing about data.
   "$schema",
   "$id",
@@ -8463,7 +8467,7 @@ var CANNOT_JUDGE = /* @__PURE__ */ new Set([
   "$vocabulary",
   "$defs",
   "definitions",
-  // They look at the type of a value, or at a number or a string.
+  // It looks at the type of a value, and these look at a number or a string.
   "type",
   "multipleOf",
   "minimum",
@@ -8477,16 +8481,24 @@ var CANNOT_JUDGE = /* @__PURE__ */ new Set([
   "contentEncoding",
   "contentMediaType",
   "contentSchema",
-  // They count.
+  // They look at an array.
+  "items",
+  "prefixItems",
+  "additionalItems",
+  "unevaluatedItems",
+  "contains",
+  "uniqueItems",
   "minItems",
   "maxItems",
-  "minProperties",
-  "maxProperties",
   "minContains",
   "maxContains",
   ...EDITOR
 ]);
-var EVALUATED = /* @__PURE__ */ new Set([
+var EVALUATES_KNOWN = /* @__PURE__ */ new Set([...SAME_FOR_OBJECTS, "properties", "patternProperties", "additionalProperties", "unevaluatedProperties", "required", "dependentRequired", "propertyNames", "minProperties", "maxProperties", "const", "enum", "not"]);
+var evaluatesKnown = (k) => EVALUATES_KNOWN.has(k) || isAnnotation(k);
+var ALLOWED = /* @__PURE__ */ new Set([...SAME_FOR_OBJECTS, "$ref", "allOf", "anyOf", "oneOf", "properties", "required", "additionalProperties"]);
+var WAY = /* @__PURE__ */ new Set(["$ref", "allOf", "anyOf", "oneOf", "properties", "patternProperties", "additionalProperties", "items", "prefixItems", "additionalItems"]);
+var FOLLOWED = /* @__PURE__ */ new Set([
   "$ref",
   "allOf",
   "anyOf",
@@ -8504,6 +8516,8 @@ var EVALUATED = /* @__PURE__ */ new Set([
   "propertyNames",
   "required",
   "dependentRequired",
+  "minProperties",
+  "maxProperties",
   "items",
   "prefixItems",
   "additionalItems",
@@ -8539,7 +8553,7 @@ var Prover = class {
    * allowed; `open`, it allowed the name and any value.
    */
   added(site, name, how) {
-    if (this.places.size === 0 && this.lost === void 0) for (const root of this.roots) this.visit(root, [], true, void 0);
+    if (this.places.size === 0 && this.lost === void 0) for (const root of this.roots) this.visit(root, [], true, void 0, void 0);
     if (this.lost !== void 0) return { why: this.lost };
     const places = isObj(site) ? this.places.get(site) : void 0;
     if (!places) return { why: "The old schema has no object there that the property could be added to" };
@@ -8547,8 +8561,8 @@ var Prover = class {
     if (how !== "open") return { why: "The object stands inside a keyword that turns the answer around" };
     const itself = /* @__PURE__ */ new Map();
     this.put({ v: site, ctx: this.roots[0].ctx }, true, itself);
-    for (const { others, blind } of places) {
-      const why = blind ?? this.judged([...others, ...itself.values()], name);
+    for (const { others, blind, off } of places) {
+      const why = blind ?? (off === void 0 ? this.judged([...others, ...itself.values()], name) : `The object stands inside ${off}`);
       if (why !== void 0) return { why };
     }
     return { proof: "convention" };
@@ -8582,9 +8596,9 @@ var Prover = class {
   /** The first keyword of this one schema that the walk cannot evaluate. */
   unreadable(n) {
     for (const [k, x] of Object.entries(n.v)) {
-      if (CANNOT_JUDGE.has(k) || isAnnotation(k)) continue;
-      if (!EVALUATED.has(k)) return `The tool does not know whether ${show(k)} says something about it`;
-      const form = k === "$ref" ? typeof x === "string" : ["properties", "patternProperties", "dependentSchemas", "dependencies", "dependentRequired"].includes(k) ? isObj(x) : [...COMBINED, "prefixItems", "required", "enum"].includes(k) ? Array.isArray(x) : k === "items" ? isObj(x) || Array.isArray(x) || typeof x === "boolean" : k === "uniqueItems" ? typeof x === "boolean" : k === "const" || isObj(x) || typeof x === "boolean";
+      if (SAME_FOR_OBJECTS.has(k) && !FOLLOWED.has(k) || isAnnotation(k)) continue;
+      if (!FOLLOWED.has(k)) return `The tool does not know whether ${show(k)} says something about it`;
+      const form = k === "$ref" ? typeof x === "string" : ["properties", "patternProperties", "dependentSchemas", "dependencies", "dependentRequired"].includes(k) ? isObj(x) : [...COMBINED, "prefixItems", "required", "enum"].includes(k) ? Array.isArray(x) : k === "items" ? isObj(x) || Array.isArray(x) || typeof x === "boolean" : k === "uniqueItems" ? typeof x === "boolean" : k === "minProperties" || k === "maxProperties" ? typeof x === "number" : k === "const" || isObj(x) || typeof x === "boolean";
       if (!form) return `${k} does not have the form it should have`;
       if (k === "$ref" && !n.ctx.side.resolve(x, n.ctx)) return `$ref ${show(x)} cannot be resolved inside the repository, so the tool does not know whether it says something about it`;
     }
@@ -8603,7 +8617,7 @@ var Prover = class {
   }
   put(n, sure, into) {
     const key = `${this.id(n.v)}${sure ? "!" : ""}`;
-    if (Object.keys(n.v).some((k) => EVALUATED.has(k))) into.set(key, { key, schema: n, sure });
+    if (Object.keys(n.v).some((k) => FOLLOWED.has(k))) into.set(key, { key, schema: n, sure });
     this.putValues(n.v, into);
   }
   putValues(schema, into) {
@@ -8618,10 +8632,10 @@ var Prover = class {
   step() {
     if (++this.steps > MAX_STEPS) this.lost = "The schema is too large to look at everything that could say something about it";
   }
-  visit(n, others, upward, blindAbove) {
+  visit(n, others, upward, blindAbove, off) {
     if (this.lost !== void 0 || !isObj(n.v)) return;
     this.step();
-    const key = `${this.id(n.v)} ${upward} ${blindAbove ?? ""} ${others.map((o) => o.key).sort().join()}`;
+    const key = `${this.id(n.v)} ${upward} ${blindAbove ?? ""} ${off ?? ""} ${others.map((o) => o.key).sort().join()}`;
     if (this.seen.has(key)) return;
     this.seen.add(key);
     for (const k of ["$dynamicRef", "$recursiveRef"]) if (Object.hasOwn(n.v, k)) this.lost = `${k} can lead to different places, so the tool cannot tell what says something about it`;
@@ -8638,7 +8652,7 @@ var Prover = class {
       for (const [k, j] of b.into) together.set(k, j);
     }
     const beside = [...others, ...together.values()];
-    this.places.set(n.v, [...this.places.get(n.v) ?? [], { others: beside, upward, blind }]);
+    this.places.set(n.v, [...this.places.get(n.v) ?? [], { others: beside, upward, blind, off }]);
     subs.forEach((s, i) => {
       const rest = /* @__PURE__ */ new Map();
       let why = blindAbove ?? this.unreadable(n);
@@ -8648,7 +8662,7 @@ var Prover = class {
         for (const [k, x] of brought[j]?.into ?? []) rest.set(k, x);
       });
       this.put(n, upward, rest);
-      this.visit(s.to, [...new Map([...others, ...rest.values()].map((o) => [o.key, o])).values()], upward && s.upward, why);
+      this.visit(s.to, [...new Map([...others, ...rest.values()].map((o) => [o.key, o])).values()], upward && s.upward, why, off ?? (WAY.has(s.k) ? void 0 : s.k));
     });
     const v = n.v;
     const values = /* @__PURE__ */ new Map();
@@ -8659,7 +8673,7 @@ var Prover = class {
       const same = this.parts({ key: "", schema: n, sure: upward }, step, found, k, sub);
       why ??= same;
       for (const o of [...beside, ...values.values()]) why ??= this.parts(o, step, found);
-      this.visit(this.enter(sub, n), [...found.values()], upward && up, why);
+      this.visit(this.enter(sub, n), [...found.values()], upward && up, why, off ?? (WAY.has(k) ? void 0 : k));
     };
     const props = isObj(own(v, "properties")) ? v.properties : {};
     const patterns = isObj(own(v, "patternProperties")) ? v.patternProperties : {};
@@ -8719,32 +8733,17 @@ var Prover = class {
     }
     return blind;
   }
-  /** Why one of these tells an object with this property from one without it, or sees what the property holds. */
+  /** Why the convention does not hold: something that applies to the object is not on the list of what may. */
   judged(judges, name) {
-    const open = (k, x) => x.schema !== void 0 && Object.hasOwn(x.schema.v, k) && anything(own(x.schema.v, k));
     for (const j of judges) {
       if (!j.schema) {
-        if (own(j.value, name) !== void 0) return "A value in const or enum has the added property";
+        if (isObj(j.value)) return "const or enum around the object says what is in it";
         continue;
       }
       const v = j.schema.v;
-      const declares = "Another part of the schema that applies to the same object already declares or requires the added property";
-      if (own(own(v, "properties"), name) !== void 0 || list(own(v, "required")).includes(name)) return declares;
-      for (const k of ["dependentRequired", "dependentSchemas", "dependencies"]) {
-        const d = own(v, k);
-        if (isObj(d) && (Object.hasOwn(d, name) || Object.values(d).some((x) => list(x).includes(name)))) return `${k} names the added property`;
-      }
-      for (const p of Object.keys(isObj(own(v, "patternProperties")) ? v.patternProperties : {})) {
-        const hit = matches(p, name);
-        if (hit !== false) return hit ? `The pattern ${show(p)} in patternProperties matches the added property` : `The tool does not run the pattern ${show(p)} in patternProperties, so it cannot tell whether it covered the added property`;
-      }
-      for (const k of ["additionalProperties", "unevaluatedProperties"]) {
-        if (Object.hasOwn(v, k) && v[k] !== false && !anything(v[k])) return `${k} has a schema for properties that are not declared, and the tool cannot compare the added property with it`;
-      }
-      if (Object.hasOwn(v, "propertyNames") && !anything(v.propertyNames)) return "propertyNames says which names a property may have, so undeclared ones are expected";
-      if (own(v, "unevaluatedProperties") === false && judges.some((x) => x.schema?.v !== v && (open("additionalProperties", x) || open("unevaluatedProperties", x)))) {
-        return "unevaluatedProperties is false, but another part of the schema may allow the added property";
-      }
+      if (own(own(v, "properties"), name) !== void 0 || list(own(v, "required")).includes(name)) return "Another part of the schema that applies to the same object already declares or requires the added property";
+      const k = Object.keys(v).find((x) => !(ALLOWED.has(x) || isAnnotation(x)) || x === "additionalProperties" && !anything(v[x]));
+      if (k !== void 0) return `${show(k)} also applies to that object, and it can treat one undeclared property differently from another`;
     }
     return void 0;
   }
@@ -8752,6 +8751,8 @@ var Prover = class {
 
 // src/json-schema.ts
 var classOf = (f) => classFor(f.rule, f.proof, f.cls);
+var WIDER = /* @__PURE__ */ new Set(["JS002", "JS004", "JS006", "JS008", "JS010", "JS012", "JS015", "JS017", "JS018", "JS019"]);
+var wider = (f) => WIDER.has(f.inner ?? f.rule) && ["safe", "warning"].includes(classOf(f));
 var COMBINATORS = ["allOf", "anyOf", "oneOf"];
 var IN_PLACE = [...COMBINATORS, "if", "then", "else", "dependentSchemas", "dependencies"];
 var IDENTITY = /* @__PURE__ */ new Set(["$schema", "$id", "id", "$anchor", "$dynamicAnchor", "$recursiveAnchor", "$vocabulary"]);
@@ -8981,7 +8982,7 @@ function siblingNode(node) {
 function standsAlone(node) {
   const n = node.ctx.side.enter(node.v, node.ctx);
   const e = expand(n);
-  return !n.ctx.legacy && e.kind === "schema" && !(isObj(n.v) && besideRef.has(n.v)) && ![...IN_PLACE, ...DYNAMIC].some((k) => e.kw.has(k));
+  return !n.ctx.legacy && e.kind === "schema" && !(isObj(n.v) && besideRef.has(n.v)) && [...e.kw.keys()].every(evaluatesKnown);
 }
 function sites(node) {
   const beside = isObj(node.v) ? besideRef.get(node.v) : void 0;
@@ -9321,10 +9322,11 @@ var Differ = class {
         }
         const was = known.length > 0 ? known : covered === "schema" || covered === "bad" ? [rest] : covered === "open" && ra?.has(name) ? [ANY] : [];
         const compared = was.map((w) => this.diff(w, node));
-        const fits = compared.find((found) => !found.some((f) => classOf(f) === "breaking" || classOf(f) === "unknown"));
+        const fits = compared.find((found) => found.every(wider));
         if (compared.length > 0 && !fits) {
           const judge = known.length > 0 ? "A pattern in patternProperties" : covered === "open" ? "required" : `${a.has("additionalProperties") ? "additionalProperties" : "unevaluatedProperties"}`;
-          nest(at, compared[0].map((f) => ({ ...f, message: `Property ${show(name)} was added. ${judge} already said something about it. Compared with that: ${f.message}` })));
+          const least = compared.find((found) => !found.some((f) => classOf(f) === "breaking" || classOf(f) === "unknown")) ?? compared[0];
+          nest(at, least.map((f) => ({ ...f, message: `Property ${show(name)} was added. ${judge} already said something about it. Compared with that: ${f.message}` })));
           continue;
         }
         if (fits && known.length === 0) nest(at, fits);
@@ -9338,7 +9340,7 @@ var Differ = class {
         const [yes] = answers;
         if (no && "why" in no) add("JS900", at, `Property ${show(name)} was added. ${no.why}. Data that was valid may now be rejected.`);
         else if (yes && "proof" in yes) {
-          if (!rb?.has(name)) out.push({ rule: "JS002", pointer: at, message: `Optional property ${show(name)} was added.`, proof: yes.proof });
+          if (!rb?.has(name)) out.push({ rule: "JS002", pointer: at, message: `Optional property ${show(name)} was added.`, proof: fits?.some((f) => f.proof === "convention") ? "convention" : yes.proof });
         } else add("JS900", at, `Property ${show(name)} was added, and the tool has no proof that this is safe.`);
       }
       settled.add("properties");
@@ -9720,7 +9722,7 @@ function compareSchema(oldText, newText, opts) {
   const n = parseJson(newText);
   if (!o.ok || !n.ok) {
     const reason = !n.ok ? `could not be parsed: ${n.reason}` : `the old revision could not be parsed: ${o.ok ? "" : o.reason}`;
-    if (oldText === newText) return { changes: [], skipped: `${reason} (the same in both revisions)` };
+    if (oldText === newText) return { changes: [], skipped: isYaml(opts.label) ? "it is not JSON. The tool reads YAML only where a $ref leads to it, so a change in what this file refers to is not seen" : `${reason} (the same in both revisions)` };
     return { changes: [change("JS902", opts.label, "", `${n.ok ? reason.replace(/^t/, "T") : `This file ${reason}`}.`)], skipped: reason };
   }
   const changes = diffSchemas(o.value, n.value, opts);

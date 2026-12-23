@@ -49,6 +49,11 @@ const BREAKS: Record<string, [S, S, unknown]> = {
   'another branch has a pattern for it': [o({ o: o({}) }, { allOf: [o({ o: { patternProperties: { '^n': str } } })] }), o({ o: o({ note: int }) }, { allOf: [o({ o: { patternProperties: { '^n': str } } })] }), { o: { note: 'x' } }],
   'propertyNames one level up lists it': [o({ o: o({}) }, { allOf: [{ additionalProperties: { propertyNames: { enum: ['note'] } } }] }), o({ o: o({ note: str }) }, { allOf: [{ additionalProperties: { propertyNames: { enum: ['note'] } } }] }), { o: { note: 5 } }],
   'dependentRequired names it': [o({ o: o({}, { dependentRequired: { note: ['id'] } }) }), o({ o: o({ note: str }, { dependentRequired: { note: ['id'] } }) }), { o: { note: 5, id: 1 } }],
+  'a pattern that excludes only the added name': [o({ id: str }, { patternProperties: { '^(?!(id|note)$)': str } }), o({ id: str, note: o({}, { type: 'object' }) }, { patternProperties: { '^(?!(id|note)$)': str } }), { id: 'a', note: 5, more: 's' }],
+  'a pattern that excludes it by its first letter': [o({}, { patternProperties: { '^[^n]': str } }), o({ note: int }, { patternProperties: { '^[^n]': str } }), { note: 'x' }],
+  'a pattern that excludes it by its length': [o({}, { patternProperties: { '^(.{0,3}|.{5,})$': int } }), o({ note: int }, { patternProperties: { '^(.{0,3}|.{5,})$': int } }), { note: 'x' }],
+  'such a pattern in allOf, one level up': [o({ o: o({}) }, { allOf: [o({ o: { patternProperties: { '^(?!note$)': int } } })] }), o({ o: o({ note: int }) }, { allOf: [o({ o: { patternProperties: { '^(?!note$)': int } } })] }), { o: { note: 'x' } }],
+  'propertyNames with such a pattern': [o({}, { propertyNames: { pattern: '^[^m-z]|^note$' } }), o({ note: int }, { propertyNames: { pattern: '^[^m-z]|^note$' } }), { note: 'x' }],
   'inside not': [{ not: o({ note: int }, { required: ['note'] }) }, { not: o({ note: {} }, { required: ['note'] }) }, { note: 'x' }],
 };
 
@@ -70,11 +75,26 @@ describe('what cannot be evaluated makes an added property unknown', () => {
   it.each(['here', 'above'] as const)('%s', (at) => {
     expect(says({}, at)).toEqual(['safe (convention)']);
     // On the closed list of keywords that cannot judge a name or its value.
-    for (const more of [{ type: 'object' }, { title: 'x' }, { minProperties: 1 }, { 'x-anything': 1 }, { deprecationMessage: 'x' }, { $defs: { a: {} } }, { $id: 'https://a.example/b.json' }]) expect(says(more, at)).toEqual(['safe (convention)']);
+    for (const more of [{ type: 'object' }, { title: 'x' }, { maxLength: 1, minItems: 1 }, { 'x-taplo': 1 }, { deprecationMessage: 'x' }, { $defs: { a: {} } }, { $id: 'https://a.example/b.json' }, { required: ['id'] }, { additionalProperties: true }, { oneOf: [{ required: ['a'] }, { type: 'string' }] }]) expect(says(more, at)).toEqual(['safe (convention)']);
+    // On neither list, although none of these says anything about the name. Around the object they do not matter: they see other names.
+    for (const more of [{ minProperties: 1 }, { maxProperties: 9 }, { patternProperties: { '^x-': {} } }, { propertyNames: true }, { dependentRequired: { a: ['b'] } }, { dependentSchemas: { a: {} } }, { dependencies: {} }, { unevaluatedProperties: true }, { not: { type: 'string' } }, { if: {} }, { then: {} }, { const: 'a' }, { enum: ['a'] }, { oneOf: [{ minProperties: 1 }] }]) expect([more, says(more, at)]).toEqual([more, at === 'here' ? ['unknown'] : ['safe (convention)']]);
     // Never seen, not resolved, not run, not in the form it should have.
-    for (const more of [{ neverSeen: 1 }, { discriminator: { propertyName: 'a' } }, { 'x-kubernetes-validations': [] }, { $ref: 'https://elsewhere.example/a.json' }, { allOf: [{ $ref: './not-here.json' }] }, { allOf: [{ neverSeen: 1 }] }, { $dynamicRef: '#x' }, { if: 5 }, { dependentRequired: [] }]) expect(says(more, at).join()).toMatch(/^unknown/);
+    for (const more of [{ neverSeen: 1 }, { discriminator: { propertyName: 'a' } }, { 'x-kubernetes-validations': [] }, { 'x-anything': 1 }, { $ref: 'https://elsewhere.example/a.json' }, { allOf: [{ $ref: './not-here.json' }] }, { allOf: [{ neverSeen: 1 }] }, { $dynamicRef: '#x' }, { if: 5 }, { dependentRequired: [] }]) expect(says(more, at).join()).toMatch(/^unknown/);
   });
   it('a pattern that is not run', () => expect(says({ patternProperties: { [REFUSED]: str } }, 'here')).toEqual(['unknown']));
+  it('the object stands inside a keyword that is not on the list of what may lead to it', () => {
+    const at = (wrap: (s: S) => S): string[] => diffJsonSchema({ ...wrap({ $ref: '#/$defs/a' }), $defs: { a: o({ id: str }) } }, { ...wrap({ $ref: '#/$defs/a' }), $defs: { a: o({ id: str, note: int }) } }).map((c) => c.class);
+    for (const wrap of [(s: S): S => ({ properties: { a: s } }), (s: S): S => ({ items: s }), (s: S): S => ({ patternProperties: { '^a': s } }), (s: S): S => ({ allOf: [{ additionalProperties: s }], properties: { a: s } })]) expect(at(wrap)[0]).toBe('safe');
+    for (const k of ['not', 'if', 'then', 'else', 'contains', 'unevaluatedProperties']) expect(at((s) => ({ properties: { a: s }, [k]: s }))).toContain('unknown');
+  });
+  it('a format is not proof that all is still accepted', () => {
+    const pattern = (p: S): S => o(p, { patternProperties: { '^n': str } });
+    expect(diffJsonSchema(pattern({}), pattern({ note: { type: 'string', format: 'email' } })).map((c) => [c.rule, c.class])).toEqual([['JS013', 'warning']]);
+  });
+  it('a proof that rests on a property deeper inside is the convention', () => {
+    const pattern = (p: S): S => o(p, { patternProperties: { '^n': o({}) } });
+    expect(diffJsonSchema(pattern({}), pattern({ note: o({ deep: int }) })).map((c) => [c.rule, c.proof])).toEqual([['JS002', 'convention']]);
+  });
   it('every safe change has a proof, and no other change does', () => {
     const [old, now] = [o({ a: str, b: o({}, { additionalProperties: false }), c: { anyOf: [str, int] }, d: {} }), o({ a: { ...str, title: 'x' }, b: o({ n: int }, { additionalProperties: false }), c: { anyOf: [str, int, {}] }, d: int, e: str })];
     expect(diffJsonSchema(old, now).map((c) => [c.rule, c.class, c.proof])).toEqual([['JS017', 'safe', 'annotation'], ['JS002', 'safe', 'not allowed before'], ['JS019', 'warning', undefined], ['JS005', 'breaking', undefined], ['JS002', 'safe', 'convention']]);

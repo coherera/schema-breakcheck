@@ -59,9 +59,28 @@ export class Generator {
 
   name() { return this.r.pick(this.names); }
 
+  /**
+   * A regular expression that tells one name, or a few, from all others: it matches only those, or all but those. By
+   * lookahead, by the characters a name has, by its length, and by alternation.
+   */
+  apart(name = this.name()) {
+    const { r } = this;
+    const esc = (s) => s.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+    const few = [...new Set([name, ...r.some(this.names, r.int(3))])].map(esc).join('|');
+    const [first, last, n] = [name[0], name.at(-1), name.length].map(String);
+    const plain = (c) => (/[a-z0-9]/i.test(c) ? c : 'n');
+    return r.pick([
+      () => `^(?!(${few})$)`, () => `^(?!${esc(name)}$).*$`, () => `^(?!.*${esc(last)}$)`, () => `^(?=(${few})$)`,
+      () => `^[^${plain(first)}]`, () => `[^${plain(last)}]$`, () => `^[${plain(first)}]`, () => `^[^${plain(first)}_A-Z]`,
+      () => `^.{${n}}$`, () => `^.{${Number(n) + 1},}$`, () => `^.{0,${Math.max(0, Number(n) - 1)}}$`, () => `^(.{0,${Math.max(0, Number(n) - 1)}}|.{${Number(n) + 1},})$`,
+      () => `^(${few})$`, () => `^(${few}|[^a-z].*)$`,
+    ])();
+  }
+
   /** A regular expression that matches the name, or almost does: literals, classes, groups, repeats, alternatives, back-references. */
   pattern(name = this.name()) {
     const { r } = this;
+    if (r.chance(0.35)) return this.apart(name);
     const esc = (s) => s.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
     const cls = (c) => (/[a-z]/.test(c) ? r.pick(['[a-z]', '\\w', '.', '[a-z_]', '[^0-9]']) : /[0-9]/.test(c) ? r.pick(['[0-9]', '\\d', '\\w']) : /[A-Z]/.test(c) ? '[A-Za-z]' : '.');
     const atom = (part) => {
@@ -287,7 +306,7 @@ export class Generator {
       else if (kind === 'new value for a keyword') { if (at.length) { const k = r.pick(at); const v = DRAFTS[this.draft].keywords.includes(k) ? this.keyword(k, 1) : this.scalar(); if (v !== undefined) { news({ [k]: s[k] }, { [k]: v }); s[k] = v; } } }
       else if (kind === 'remove a keyword') { if (at.length) delete s[r.pick(at)]; }
       else if (kind === 'add a keyword') { const k = r.pick(this.keywords); if (!Object.hasOwn(s, k)) { const v = this.keyword(k, 1); if (v !== undefined) { news({}, { [k]: v }); s[k] = v; } } }
-      else if (kind.startsWith('annotate')) s[r.pick(['title', 'description', '$comment', 'examples', 'default', 'x-owner', 'deprecated'])] = r.pick([1, 'new', ['new']]);
+      else if (kind.startsWith('annotate')) s[r.pick(['title', 'description', '$comment', 'examples', 'default', 'x-taplo', 'deprecated'])] = r.pick([1, 'new', ['new']]);
       else if (kind === 'widen') {
         for (const k of r.some(at, at.length)) {
           if (['minimum', 'minLength', 'minItems', 'minProperties', 'exclusiveMinimum'].includes(k) && typeof s[k] === 'number') { s[k] -= 1; if (s[k] < 0 && k !== 'minimum' && k !== 'exclusiveMinimum') s[k] = 0; break; }

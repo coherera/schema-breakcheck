@@ -44,7 +44,7 @@ describe('dbt rules', () => {
     const loose = one(col(), {});
     expect(brief(loose)).toEqual(['DBT004 /models/m/columns/id']);
     expect(loose[0]?.message).toContain('contract: not stated here');
-    expect(brief(one(col(), on))).toEqual(['DBT004 /models/m/columns/id', 'DBT011 /models/m/config/contract']);
+    expect(brief(one(col(), on))).toEqual(['DBT004 /models/m/columns/id', 'DBT021 /models/m/config/contract']);
   });
   it('DBT005, DBT006 data_type changed', () => {
     const [a, b] = [col({ data_type: 'int' }), col({ data_type: 'text' })];
@@ -87,8 +87,11 @@ describe('dbt rules', () => {
   it('DBT011 additions and descriptions', () => {
     expect(brief(diffDbt({}, files(yml({ name: 'm' }))))).toEqual(['DBT011 /models/m']);
     expect(brief(one({}, col({ tests: ['not_null'] })))).toEqual(['DBT011 /models/m/columns/id']);
-    expect(brief(one({}, on))).toEqual(['DBT011 /models/m/config/contract']);
     expect(brief(one({ description: 'a', meta: { x: 1 }, tags: ['a'] }, { description: 'b', config: { meta: { x: 2 }, tags: ['b'] } }))).toEqual(['DBT011 /models/m/description', 'DBT011 /models/m/meta', 'DBT011 /models/m/tags']);
+  });
+  it('DBT021 contract turned on: the order of the columns and the precision of numbers can change', () => {
+    const [cols, off] = [{ columns: [{ name: 'a', data_type: 'numeric' }, { name: 'b' }] }, { config: { contract: { enforced: false } } }];
+    for (const [a, b] of [[{}, on], [off, on], [{ ...off, ...cols }, { ...on, ...cols }]] as [S, S][]) expect(one(a, b).map((c) => `${c.rule} ${c.class} ${c.pointer}`)).toEqual(['DBT021 warning /models/m/config/contract']);
   });
   it('DBT012 a check added', () => {
     expect(brief(one(col(), col({ tests: ['unique'] })))).toEqual(['DBT012 /models/m/columns/id/unique']);
@@ -241,7 +244,7 @@ describe('dbt rules', () => {
   it('a contract that an expression decides', () => {
     const maybe = { config: { contract: { enforced: '{{ var("x") }}' } } };
     expect(one({}, maybe).map((c) => c.rule)).toEqual(['DBT901']);
-    expect(one({ config: { contract: { enforced: false } } }, maybe).map((c) => c.rule)).toEqual(['DBT011']);
+    expect(one({ config: { contract: { enforced: false } } }, maybe).map((c) => c.rule)).toEqual(['DBT021']);
   });
   it('the order of columns counts when a contract is or may be enforced', () => {
     const [a, b] = [{ columns: [{ name: 'a' }, { name: 'b' }] }, { columns: [{ name: 'b' }, { name: 'a' }] }];
@@ -249,6 +252,11 @@ describe('dbt rules', () => {
     expect(brief(one({ ...on, ...a }, { ...on, ...b }))).toEqual(['DBT901 /models/m/columns']);
     expect(brief(one(a, b))).toEqual(['DBT901 /models/m/columns']);
     expect(one({ ...off, ...a }, { ...off, ...b })).toEqual([]);
+    // A new column at the end moves none.
+    const added = (...n: string[]): S => ({ columns: n.map((name) => ({ name })) });
+    expect(brief(one({ ...on, ...a }, { ...on, ...added('a', 'b', 'c') }))).toEqual(['DBT011 /models/m/columns/c']);
+    expect(brief(one({ ...on, ...a }, { ...on, ...added('a', 'c', 'b') }))).toEqual(['DBT011 /models/m/columns/c', 'DBT901 /models/m/columns']);
+    expect(brief(one({ ...off, ...a }, { ...off, ...added('a', 'c', 'b') }))).toEqual(['DBT011 /models/m/columns/c']);
   });
   it('case and spaces are the same type only in a plain type', () => {
     const type = (x: string, y: string): string[] => one(col({ data_type: x }), col({ data_type: y })).map((c) => c.rule);
@@ -286,13 +294,11 @@ describe('dbt rules', () => {
         const got = one(at(x), at(y));
         for (const c of got) if ((c.class === 'safe') !== (c.proof !== undefined)) bad.push(`${key} ${c.rule} has no proof`);
         if (got.some((c) => c.class !== 'safe')) continue;
-        const [on, off] = [(z: unknown): boolean => typeof z === 'object' && z !== null && (z as S).enforced === true, (z: unknown): boolean => typeof z === 'object' && z !== null && (z as S).enforced === false];
         const allowed =
           always.has(key) ||
           (key === 'materialized' && where === 'config' && ['view', 'table'].includes(y as string)) ||
           (key === 'enabled' && ((x === false && (y === true || missing(y))) || (missing(x) && y === true))) ||
           (key === 'access' && ((missing(x) && y === 'public') || (x === 'private' && (y === 'protected' || y === 'public' || missing(y))) || (x === 'protected' && y === 'public'))) ||
-          (key === 'contract' && (missing(x) || off(x)) && on(y)) ||
           (['tests', 'data_tests'].includes(key) && where === 'top' && missing(x) && Array.isArray(y));
         if (!allowed) bad.push(`${where} ${key}: ${JSON.stringify(x)} -> ${JSON.stringify(y)}: ${got.map((c) => c.rule).join() || 'no change'}`);
       }

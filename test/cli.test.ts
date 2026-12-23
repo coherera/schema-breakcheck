@@ -169,3 +169,11 @@ it('diff and check make no network call', async () => {
   await run(join(r.dir, 'probe.mjs'), [], r.dir, env);
   expect(readFileSync(log, 'utf8')).toBe('fetch\nconnect\n');
 });
+
+it('says that a change behind a $ref in an unchanged YAML schema is not seen', async () => {
+  const r = new Repo();
+  r.write('a.yaml', 'properties:\n  m: {$ref: d.json}\n').write('d.json', { type: 'number' }).commit();
+  r.write('d.json', { type: 'integer' }).commit();
+  const got = await cli(r.dir, 'check', '--base', 'HEAD~1', '--schemas', 'a.yaml');
+  expect(got.out).toContain('a change in what this file refers to is not seen');
+});

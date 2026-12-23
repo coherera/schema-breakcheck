@@ -151,7 +151,7 @@ function compareSchema(oldText: string, newText: string | undefined, opts: Schem
   const n = parseJson(newText);
   if (!o.ok || !n.ok) {
     const reason = !n.ok ? `could not be parsed: ${n.reason}` : `the old revision could not be parsed: ${o.ok ? '' : o.reason}`;
-    if (oldText === newText) return { changes: [], skipped: `${reason} (the same in both revisions)` };
+    if (oldText === newText) return { changes: [], skipped: isYaml(opts.label) ? 'it is not JSON. The tool reads YAML only where a $ref leads to it, so a change in what this file refers to is not seen' : `${reason} (the same in both revisions)` };
     return { changes: [change('JS902', opts.label, '', `${n.ok ? reason.replace(/^t/, 'T') : `This file ${reason}`}.`)], skipped: reason };
   }
   const changes = diffSchemas(o.value, n.value, opts);

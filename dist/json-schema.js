@@ -1,9 +1,12 @@
 import { posix } from 'node:path';
 import { change, CLASS_ORDER, classFor } from './types.js';
 import { disjoint, matches } from './pattern.js';
-import { isAnnotation, Prover } from './proof.js';
+import { evaluatesKnown, isAnnotation, Prover } from './proof.js';
 import { canon, deepEqual, isObj, own, ptr, show, showList } from './util.js';
 const classOf = (f) => classFor(f.rule, f.proof, f.cls);
+/** After these, everything the old schema accepted is still accepted. Not JS013: a format that is added or changed can reject. */
+const WIDER = new Set(['JS002', 'JS004', 'JS006', 'JS008', 'JS010', 'JS012', 'JS015', 'JS017', 'JS018', 'JS019']);
+const wider = (f) => WIDER.has(f.inner ?? f.rule) && ['safe', 'warning'].includes(classOf(f));
 const COMBINATORS = ['allOf', 'anyOf', 'oneOf'];
 /** Keywords whose subschemas judge the same value as the schema they stand in. */
 const IN_PLACE = [...COMBINATORS, 'if', 'then', 'else', 'dependentSchemas', 'dependencies'];
@@ -282,7 +285,7 @@ function siblingNode(node) {
 function standsAlone(node) {
     const n = node.ctx.side.enter(node.v, node.ctx);
     const e = expand(n);
-    return !n.ctx.legacy && e.kind === 'schema' && !(isObj(n.v) && besideRef.has(n.v)) && ![...IN_PLACE, ...DYNAMIC].some((k) => e.kw.has(k));
+    return !n.ctx.legacy && e.kind === 'schema' && !(isObj(n.v) && besideRef.has(n.v)) && [...e.kw.keys()].every(evaluatesKnown);
 }
 /** The objects of the file that this schema is written in: where a property that is added to it can have been added. */
 function sites(node) {
@@ -705,10 +708,11 @@ class Differ {
                 }
                 const was = known.length > 0 ? known : covered === 'schema' || covered === 'bad' ? [rest] : covered === 'open' && ra?.has(name) ? [ANY] : [];
                 const compared = was.map((w) => this.diff(w, node));
-                const fits = compared.find((found) => !found.some((f) => classOf(f) === 'breaking' || classOf(f) === 'unknown'));
+                const fits = compared.find((found) => found.every(wider));
                 if (compared.length > 0 && !fits) {
                     const judge = known.length > 0 ? 'A pattern in patternProperties' : covered === 'open' ? 'required' : `${a.has('additionalProperties') ? 'additionalProperties' : 'unevaluatedProperties'}`;
-                    nest(at, compared[0].map((f) => ({ ...f, message: `Property ${show(name)} was added. ${judge} already said something about it. Compared with that: ${f.message}` })));
+                    const least = compared.find((found) => !found.some((f) => classOf(f) === 'breaking' || classOf(f) === 'unknown')) ?? compared[0];
+                    nest(at, least.map((f) => ({ ...f, message: `Property ${show(name)} was added. ${judge} already said something about it. Compared with that: ${f.message}` })));
                     continue;
                 }
                 if (fits && known.length === 0)
@@ -726,7 +730,7 @@ class Differ {
                     add('JS900', at, `Property ${show(name)} was added. ${no.why}. Data that was valid may now be rejected.`);
                 else if (yes && 'proof' in yes) {
                     if (!rb?.has(name))
-                        out.push({ rule: 'JS002', pointer: at, message: `Optional property ${show(name)} was added.`, proof: yes.proof });
+                        out.push({ rule: 'JS002', pointer: at, message: `Optional property ${show(name)} was added.`, proof: fits?.some((f) => f.proof === 'convention') ? 'convention' : yes.proof });
                 }
                 else
                     add('JS900', at, `Property ${show(name)} was added, and the tool has no proof that this is safe.`);
