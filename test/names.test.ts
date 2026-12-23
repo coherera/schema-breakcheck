@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { Targets } from '../src/check.js';
 import { diffJsonSchema, summarize } from '../src/index.js';
 import { diffSchemas } from '../src/json-schema.js';
-import { fuzzNames, judges } from './fuzz/names.mjs';
+import { FEATURES, fuzzNames, judges } from './fuzz/names.mjs';
 import { check, Repo } from './helpers.js';
 
 /*
@@ -235,6 +235,16 @@ describe('random repositories', () => {
     expect(got.hits).toEqual([]);
     expect(got.wrong).toBe(0);
     expect(got.judged).toBeGreaterThan(1000);
+  });
+  it.each(FEATURES)('written with %s: nothing is called safe that the judges reject', (only) => {
+    const got = fuzzNames(tool, { pairs: 3000, seed: 7, only });
+    expect(got.hits).toEqual([]);
+    expect(got.wrong).toBe(0);
+    // Each pair has it, and enough of them were judged.
+    expect(got.features[only]?.pairs).toBe(got.pairs);
+    expect(got.judged).toBeGreaterThan(1000);
+    expect(got.broke).toBeGreaterThan(5);
+    if (only === 'aliases' || only === 'merge') expect(got.written[only]).toBeGreaterThan(500);
   });
   it('a property that is new in a schema inside examples counts as added', () => {
     // The pair with this seed has a $ref to #/examples. Only the convention rejects its data.
