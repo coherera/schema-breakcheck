@@ -98,3 +98,14 @@ describe('one object in two places', () => {
     expect([got.result, got.changes.map((c) => c.pointer)]).toEqual(['unknown', ['/properties/p2/allOf']]);
   });
 });
+
+describe('keywords beside a $ref in a schema with an $id', () => {
+  // The tool compares them as a schema of their own. `#` in them is still the schema that they are written in.
+  it.each([['https://ex.com/w', '#/$defs/t'], ['sub/w.json', 't.json'], ['sub/w.json', '#t']])('$id %s, $ref %s', ($id, $ref) => {
+    const w = (t: S): S => ({ $id, $ref: '#/$defs/o', properties: { q: { $ref } }, $defs: { o: { properties: { z: {} } }, t: { ...($ref === '#t' ? { $anchor: 't' } : $ref === 't.json' ? { $id: 't.json' } : {}), ...t } } });
+    const files = (t: S): Files => ({ [ROOT]: { $schema: D20, $id: 'https://ex.com/root', properties: { w: w(t) } } });
+    expect([judge(files(str), { w: { q: 'x' } }), judge(files(int), { w: { q: 'x' } })]).toEqual([true, false]);
+    expect(verdict(files(str), files(int))).toBe('breaking');
+    expect(diff(files(str), files(str))).toEqual([]);
+  });
+});

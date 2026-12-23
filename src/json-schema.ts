@@ -230,7 +230,8 @@ class Side {
 
   /** The context that applies inside `v`: an `$id` starts a new base. */
   enter(v: unknown, ctx: Ctx): Node {
-    if (ctx.root === v) return { v, ctx };
+    // What stands beside a `$ref` is a part of the schema with the `$ref`, and `#` is still that one.
+    if (ctx.root === ((isObj(v) ? besideRef.get(v) : undefined) ?? v)) return { v, ctx };
     let next = ctx;
     const dialect = own(v, '$schema');
     if (typeof dialect === 'string') next = { ...next, draft: draftOf(dialect) };

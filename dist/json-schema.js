@@ -168,7 +168,8 @@ class Side {
     }
     /** The context that applies inside `v`: an `$id` starts a new base. */
     enter(v, ctx) {
-        if (ctx.root === v)
+        // What stands beside a `$ref` is a part of the schema with the `$ref`, and `#` is still that one.
+        if (ctx.root === ((isObj(v) ? besideRef.get(v) : undefined) ?? v))
             return { v, ctx };
         let next = ctx;
         const dialect = own(v, '$schema');

@@ -8899,7 +8899,7 @@ var Side = class {
   }
   /** The context that applies inside `v`: an `$id` starts a new base. */
   enter(v, ctx) {
-    if (ctx.root === v) return { v, ctx };
+    if (ctx.root === ((isObj(v) ? besideRef.get(v) : void 0) ?? v)) return { v, ctx };
     let next = ctx;
     const dialect = own(v, "$schema");
     if (typeof dialect === "string") next = { ...next, draft: draftOf(dialect) };
