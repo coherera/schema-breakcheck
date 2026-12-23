@@ -87,3 +87,60 @@ export function globToRegExp(glob) {
         out += ')';
     return new RegExp(`^${out}$`, 's');
 }
+export const isUrl = (s) => /^[a-z][a-z0-9+.-]*:/i.test(s);
+/** Percent-decoding. What is no valid encoding stays as it is. */
+export function decode(s) {
+    return s.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+        try {
+            return decodeURIComponent(run);
+        }
+        catch {
+            return run;
+        }
+    });
+}
+/** Files of the repository have URLs too. */
+const REPO = 'repo:///';
+export const fileUrl = (path) => REPO + path.split('/').map(encodeURIComponent).join('/');
+export const fileOf = (url) => (url.startsWith(REPO) ? decode(url.slice(REPO.length)) : undefined);
+/** Letters, digits and `-._~` are never encoded, everything that a URL cannot have always is, and the digits are in upper case. */
+function encoded(url) {
+    return url
+        .replace(/\p{Surrogate}/gu, '\ufffd')
+        .replace(/%[0-9a-f]{2}/gi, (x) => {
+        const c = String.fromCharCode(parseInt(x.slice(1), 16));
+        return /[\w.~-]/.test(c) ? c : x.toUpperCase();
+    })
+        .replace(/[^\w.~:/?#[\]@!$&'()*+,;=%-]/gu, encodeURIComponent);
+}
+/**
+ * The address that a reference, an `$id` or a file name stands for, in one normal form and without a fragment. Two of
+ * them are the same when these are equal, and every comparison in this tool is one of these. See also `roughUrl`.
+ */
+export function urlOf(ref, base = REPO) {
+    let url;
+    try {
+        url = new URL(ref, base).href.replace(/#.*$/s, '');
+    }
+    catch {
+        const text = encoded(ref.trim().replace(/#.*$/s, ''));
+        return isUrl(text) ? text : `${base}\u0000${text}`;
+    }
+    // URL does these only for http and the like: the host in lower case, and a path that is not empty.
+    url = url.replace(/^([a-z][a-z0-9+.-]*:\/\/(?:[^/?@]*@)?)([^/?]+)/, (_, before, host) => before + host.toLowerCase()).replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?]+)(?=\?|$)/, '$1/');
+    if (url.startsWith(REPO)) {
+        // The name of a file has no characters with a meaning of their own.
+        const [path, ...query] = url.slice(REPO.length).split('?');
+        url = [REPO + path.split('/').map((x) => encodeURIComponent(decode(x))).join('/'), ...query].join('?');
+    }
+    return encoded(url);
+}
+/** Two addresses that are not the same may still be meant to be: then these are equal. It takes what `urlOf` returns. */
+export function roughUrl(url) {
+    return decode(url.startsWith(REPO) ? url.replace(/\?.*$/s, '') : url)
+        .normalize('NFC')
+        .toLowerCase()
+        .replace(/^(?:https?|repo):(?=\/\/[^/])/, '')
+        .replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/[^/?:]+)\.(?=[/?:]|$)/, '$1')
+        .replace(/\?$/, '');
+}

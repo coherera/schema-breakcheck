@@ -13,3 +13,15 @@ export declare function ptr(...parts: string[]): string;
 export declare function inSkippedDir(path: string): boolean;
 /** Globs: `**`, `*`, `?` and `{a,b}`. Everything else is literal. */
 export declare function globToRegExp(glob: string): RegExp;
+export declare const isUrl: (s: string) => boolean;
+/** Percent-decoding. What is no valid encoding stays as it is. */
+export declare function decode(s: string): string;
+export declare const fileUrl: (path: string) => string;
+export declare const fileOf: (url: string) => string | undefined;
+/**
+ * The address that a reference, an `$id` or a file name stands for, in one normal form and without a fragment. Two of
+ * them are the same when these are equal, and every comparison in this tool is one of these. See also `roughUrl`.
+ */
+export declare function urlOf(ref: string, base?: string): string;
+/** Two addresses that are not the same may still be meant to be: then these are equal. It takes what `urlOf` returns. */
+export declare function roughUrl(url: string): string;

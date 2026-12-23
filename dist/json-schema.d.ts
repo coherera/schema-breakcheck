@@ -31,6 +31,8 @@ export interface Finder {
     find?: ((uri: string) => string | undefined) | undefined;
     /** For a target that is there but cannot be read: something that changes when it changes. */
     stamp?: ((uri: string, path: string | undefined) => string) | undefined;
+    /** The files that a reference may mean, for one that leads to none: its text, its URL, and the path it stands for. */
+    maybe?: ((ref: string, uri: string, path: string | undefined) => string[]) | undefined;
 }
 declare class Side {
     private finder;
@@ -42,6 +44,8 @@ declare class Side {
     unevaluated: boolean;
     /** Why the tool may not know everything that judges a value, when there is a reason. Then no change is safe. */
     doubt: string | undefined;
+    /** Some object has more names or places than the tool looks at. */
+    crowded: boolean;
     private surveys;
     private readonly nr;
     private numbers;
@@ -98,10 +102,15 @@ export interface SchemaDiffOptions {
     /** Name printed in the result, when it differs from the path used to resolve `$ref`. */
     label?: string;
 }
-/** Every URL a document is known by. `hidden`: those of schemas in it that the tool does not find there by name. */
+/**
+ * Every URL a document is known by. `hidden`: those of schemas in it that the tool does not find there by name. `top`:
+ * the relative URL that the whole file is named by, as it is written. Some validators take that for its name wherever it is.
+ */
 export declare function idsOf(schema: unknown, file: string): {
     ids: string[];
     hidden: string[];
+    top: string[];
+    crowded: boolean;
 };
 export declare function diffSchemas(oldSchema: unknown, newSchema: unknown, opts?: SchemaDiffOptions): Change[];
 export declare function diffJsonSchema(oldSchema: unknown, newSchema: unknown, opts?: {

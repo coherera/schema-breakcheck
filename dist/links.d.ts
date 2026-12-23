@@ -25,7 +25,7 @@ export declare class Links {
     /** The first link or submodule on the way to a path. */
     private first;
     file(path: string): Entry | undefined;
-    /** Changes when a thing that cannot be read changes: a link out of the repository, a submodule, or a file whose name differs in case. */
+    /** Changes when a thing that cannot be read changes: a link out of the repository, a submodule, or a file whose name differs in case or in how an accent is written. */
     mark(path: string): string;
     /** All files, with links replaced by what they lead to. Links that cannot be followed stay links. */
     view(wanted: (path: string) => boolean): Map<string, Seen>;

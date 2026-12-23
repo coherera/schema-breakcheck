@@ -2,6 +2,8 @@ import { posix } from 'node:path';
 import { UserError } from './git.js';
 import { inSkippedDir } from './util.js';
 const MOST = 100_000;
+/** File systems do not agree on whether names that differ only in this are the same. */
+const fold = (path) => path.normalize('NFC').toLowerCase();
 /** The symbolic links of one revision, followed as long as they stay in the repository. */
 export class Links {
     tree;
@@ -45,7 +47,7 @@ export class Links {
         const to = this.walk(path);
         return to && 'path' in to ? this.tree.get(to.path) : undefined;
     }
-    /** Changes when a thing that cannot be read changes: a link out of the repository, a submodule, or a file whose name differs in case. */
+    /** Changes when a thing that cannot be read changes: a link out of the repository, a submodule, or a file whose name differs in case or in how an accent is written. */
     mark(path) {
         const to = this.walk(path);
         if (to && 'stop' in to)
@@ -56,9 +58,9 @@ export class Links {
         if (!this.folded) {
             this.folded = new Map();
             for (const p of this.view(() => true).keys())
-                this.folded.set(p.toLowerCase(), [...(this.folded.get(p.toLowerCase()) ?? []), p]);
+                this.folded.set(fold(p), [...(this.folded.get(fold(p)) ?? []), p]);
         }
-        const alike = [path, ...(to ? [to.path] : [])].flatMap((p) => this.folded?.get(p.toLowerCase()) ?? []);
+        const alike = [path, ...(to ? [to.path] : [])].flatMap((p) => this.folded?.get(fold(p)) ?? []);
         return [...new Set(alike)].map((p) => this.file(p)?.oid ?? '').sort().join(' ');
     }
     /** All files, with links replaced by what they lead to. Links that cannot be followed stay links. */

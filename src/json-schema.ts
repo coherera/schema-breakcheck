@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { change, CLASS_ORDER, classFor, type Change, type ChangeClass, type RefResolver } from './types.js';
 import { disjoint, matches } from './pattern.js';
 import { evaluatesKnown, isAnnotation, Prover, type Proof } from './proof.js';
-import { canon, deepEqual, isObj, own, ptr, show, showList, type Obj } from './util.js';
+import { canon, decode, deepEqual, fileOf, fileUrl, isObj, isUrl, own, ptr, roughUrl, show, showList, urlOf, type Obj } from './util.js';
 
 /** Where a schema lives: needed to resolve the `$ref`s inside it, in its own revision. */
 interface Ctx {
@@ -33,6 +33,8 @@ interface Doc {
 interface Survey {
   /** By `<URI>`, or `<URI>#<name>`. `hidden`: the tool does not find it by that name. */
   names: Map<string, { node: Node; hidden: boolean }[]>;
+  /** By roughUrl, and without the name after the `#`. */
+  rough: Map<string, Node[]>;
   /** By `$dynamicAnchor`, and under the empty name those with `$recursiveAnchor`. */
   dynamic: Map<string, Node[]>;
   /** The base URIs that a reference in this place may start from: see Side.place. */
@@ -98,15 +100,6 @@ const ATOMS: Record<string, string[]> = {
 const ALL_ATOMS = new Set(Object.values(ATOMS).flat());
 const MAX_FOUND = 5000;
 
-function resolveUri(ref: string, base: string): string {
-  try {
-    return new URL(ref, base).href.replace(/#.*$/s, '');
-  } catch {
-    return `${base}\u0000${ref}`;
-  }
-}
-
-const isUrl = (s: string): boolean => /^[a-z][a-z0-9+.-]*:/i.test(s);
 const keyOf = (file: string): string => (isUrl(file) ? file : posix.normalize(file));
 
 /** How to find files of one revision. */
@@ -116,14 +109,8 @@ export interface Finder {
   find?: ((uri: string) => string | undefined) | undefined;
   /** For a target that is there but cannot be read: something that changes when it changes. */
   stamp?: ((uri: string, path: string | undefined) => string) | undefined;
-}
-
-function decode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
+  /** The files that a reference may mean, for one that leads to none: its text, its URL, and the path it stands for. */
+  maybe?: ((ref: string, uri: string, path: string | undefined) => string[]) | undefined;
 }
 
 /** Direct subschemas, by keyword. Never looks inside `enum`, `const`, `default` or unlisted keywords. */
@@ -173,6 +160,8 @@ class Side {
   unevaluated = false;
   /** Why the tool may not know everything that judges a value, when there is a reason. Then no change is safe. */
   doubt: string | undefined;
+  /** Some object has more names or places than the tool looks at. */
+  crowded = false;
   private surveys = new Map<Doc, Survey>();
   private readonly nr = sides++;
   private numbers = new Map<unknown, number>();
@@ -221,6 +210,7 @@ class Side {
     else if (!all.includes(context)) {
       // Aliases that go round in a circle can have a new address in every round. This is where that ends.
       if (all.length >= MAX_BASES) {
+        this.crowded = true;
         this.doubt ??= `${show(this.fileName(ctx))} has a schema that stands in too many places with different addresses, so the tool cannot say that this is safe.`;
         [context] = all as [number];
       } else all.push(context);
@@ -237,14 +227,13 @@ class Side {
     if (typeof dialect === 'string') next = { ...next, draft: draftOf(dialect) };
     const id = own(v, '$id');
     if (typeof id === 'string' && id !== '' && !id.startsWith('#') && !(isLegacy(next.draft) && typeof own(v, '$ref') === 'string')) {
-      next = { ...next, base: resolveUri(id, ctx.base), root: v };
+      next = { ...next, base: urlOf(id, ctx.base), root: v };
     }
     return { v, ctx: next };
   }
 
   private fileBase(file: string): string {
-    if (isUrl(file)) return file;
-    return `repo:///${file.split('/').map(encodeURIComponent).join('/')}`;
+    return isUrl(file) ? urlOf(file) : fileUrl(file);
   }
 
   /** `inherited`: the draft for a file that names none itself. */
@@ -281,7 +270,7 @@ class Side {
   private survey(doc: Doc): Survey {
     const done = this.surveys.get(doc);
     if (done) return done;
-    const out: Survey = { names: new Map(), dynamic: new Map(), bases: new Map(), anywhere: new Map() };
+    const out: Survey = { names: new Map(), rough: new Map(), dynamic: new Map(), bases: new Map(), anywhere: new Map() };
     this.surveys.set(doc, out);
     const put = <T>(into: Map<string, T[]>, key: string, x: T): void => void (into.get(key)?.push(x) ?? into.set(key, [x]));
     const stack: { v: unknown; ctx: Ctx; bases: string[] }[] = [{ v: doc.root.v, ctx: doc.root.ctx, bases: [this.fileBase(doc.root.ctx.file)] }];
@@ -296,13 +285,14 @@ class Side {
       const at = this.place(n);
       const known = doc.known.has(at);
       const ids = [own(v, '$id'), isModern(n.ctx.draft) ? undefined : own(v, 'id')].filter((x) => typeof x === 'string').map(split);
-      const moved = ids.flatMap(([path]) => (path === '' ? [] : from.map((b) => resolveUri(path, b))));
+      const moved = ids.flatMap(([path]) => (path === '' ? [] : from.map((b) => urlOf(path, b))));
       const sure = known && isModern(n.ctx.draft) && !(isLegacy(n.ctx.draft) && typeof own(v, '$ref') === 'string');
       const seen = out.bases.get(at);
       const bases = moved.length === 0 && !seen ? from : [...new Set([...(seen ?? []), ...(sure && moved.length > 0 ? [] : from), ...moved])];
       // The same object can stand in several places that mean the same.
       if (seen && bases.length === seen.length) continue;
       if (bases.length > MAX_BASES) {
+        this.crowded = true;
         this.doubt ??= `${show(this.fileName(n.ctx))} has too many schemas with a name inside each other, so the tool cannot say that this is safe.`;
         continue;
       }
@@ -312,8 +302,9 @@ class Side {
         const key = fragment === '' ? uri : `${uri}#${fragment}`;
         const found = (fragment === '' ? doc.ids : doc.anchors).get(key);
         put(out.names, key, { node: n, hidden: !found || this.place(found) !== at });
+        put(out.rough, roughUrl(uri), n);
       };
-      for (const [path, fragment] of ids) for (const b of from) if (path !== '' || fragment !== '') name(path === '' ? b : resolveUri(path, b), fragment);
+      for (const [path, fragment] of ids) for (const b of from) if (path !== '' || fragment !== '') name(path === '' ? b : urlOf(path, b), fragment);
       for (const k of ['$anchor', '$dynamicAnchor']) if (typeof v[k] === 'string' && Object.hasOwn(v, k)) for (const b of bases) name(b, v[k]);
       if (typeof own(v, '$dynamicAnchor') === 'string') put(out.dynamic, v.$dynamicAnchor as string, n);
       if (own(v, '$recursiveAnchor') === true) put(out.dynamic, '', n);
@@ -388,15 +379,25 @@ class Side {
     const target = to && this.place(to);
     const others = new Set<Node>();
     const doc = this.docs.get(keyOf(n.ctx.file)) as Doc;
+    /** No file and no schema has the address. */
+    const lost = !to && path !== '' && this.resolve(path, n.ctx) === undefined;
     const { bases, anywhere } = this.survey(doc);
     for (const base of bases.get(this.place(n)) ?? anywhere.get(n.v) ?? [n.ctx.base]) {
-      const uri = path === '' ? base : resolveUri(path, base);
+      const uri = path === '' ? base : urlOf(path, base);
       const at: Node[] = [];
       if (path !== '') {
         // `resolve` takes the file next to this one before the one that the base URI leads to.
-        const file = this.finder.find?.(uri) ?? (uri.startsWith('repo:///') ? decode(uri.slice('repo:///'.length)) : undefined);
+        const file = this.finder.find?.(uri) ?? fileOf(uri);
         const other = file === undefined || this.docs.get(keyOf(n.ctx.file))?.ids.has(uri) ? undefined : this.load(file, n.ctx.file);
         if (other) at.push(other.ids.get(uri) ?? other.root);
+        if (lost) {
+          // Whatever the name after the `#` is: the tool does not know that this is the file.
+          for (const maybe of this.finder.maybe?.(path, uri, this.relative(path, n.ctx)) ?? []) {
+            const doc = this.load(maybe, n.ctx.file);
+            if (doc) others.add(doc.root);
+          }
+          for (const d of this.files) for (const x of this.survey(d).rough.get(roughUrl(uri)) ?? []) others.add(x);
+        }
       }
       const pointer = fragment === '' || fragment.startsWith('/');
       for (const d of this.files) for (const x of this.survey(d).names.get(pointer ? uri : `${uri}#${fragment}`) ?? []) {
@@ -434,8 +435,10 @@ class Side {
   /** Where the target of a `$ref` may be: the file with that `$id`, the path next to this file, or the path from the top of the repository. */
   private places(path: string, uri: string, ctx: Ctx): string[] {
     const out: (string | undefined)[] = [this.finder.find?.(uri), this.relative(path, ctx)];
-    if (uri.startsWith('repo:///')) out.push(decode(uri.slice('repo:///'.length)));
-    else if (!this.finder.find && isUrl(uri)) out.push(uri);
+    const file = fileOf(uri);
+    if (file !== undefined) out.push(file);
+    // Whoever looks the address up may know it in another form.
+    else if (!this.finder.find && isUrl(uri)) out.push(uri, URL.canParse(path, ctx.base) ? new URL(path, ctx.base).href : path);
     return [...new Set(out.filter((p) => p !== undefined && p !== ''))] as string[];
   }
 
@@ -449,8 +452,8 @@ class Side {
   stamp(ref: string, ctx: Ctx): string {
     const path = ref.replace(/#.*$/s, '');
     if (path === '') return '';
-    const uri = resolveUri(path, ctx.base);
-    return this.finder.stamp?.(uri, this.relative(path, ctx) ?? (uri.startsWith('repo:///') ? decode(uri.slice('repo:///'.length)) : undefined)) ?? '';
+    const uri = urlOf(path, ctx.base);
+    return this.finder.stamp?.(uri, this.relative(path, ctx) ?? fileOf(uri)) ?? '';
   }
 
   resolve(ref: string, ctx: Ctx): Node | undefined {
@@ -458,7 +461,7 @@ class Side {
     let doc = this.docs.get(keyOf(ctx.file));
     let at: Node | undefined = { v: ctx.root, ctx };
     if (path !== '') {
-      const uri = resolveUri(path, ctx.base);
+      const uri = urlOf(path, ctx.base);
       at = doc?.ids.get(uri);
       if (!at) {
         for (const file of this.places(path, uri, ctx)) {
@@ -1266,14 +1269,19 @@ function onlyWhatBreaks(found: Found[], why: string, same: boolean): Found[] {
   return found.map((f) => (['safe', 'warning'].includes(classOf(f)) ? { rule: 'JS900', pointer: f.pointer, message: `${f.message} ${why}` } : f));
 }
 
-/** Every URL a document is known by. `hidden`: those of schemas in it that the tool does not find there by name. */
-export function idsOf(schema: unknown, file: string): { ids: string[]; hidden: string[] } {
+/**
+ * Every URL a document is known by. `hidden`: those of schemas in it that the tool does not find there by name. `top`:
+ * the relative URL that the whole file is named by, as it is written. Some validators take that for its name wherever it is.
+ */
+export function idsOf(schema: unknown, file: string): { ids: string[]; hidden: string[]; top: string[]; crowded: boolean } {
   const side = new Side(schema, file, {});
-  const ids = [...side.rootDoc.ids.keys()].filter((id) => id !== `repo:///${file.split('/').map(encodeURIComponent).join('/')}`);
+  const ids = [...side.rootDoc.ids.keys()].filter((id) => id !== fileUrl(file));
   const legacy = own(schema, 'id');
   return {
-    ids: typeof legacy === 'string' && isUrl(legacy) ? [...ids, resolveUri(legacy, 'repo:///')] : ids,
+    ids: typeof legacy === 'string' && isUrl(legacy) ? [...ids, urlOf(legacy)] : ids,
     hidden: side.hiddenNames(),
+    top: [own(schema, '$id'), legacy].filter((id) => typeof id === 'string' && !isUrl(id) && split(id)[0] !== '') as string[],
+    crowded: side.crowded,
   };
 }
 

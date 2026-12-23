@@ -1110,16 +1110,16 @@ var require_foldFlowLines = __commonJS({
         onFold();
       let res = text.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
-        const fold = folds[i2];
+        const fold2 = folds[i2];
         const end2 = folds[i2 + 1] || text.length;
-        if (fold === 0)
+        if (fold2 === 0)
           res = `
 ${indent}${text.slice(0, end2)}`;
         else {
-          if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text[fold]}\\`;
+          if (mode === FOLD_QUOTED && escapedFolds[fold2])
+            res += `${text[fold2]}\\`;
           res += `
-${indent}${text.slice(fold + 1, end2)}`;
+${indent}${text.slice(fold2 + 1, end2)}`;
         }
       }
       return res;
@@ -4758,8 +4758,8 @@ var require_resolve_flow_scalar = __commonJS({
         if (ch === "\r" && source[i + 1] === "\n")
           continue;
         if (ch === "\n") {
-          const { fold, offset } = foldNewline(source, i);
-          res += fold;
+          const { fold: fold2, offset } = foldNewline(source, i);
+          res += fold2;
           i = offset;
         } else if (ch === "\\") {
           let next = source[++i];
@@ -4799,19 +4799,19 @@ var require_resolve_flow_scalar = __commonJS({
       return res;
     }
     function foldNewline(source, offset) {
-      let fold = "";
+      let fold2 = "";
       let ch = source[offset + 1];
       while (ch === " " || ch === "	" || ch === "\n" || ch === "\r") {
         if (ch === "\r" && source[offset + 2] !== "\n")
           break;
         if (ch === "\n")
-          fold += "\n";
+          fold2 += "\n";
         offset += 1;
         ch = source[offset + 1];
       }
-      if (!fold)
-        fold = " ";
-      return { fold, offset };
+      if (!fold2)
+        fold2 = " ";
+      return { fold: fold2, offset };
     }
     var escapeCodes = {
       "0": "\0",
@@ -7638,9 +7638,47 @@ function globToRegExp(glob) {
   while (depth-- > 0) out += ")";
   return new RegExp(`^${out}$`, "s");
 }
+var isUrl = (s) => /^[a-z][a-z0-9+.-]*:/i.test(s);
+function decode(s) {
+  return s.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+var REPO = "repo:///";
+var fileUrl = (path) => REPO + path.split("/").map(encodeURIComponent).join("/");
+var fileOf = (url) => url.startsWith(REPO) ? decode(url.slice(REPO.length)) : void 0;
+function encoded(url) {
+  return url.replace(new RegExp("\\p{Surrogate}", "gu"), "�").replace(/%[0-9a-f]{2}/gi, (x) => {
+    const c = String.fromCharCode(parseInt(x.slice(1), 16));
+    return /[\w.~-]/.test(c) ? c : x.toUpperCase();
+  }).replace(/[^\w.~:/?#[\]@!$&'()*+,;=%-]/gu, encodeURIComponent);
+}
+function urlOf(ref, base = REPO) {
+  let url;
+  try {
+    url = new URL(ref, base).href.replace(/#.*$/s, "");
+  } catch {
+    const text = encoded(ref.trim().replace(/#.*$/s, ""));
+    return isUrl(text) ? text : `${base}\0${text}`;
+  }
+  url = url.replace(/^([a-z][a-z0-9+.-]*:\/\/(?:[^/?@]*@)?)([^/?]+)/, (_, before, host) => before + host.toLowerCase()).replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?]+)(?=\?|$)/, "$1/");
+  if (url.startsWith(REPO)) {
+    const [path, ...query] = url.slice(REPO.length).split("?");
+    url = [REPO + path.split("/").map((x) => encodeURIComponent(decode(x))).join("/"), ...query].join("?");
+  }
+  return encoded(url);
+}
+function roughUrl(url) {
+  return decode(url.startsWith(REPO) ? url.replace(/\?.*$/s, "") : url).normalize("NFC").toLowerCase().replace(/^(?:https?|repo):(?=\/\/[^/])/, "").replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/[^/?:]+)\.(?=[/?:]|$)/, "$1").replace(/\?$/, "");
+}
 
 // src/links.ts
 var MOST = 1e5;
+var fold = (path) => path.normalize("NFC").toLowerCase();
 var Links = class {
   constructor(tree, content) {
     this.tree = tree;
@@ -7677,7 +7715,7 @@ var Links = class {
     const to = this.walk(path);
     return to && "path" in to ? this.tree.get(to.path) : void 0;
   }
-  /** Changes when a thing that cannot be read changes: a link out of the repository, a submodule, or a file whose name differs in case. */
+  /** Changes when a thing that cannot be read changes: a link out of the repository, a submodule, or a file whose name differs in case or in how an accent is written. */
   mark(path) {
     const to = this.walk(path);
     if (to && "stop" in to) return `${to.stop.path} ${to.stop.oid}`;
@@ -7685,9 +7723,9 @@ var Links = class {
     if (there) return there.oid;
     if (!this.folded) {
       this.folded = /* @__PURE__ */ new Map();
-      for (const p of this.view(() => true).keys()) this.folded.set(p.toLowerCase(), [...this.folded.get(p.toLowerCase()) ?? [], p]);
+      for (const p of this.view(() => true).keys()) this.folded.set(fold(p), [...this.folded.get(fold(p)) ?? [], p]);
     }
-    const alike = [path, ...to ? [to.path] : []].flatMap((p) => this.folded?.get(p.toLowerCase()) ?? []);
+    const alike = [path, ...to ? [to.path] : []].flatMap((p) => this.folded?.get(fold(p)) ?? []);
     return [...new Set(alike)].map((p) => this.file(p)?.oid ?? "").sort().join(" ");
   }
   /** All files, with links replaced by what they lead to. Links that cannot be followed stay links. */
@@ -8795,22 +8833,7 @@ var ATOMS = {
 };
 var ALL_ATOMS = new Set(Object.values(ATOMS).flat());
 var MAX_FOUND = 5e3;
-function resolveUri(ref, base) {
-  try {
-    return new URL(ref, base).href.replace(/#.*$/s, "");
-  } catch {
-    return `${base}\0${ref}`;
-  }
-}
-var isUrl = (s) => /^[a-z][a-z0-9+.-]*:/i.test(s);
 var keyOf = (file) => isUrl(file) ? file : posix3.normalize(file);
-function decode(s) {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
 function* subschemas(v, withDefs) {
   for (const [sub] of located(v, withDefs)) yield sub;
 }
@@ -8852,6 +8875,8 @@ var Side = class {
   unevaluated = false;
   /** Why the tool may not know everything that judges a value, when there is a reason. Then no change is safe. */
   doubt;
+  /** Some object has more names or places than the tool looks at. */
+  crowded = false;
   surveys = /* @__PURE__ */ new Map();
   nr = sides++;
   numbers = /* @__PURE__ */ new Map();
@@ -8891,6 +8916,7 @@ var Side = class {
     if (!all) this.seenIn.set(nr, [context]);
     else if (!all.includes(context)) {
       if (all.length >= MAX_BASES) {
+        this.crowded = true;
         this.doubt ??= `${show(this.fileName(ctx))} has a schema that stands in too many places with different addresses, so the tool cannot say that this is safe.`;
         [context] = all;
       } else all.push(context);
@@ -8905,13 +8931,12 @@ var Side = class {
     if (typeof dialect === "string") next = { ...next, draft: draftOf(dialect) };
     const id = own(v, "$id");
     if (typeof id === "string" && id !== "" && !id.startsWith("#") && !(isLegacy(next.draft) && typeof own(v, "$ref") === "string")) {
-      next = { ...next, base: resolveUri(id, ctx.base), root: v };
+      next = { ...next, base: urlOf(id, ctx.base), root: v };
     }
     return { v, ctx: next };
   }
   fileBase(file) {
-    if (isUrl(file)) return file;
-    return `repo:///${file.split("/").map(encodeURIComponent).join("/")}`;
+    return isUrl(file) ? urlOf(file) : fileUrl(file);
   }
   /** `inherited`: the draft for a file that names none itself. */
   index(schema, file, inherited) {
@@ -8945,7 +8970,7 @@ var Side = class {
   survey(doc) {
     const done = this.surveys.get(doc);
     if (done) return done;
-    const out = { names: /* @__PURE__ */ new Map(), dynamic: /* @__PURE__ */ new Map(), bases: /* @__PURE__ */ new Map(), anywhere: /* @__PURE__ */ new Map() };
+    const out = { names: /* @__PURE__ */ new Map(), rough: /* @__PURE__ */ new Map(), dynamic: /* @__PURE__ */ new Map(), bases: /* @__PURE__ */ new Map(), anywhere: /* @__PURE__ */ new Map() };
     this.surveys.set(doc, out);
     const put = (into, key, x) => void (into.get(key)?.push(x) ?? into.set(key, [x]));
     const stack = [{ v: doc.root.v, ctx: doc.root.ctx, bases: [this.fileBase(doc.root.ctx.file)] }];
@@ -8960,12 +8985,13 @@ var Side = class {
       const at = this.place(n);
       const known = doc.known.has(at);
       const ids = [own(v, "$id"), isModern(n.ctx.draft) ? void 0 : own(v, "id")].filter((x) => typeof x === "string").map(split);
-      const moved = ids.flatMap(([path]) => path === "" ? [] : from.map((b) => resolveUri(path, b)));
+      const moved = ids.flatMap(([path]) => path === "" ? [] : from.map((b) => urlOf(path, b)));
       const sure = known && isModern(n.ctx.draft) && !(isLegacy(n.ctx.draft) && typeof own(v, "$ref") === "string");
       const seen = out.bases.get(at);
       const bases = moved.length === 0 && !seen ? from : [.../* @__PURE__ */ new Set([...seen ?? [], ...sure && moved.length > 0 ? [] : from, ...moved])];
       if (seen && bases.length === seen.length) continue;
       if (bases.length > MAX_BASES) {
+        this.crowded = true;
         this.doubt ??= `${show(this.fileName(n.ctx))} has too many schemas with a name inside each other, so the tool cannot say that this is safe.`;
         continue;
       }
@@ -8975,8 +9001,9 @@ var Side = class {
         const key = fragment === "" ? uri : `${uri}#${fragment}`;
         const found = (fragment === "" ? doc.ids : doc.anchors).get(key);
         put(out.names, key, { node: n, hidden: !found || this.place(found) !== at });
+        put(out.rough, roughUrl(uri), n);
       };
-      for (const [path, fragment] of ids) for (const b of from) if (path !== "" || fragment !== "") name(path === "" ? b : resolveUri(path, b), fragment);
+      for (const [path, fragment] of ids) for (const b of from) if (path !== "" || fragment !== "") name(path === "" ? b : urlOf(path, b), fragment);
       for (const k of ["$anchor", "$dynamicAnchor"]) if (typeof v[k] === "string" && Object.hasOwn(v, k)) for (const b of bases) name(b, v[k]);
       if (typeof own(v, "$dynamicAnchor") === "string") put(out.dynamic, v.$dynamicAnchor, n);
       if (own(v, "$recursiveAnchor") === true) put(out.dynamic, "", n);
@@ -9044,14 +9071,22 @@ var Side = class {
     const target = to && this.place(to);
     const others = /* @__PURE__ */ new Set();
     const doc = this.docs.get(keyOf(n.ctx.file));
+    const lost = !to && path !== "" && this.resolve(path, n.ctx) === void 0;
     const { bases, anywhere } = this.survey(doc);
     for (const base of bases.get(this.place(n)) ?? anywhere.get(n.v) ?? [n.ctx.base]) {
-      const uri = path === "" ? base : resolveUri(path, base);
+      const uri = path === "" ? base : urlOf(path, base);
       const at = [];
       if (path !== "") {
-        const file = this.finder.find?.(uri) ?? (uri.startsWith("repo:///") ? decode(uri.slice("repo:///".length)) : void 0);
+        const file = this.finder.find?.(uri) ?? fileOf(uri);
         const other = file === void 0 || this.docs.get(keyOf(n.ctx.file))?.ids.has(uri) ? void 0 : this.load(file, n.ctx.file);
         if (other) at.push(other.ids.get(uri) ?? other.root);
+        if (lost) {
+          for (const maybe of this.finder.maybe?.(path, uri, this.relative(path, n.ctx)) ?? []) {
+            const doc2 = this.load(maybe, n.ctx.file);
+            if (doc2) others.add(doc2.root);
+          }
+          for (const d of this.files) for (const x of this.survey(d).rough.get(roughUrl(uri)) ?? []) others.add(x);
+        }
       }
       const pointer = fragment === "" || fragment.startsWith("/");
       for (const d of this.files) for (const x of this.survey(d).names.get(pointer ? uri : `${uri}#${fragment}`) ?? []) {
@@ -9084,8 +9119,9 @@ var Side = class {
   /** Where the target of a `$ref` may be: the file with that `$id`, the path next to this file, or the path from the top of the repository. */
   places(path, uri, ctx) {
     const out = [this.finder.find?.(uri), this.relative(path, ctx)];
-    if (uri.startsWith("repo:///")) out.push(decode(uri.slice("repo:///".length)));
-    else if (!this.finder.find && isUrl(uri)) out.push(uri);
+    const file = fileOf(uri);
+    if (file !== void 0) out.push(file);
+    else if (!this.finder.find && isUrl(uri)) out.push(uri, URL.canParse(path, ctx.base) ? new URL(path, ctx.base).href : path);
     return [...new Set(out.filter((p) => p !== void 0 && p !== ""))];
   }
   relative(path, ctx) {
@@ -9097,15 +9133,15 @@ var Side = class {
   stamp(ref, ctx) {
     const path = ref.replace(/#.*$/s, "");
     if (path === "") return "";
-    const uri = resolveUri(path, ctx.base);
-    return this.finder.stamp?.(uri, this.relative(path, ctx) ?? (uri.startsWith("repo:///") ? decode(uri.slice("repo:///".length)) : void 0)) ?? "";
+    const uri = urlOf(path, ctx.base);
+    return this.finder.stamp?.(uri, this.relative(path, ctx) ?? fileOf(uri)) ?? "";
   }
   resolve(ref, ctx) {
     const [path, fragment] = split(ref);
     let doc = this.docs.get(keyOf(ctx.file));
     let at = { v: ctx.root, ctx };
     if (path !== "") {
-      const uri = resolveUri(path, ctx.base);
+      const uri = urlOf(path, ctx.base);
       at = doc?.ids.get(uri);
       if (!at) {
         for (const file of this.places(path, uri, ctx)) {
@@ -9810,11 +9846,13 @@ function onlyWhatBreaks(found, why, same) {
 }
 function idsOf(schema, file) {
   const side = new Side(schema, file, {});
-  const ids = [...side.rootDoc.ids.keys()].filter((id) => id !== `repo:///${file.split("/").map(encodeURIComponent).join("/")}`);
+  const ids = [...side.rootDoc.ids.keys()].filter((id) => id !== fileUrl(file));
   const legacy = own(schema, "id");
   return {
-    ids: typeof legacy === "string" && isUrl(legacy) ? [...ids, resolveUri(legacy, "repo:///")] : ids,
-    hidden: side.hiddenNames()
+    ids: typeof legacy === "string" && isUrl(legacy) ? [...ids, urlOf(legacy)] : ids,
+    hidden: side.hiddenNames(),
+    top: [own(schema, "$id"), legacy].filter((id) => typeof id === "string" && !isUrl(id) && split(id)[0] !== ""),
+    crowded: side.crowded
   };
 }
 function diffSchemas(oldSchema, newSchema, opts = {}) {
@@ -9883,6 +9921,10 @@ function parseTarget(text, path) {
     return { ok: false, reason: "not valid YAML" };
   }
 }
+function shown(paths) {
+  const first = paths.filter((p) => !inSkippedDir(p));
+  return first.length > 0 ? first : paths;
+}
 var Targets = class {
   /**
    * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
@@ -9900,6 +9942,12 @@ var Targets = class {
   ids;
   /** For a name that no file is known by: the files that have it somewhere else. */
   hidden = /* @__PURE__ */ new Map();
+  /** By roughUrl: the files that have it, as a name or as their path. */
+  rough = /* @__PURE__ */ new Map();
+  /** The same for a relative `$id` of a whole file, as it is written. */
+  written = /* @__PURE__ */ new Map();
+  /** Files with more names than the tool looks at. */
+  crowded = [];
   used = /* @__PURE__ */ new Set();
   get(path) {
     if (!this.parsed.has(path)) {
@@ -9914,20 +9962,28 @@ var Targets = class {
     this.used.add(path);
     return p.value;
   };
-  claims(uri) {
-    if (!this.ids) {
-      this.ids = /* @__PURE__ */ new Map();
-      for (const path of this.list()) {
-        if (!/\bid["']?\s*:/.test(this.read(path) ?? "")) continue;
-        const p = this.get(path);
-        if (!p?.ok) continue;
-        const { ids, hidden } = idsOf(p.value, path);
-        for (const [into, names2] of [[this.ids, ids], [this.hidden, hidden]]) for (const id of new Set(names2)) into.set(id, [...into.get(id) ?? [], path]);
-      }
+  index() {
+    if (this.ids) return this.ids;
+    this.ids = /* @__PURE__ */ new Map();
+    const put = (into, names2, path) => {
+      for (const name of new Set(names2)) into.set(name, [...into.get(name) ?? [], path]);
+    };
+    for (const path of this.list()) {
+      put(this.rough, [roughUrl(fileUrl(path))], path);
+      if (!/\bid["']?\s*:/.test(this.read(path) ?? "")) continue;
+      const p = this.get(path);
+      if (!p?.ok) continue;
+      const { ids, hidden, top, crowded } = idsOf(p.value, path);
+      put(this.ids, ids, path);
+      put(this.hidden, hidden, path);
+      put(this.rough, [...ids, ...hidden].map(roughUrl), path);
+      put(this.written, top.map((id) => roughUrl(urlOf(id))), path);
+      if (crowded) this.crowded.push(path);
     }
-    const all = this.ids.get(uri) ?? this.hidden.get(uri) ?? [];
-    const first = all.filter((p) => !inSkippedDir(p));
-    return first.length > 0 ? first : all;
+    return this.ids;
+  }
+  claims(uri) {
+    return shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
   }
   contents(paths) {
     return [...new Set(paths.map((p) => this.read(p) ?? ""))].sort();
@@ -9935,6 +9991,12 @@ var Targets = class {
   find = (uri) => {
     const paths = this.claims(uri);
     return this.contents(paths).length === 1 ? paths[0] : void 0;
+  };
+  maybe = (ref, uri, path) => {
+    this.index();
+    const rough = [uri, ...path === void 0 ? [] : [fileUrl(path)]].flatMap((u) => this.rough.get(roughUrl(u)) ?? []);
+    const written = isUrl(ref) ? [] : this.written.get(roughUrl(urlOf(ref))) ?? [];
+    return [.../* @__PURE__ */ new Set([...shown([...rough, ...written]), ...this.crowded])];
   };
   stamp = (uri, path) => {
     const paths = this.claims(uri);
@@ -10231,7 +10293,7 @@ function toMarkdown(r, limit = COMMENT_LIMIT) {
   const head = ["### schema-breakcheck", "", headline(r)];
   let room = limit - [...head, ...tail].join("\n").length - 500;
   const body = [];
-  let shown = 0;
+  let shown2 = 0;
   for (const cls of CLASS_ORDER) {
     const lines2 = [];
     for (const c of r.changes.filter((x) => x.class === cls)) {
@@ -10243,13 +10305,13 @@ function toMarkdown(r, limit = COMMENT_LIMIT) {
       room -= l.length + 1;
       lines2.push(l);
     }
-    shown += lines2.length;
+    shown2 += lines2.length;
     if (lines2.length === 0) continue;
     if (cls === "safe") body.push("", "<details><summary>safe</summary>", "", ...lines2, "", "</details>");
     else body.push("", `**${cls}**`, "", ...lines2);
   }
-  if (shown < r.changes.length) {
-    body.push("", `...and ${r.changes.length - shown} more (${r.changes.length} changes in all). The most serious ones are listed first. Run schema-breakcheck check to see all of them.`);
+  if (shown2 < r.changes.length) {
+    body.push("", `...and ${r.changes.length - shown2} more (${r.changes.length} changes in all). The most serious ones are listed first. Run schema-breakcheck check to see all of them.`);
   }
   return `${[...head, ...body, ...tail].join("\n")}
 `;

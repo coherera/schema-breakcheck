@@ -37,6 +37,12 @@ export declare class Targets implements Finder {
     private ids;
     /** For a name that no file is known by: the files that have it somewhere else. */
     private hidden;
+    /** By roughUrl: the files that have it, as a name or as their path. */
+    private rough;
+    /** The same for a relative `$id` of a whole file, as it is written. */
+    private written;
+    /** Files with more names than the tool looks at. */
+    private crowded;
     private used;
     /**
      * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
@@ -45,9 +51,11 @@ export declare class Targets implements Finder {
     constructor(read: (path: string) => string | undefined, list: () => string[], mark?: (path: string) => string);
     private get;
     resolve: (path: string) => unknown;
+    private index;
     private claims;
     private contents;
     find: (uri: string) => string | undefined;
+    maybe: (ref: string, uri: string, path: string | undefined) => string[];
     stamp: (uri: string, path: string | undefined) => string;
     /** Numbers JavaScript would round, in the files read since the last call. */
     takeBigNumbers(): string[];

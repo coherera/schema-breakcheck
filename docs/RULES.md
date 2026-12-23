@@ -65,7 +65,7 @@ Draft 6 is read like draft 7. In the drafts before 6 a schema can be named by `i
 | JS021 | schema file moved, as git's rename detection sees it. Its content is compared with the new place as well | warning |
 | JS900 | any other change inside `allOf`, `anyOf` or `oneOf` (the order of the branches means nothing); a keyword such as `type`, `properties` or `items` that moved from a schema into one of them, or out of it; any change inside `not`, `if`/`then`/`else`, `propertyNames`, `contains`, `prefixItems`, `dependent*`, `unevaluated*`, or in a keyword not listed here. See also the list below | unknown |
 | JS903 | `exclusiveMinimum` or `exclusiveMaximum` written as a boolean (draft 4), when it or its limit changed | unknown |
-| JS901 | a `$ref` that cannot be resolved inside the repository, when its text changed or only one revision can resolve it; a `$ref` to something in the repository that changed and cannot be read, or whose `$id` several different files have; a `$ref` that matches a file only when case is ignored, when that file changed | unknown |
+| JS901 | a `$ref` that cannot be resolved inside the repository, when its text changed or only one revision can resolve it; a `$ref` to something in the repository that changed and cannot be read, or whose `$id` several different files have; a `$ref` that matches the name of a file only when case, or the way an accent is written, is ignored, when that file changed | unknown |
 | JS902 | a file that cannot be parsed, or a symbolic link that changed and cannot be followed inside the repository | unknown |
 
 **JS900 is also reported when**
@@ -138,7 +138,7 @@ Three tests have [ajv](https://ajv.js.org) as the judge: when it accepts data un
 
 The same rules apply inside `properties`, `items` and a schema-valued `additionalProperties`. Moving an identical schema behind a `$ref` is safe.
 
-**`$ref`.** Every `$ref` whose target is in the repository is resolved, each in its own revision, so a change in a shared definition is reported where it is used. The target may be JSON or YAML, may lie outside the globs, and may be named by a relative path, a path from the top of the repository, or a URL that equals the `$id` of a file. Files searched for an `$id` are `.json`, `.yml`, `.yaml`, `.jsonschema` and `.schema` files up to 20 MB, files that match the schema globs, and files without a dot in their name up to 1 MB (JSON only, and only when the repository has at most 2000 of them). An `$id` in any other file is not found, and a reference to it counts as external. The top of a file can also be found by its `id`. A reference to anything outside the repository is not fetched. While its text stays the same, nothing is reported about it, and **its content is not checked**. A property that is added to an object which such a reference also applies to is `unknown`. A schema outside the repository that refers to one of yours is not seen: it may say something about an added property too.
+**`$ref`.** Every `$ref` whose target is in the repository is resolved, each in its own revision, so a change in a shared definition is reported where it is used. The target may be JSON or YAML, may lie outside the globs, and may be named by a relative path, a path from the top of the repository, or a URL that is the same as the `$id` of a file: see [When two addresses are the same](#when-two-addresses-are-the-same). Files searched for an `$id` are `.json`, `.yml`, `.yaml`, `.jsonschema` and `.schema` files up to 20 MB, files that match the schema globs, and files without a dot in their name up to 1 MB (JSON only, and only when the repository has at most 2000 of them). An `$id` in any other file is not found, and a reference to it counts as external. The top of a file can also be found by its `id`. A reference to anything outside the repository is not fetched. While its text stays the same, nothing is reported about it, and **its content is not checked**. A property that is added to an object which such a reference also applies to is `unknown`. A schema outside the repository that refers to one of yours is not seen: it may say something about an added property too.
 
 **The same text in two places.** A YAML alias puts one schema in several places. What it means depends on the place: the file, the base URL that the `$id`s around it make, the schema that `#/...` starts from, and the draft. The tool compares it once for each place where one of these differs, and never takes the answer of one for another. Where all of them are the same, the text means the same, and one answer serves for all. When one schema stands in more than 32 places with different meanings, as in aliases that go round in a circle, every change that does not break is `unknown`. Keywords beside a `$ref` belong to the schema that they are written in: `#/...` in them starts there.
 
@@ -151,11 +151,26 @@ The tool finds a schema by a JSON pointer, by the path or the URL of its file, a
 - the reference is a name such as `#item`, or a pointer, and nothing in the file has it. The file does not have to be the one with the reference: `b.json#item` leads into `b.json`
 - the name stands inside an annotation such as `x-taplo`, `default` or `readOnly`, or in a keyword the tool does not analyse. Validators do not agree on whether such a name counts
 - the name is an `id`, in a draft before 6 or where no known draft is named
-- two places have the name, or two files that were read have it and differ there
+- two places have the name, or two files that were read have it and differ there, or a reference is a URL that several different files have as their `$id`
+- the reference leads to nothing, and something in the repository has an address that may be the same: see [below](#when-two-addresses-are-the-same)
 - an `$id` beside a `$ref`, inside an annotation, or an `id`, may change which file a relative reference means, or the file next to the schema and the one that the `$id` leads to are two different ones
 - a `$dynamicRef` or `$recursiveRef` can end at an anchor in a part that nothing else refers to
 
 Names are looked for in the files that are read, and in the files that are searched for an `$id` (see above). In those, an `id` that is not at the top counts only when the file names a known draft, or has `properties`, `definitions` or `$defs` at the top, because other data has an `id` too. A reference that has its target in none of these files leaves the repository, and is treated as described under `$ref`.
+
+### When two addresses are the same
+
+References, `$id`s and the paths of files are compared as addresses and not as text. Each is first resolved against the base URL of its place and written in one normal form, as [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#section-6.2) describes it.
+
+| Two addresses | Example | The tool |
+|---|---|---|
+| are the same when they differ only in: letters, digits and `-._~` that are percent-encoded, or other characters that have to be and are not; the case of the digits after `%`; `.` and `..` in the path; the case of the scheme and the host; the default port of the scheme; no path instead of `/`; an empty fragment | `https://ex.com/%7Eu/b.json` and `HTTPS://EX.com:443/x/../~u/b.json` | follows the reference |
+| may be the same when they differ only in: upper and lower case anywhere else; any other character that is percent-encoded in one of them, such as `@` or `/`; `http`, `https` or no scheme before the host; an empty query; a dot after the host; the way an accent is written | `http://ex.com/B.json` and `https://ex.com/b.json` | every change that does not break is `unknown`, in all files read together with this one |
+| may be the same: a relative reference that leads to no file, and the relative `$id` at the top of a file in another folder, when both are written the same. Some validators take such an `$id` for the whole name | `b.json` in `x/` and `"$id": "b.json"` in `y/` | the same |
+| may be the same: a reference to nothing, and any name in a file in which one schema has more than 32 addresses | | the same |
+| are two addresses in every other case | `https://ex.com/b?v=1` and `https://ex.com/b?v=2` | treats the reference as one that leaves the repository |
+
+In the path of a file no character has a meaning of its own, so `b%40c.json` is `b@c.json`, and a query after it may be meant for that file. The second to fourth rows count only for a reference that leads to nothing by the first. A text that is no valid URL is compared as it is written, after the same changes to its percent-encoding.
 
 **What is not seen.** A schema file is read as JSON. One that is written in YAML and that you name with `--schemas` is listed as skipped, or is JS902 when its own text changed. When its text did not change but the target of a `$ref` in it did, nothing is reported apart from the line that it was skipped. YAML is read only as the target of a `$ref` in a JSON schema.
 

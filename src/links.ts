@@ -4,6 +4,9 @@ import { inSkippedDir } from './util.js';
 
 const MOST = 100_000;
 
+/** File systems do not agree on whether names that differ only in this are the same. */
+const fold = (path: string): string => path.normalize('NFC').toLowerCase();
+
 /** A file as it is seen at a path, with symbolic links followed. */
 export interface Seen extends Entry {
   /** Where the content is, when a link led there. */
@@ -53,7 +56,7 @@ export class Links {
     return to && 'path' in to ? this.tree.get(to.path) : undefined;
   }
 
-  /** Changes when a thing that cannot be read changes: a link out of the repository, a submodule, or a file whose name differs in case. */
+  /** Changes when a thing that cannot be read changes: a link out of the repository, a submodule, or a file whose name differs in case or in how an accent is written. */
   mark(path: string): string {
     const to = this.walk(path);
     if (to && 'stop' in to) return `${to.stop.path} ${to.stop.oid}`;
@@ -61,9 +64,9 @@ export class Links {
     if (there) return there.oid;
     if (!this.folded) {
       this.folded = new Map();
-      for (const p of this.view(() => true).keys()) this.folded.set(p.toLowerCase(), [...(this.folded.get(p.toLowerCase()) ?? []), p]);
+      for (const p of this.view(() => true).keys()) this.folded.set(fold(p), [...(this.folded.get(fold(p)) ?? []), p]);
     }
-    const alike = [path, ...(to ? [to.path] : [])].flatMap((p) => this.folded?.get(p.toLowerCase()) ?? []);
+    const alike = [path, ...(to ? [to.path] : [])].flatMap((p) => this.folded?.get(fold(p)) ?? []);
     return [...new Set(alike)].map((p) => this.file(p)?.oid ?? '').sort().join(' ');
   }
 

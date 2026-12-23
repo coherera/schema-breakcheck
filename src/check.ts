@@ -6,7 +6,7 @@ import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './db
 import { Git, UserError, type Entry } from './git.js';
 import { diffSchemas, idsOf, type Finder, type SchemaDiffOptions } from './json-schema.js';
 import { change, CLASS_ORDER, summarize, type Change, type Summary } from './types.js';
-import { globToRegExp, inSkippedDir, own } from './util.js';
+import { fileUrl, globToRegExp, inSkippedDir, isUrl, own, roughUrl, urlOf } from './util.js';
 
 export interface Report extends Summary {
   /** The most serious class, or `no-files` when there was nothing to check. */
@@ -64,12 +64,24 @@ function parseTarget(text: string, path: string): Parsed {
   }
 }
 
+/** Files in a folder that the tool skips count only when there is no other. */
+function shown(paths: string[]): string[] {
+  const first = paths.filter((p) => !inSkippedDir(p));
+  return first.length > 0 ? first : paths;
+}
+
 /** Reads `$ref` targets of one revision, and remembers the numbers in them that need an exact comparison. */
 export class Targets implements Finder {
   private parsed = new Map<string, Parsed | undefined>();
   private ids: Map<string, string[]> | undefined;
   /** For a name that no file is known by: the files that have it somewhere else. */
   private hidden = new Map<string, string[]>();
+  /** By roughUrl: the files that have it, as a name or as their path. */
+  private rough = new Map<string, string[]>();
+  /** The same for a relative `$id` of a whole file, as it is written. */
+  private written = new Map<string, string[]>();
+  /** Files with more names than the tool looks at. */
+  private crowded: string[] = [];
   private used = new Set<string>();
 
   /**
@@ -97,20 +109,29 @@ export class Targets implements Finder {
     return p.value;
   };
 
-  private claims(uri: string): string[] {
-    if (!this.ids) {
-      this.ids = new Map();
-      for (const path of this.list()) {
-        if (!/\bid["']?\s*:/.test(this.read(path) ?? '')) continue;
-        const p = this.get(path);
-        if (!p?.ok) continue;
-        const { ids, hidden } = idsOf(p.value, path);
-        for (const [into, names] of [[this.ids, ids], [this.hidden, hidden]] as const) for (const id of new Set(names)) into.set(id, [...(into.get(id) ?? []), path]);
-      }
+  private index(): Map<string, string[]> {
+    if (this.ids) return this.ids;
+    this.ids = new Map();
+    const put = (into: Map<string, string[]>, names: string[], path: string): void => {
+      for (const name of new Set(names)) into.set(name, [...(into.get(name) ?? []), path]);
+    };
+    for (const path of this.list()) {
+      put(this.rough, [roughUrl(fileUrl(path))], path);
+      if (!/\bid["']?\s*:/.test(this.read(path) ?? '')) continue;
+      const p = this.get(path);
+      if (!p?.ok) continue;
+      const { ids, hidden, top, crowded } = idsOf(p.value, path);
+      put(this.ids, ids, path);
+      put(this.hidden, hidden, path);
+      put(this.rough, [...ids, ...hidden].map(roughUrl), path);
+      put(this.written, top.map((id) => roughUrl(urlOf(id))), path);
+      if (crowded) this.crowded.push(path);
     }
-    const all = this.ids.get(uri) ?? this.hidden.get(uri) ?? [];
-    const first = all.filter((p) => !inSkippedDir(p));
-    return first.length > 0 ? first : all;
+    return this.ids;
+  }
+
+  private claims(uri: string): string[] {
+    return shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
   }
 
   private contents(paths: string[]): string[] {
@@ -120,6 +141,13 @@ export class Targets implements Finder {
   find = (uri: string): string | undefined => {
     const paths = this.claims(uri);
     return this.contents(paths).length === 1 ? paths[0] : undefined;
+  };
+
+  maybe = (ref: string, uri: string, path: string | undefined): string[] => {
+    this.index();
+    const rough = [uri, ...(path === undefined ? [] : [fileUrl(path)])].flatMap((u) => this.rough.get(roughUrl(u)) ?? []);
+    const written = isUrl(ref) ? [] : (this.written.get(roughUrl(urlOf(ref))) ?? []);
+    return [...new Set([...shown([...rough, ...written]), ...this.crowded])];
   };
 
   stamp = (uri: string, path: string | undefined): string => {

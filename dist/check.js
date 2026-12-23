@@ -6,7 +6,7 @@ import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './db
 import { Git, UserError } from './git.js';
 import { diffSchemas, idsOf } from './json-schema.js';
 import { change, CLASS_ORDER, summarize } from './types.js';
-import { globToRegExp, inSkippedDir, own } from './util.js';
+import { fileUrl, globToRegExp, inSkippedDir, isUrl, own, roughUrl, urlOf } from './util.js';
 const MAX_JSON = 20 * 1024 * 1024;
 export function parseJson(text) {
     try {
@@ -45,6 +45,11 @@ function parseTarget(text, path) {
         return { ok: false, reason: 'not valid YAML' };
     }
 }
+/** Files in a folder that the tool skips count only when there is no other. */
+function shown(paths) {
+    const first = paths.filter((p) => !inSkippedDir(p));
+    return first.length > 0 ? first : paths;
+}
 /** Reads `$ref` targets of one revision, and remembers the numbers in them that need an exact comparison. */
 export class Targets {
     read;
@@ -54,6 +59,12 @@ export class Targets {
     ids;
     /** For a name that no file is known by: the files that have it somewhere else. */
     hidden = new Map();
+    /** By roughUrl: the files that have it, as a name or as their path. */
+    rough = new Map();
+    /** The same for a relative `$id` of a whole file, as it is written. */
+    written = new Map();
+    /** Files with more names than the tool looks at. */
+    crowded = [];
     used = new Set();
     /**
      * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
@@ -78,24 +89,33 @@ export class Targets {
         this.used.add(path);
         return p.value;
     };
-    claims(uri) {
-        if (!this.ids) {
-            this.ids = new Map();
-            for (const path of this.list()) {
-                if (!/\bid["']?\s*:/.test(this.read(path) ?? ''))
-                    continue;
-                const p = this.get(path);
-                if (!p?.ok)
-                    continue;
-                const { ids, hidden } = idsOf(p.value, path);
-                for (const [into, names] of [[this.ids, ids], [this.hidden, hidden]])
-                    for (const id of new Set(names))
-                        into.set(id, [...(into.get(id) ?? []), path]);
-            }
+    index() {
+        if (this.ids)
+            return this.ids;
+        this.ids = new Map();
+        const put = (into, names, path) => {
+            for (const name of new Set(names))
+                into.set(name, [...(into.get(name) ?? []), path]);
+        };
+        for (const path of this.list()) {
+            put(this.rough, [roughUrl(fileUrl(path))], path);
+            if (!/\bid["']?\s*:/.test(this.read(path) ?? ''))
+                continue;
+            const p = this.get(path);
+            if (!p?.ok)
+                continue;
+            const { ids, hidden, top, crowded } = idsOf(p.value, path);
+            put(this.ids, ids, path);
+            put(this.hidden, hidden, path);
+            put(this.rough, [...ids, ...hidden].map(roughUrl), path);
+            put(this.written, top.map((id) => roughUrl(urlOf(id))), path);
+            if (crowded)
+                this.crowded.push(path);
         }
-        const all = this.ids.get(uri) ?? this.hidden.get(uri) ?? [];
-        const first = all.filter((p) => !inSkippedDir(p));
-        return first.length > 0 ? first : all;
+        return this.ids;
+    }
+    claims(uri) {
+        return shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
     }
     contents(paths) {
         return [...new Set(paths.map((p) => this.read(p) ?? ''))].sort();
@@ -103,6 +123,12 @@ export class Targets {
     find = (uri) => {
         const paths = this.claims(uri);
         return this.contents(paths).length === 1 ? paths[0] : undefined;
+    };
+    maybe = (ref, uri, path) => {
+        this.index();
+        const rough = [uri, ...(path === undefined ? [] : [fileUrl(path)])].flatMap((u) => this.rough.get(roughUrl(u)) ?? []);
+        const written = isUrl(ref) ? [] : (this.written.get(roughUrl(urlOf(ref))) ?? []);
+        return [...new Set([...shown([...rough, ...written]), ...this.crowded])];
     };
     stamp = (uri, path) => {
         const paths = this.claims(uri);
