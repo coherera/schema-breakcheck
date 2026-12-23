@@ -8338,6 +8338,7 @@ var ANNOTATIONS = /* @__PURE__ */ new Set(["title", "description", "examples", "
 var isAnnotation = (k) => ANNOTATIONS.has(k) || k.startsWith("x-") && !k.startsWith("x-kubernetes-");
 var COMBINATORS = ["allOf", "anyOf", "oneOf"];
 var IN_PLACE = [...COMBINATORS, "if", "then", "else", "dependentSchemas", "dependencies"];
+var SAME_VALUE = [...IN_PLACE, "not"];
 var IDENTITY = /* @__PURE__ */ new Set(["$schema", "$id", "id", "$anchor", "$dynamicAnchor", "$recursiveAnchor", "$vocabulary"]);
 var DEFS = ["$defs", "definitions"];
 var SCHEMA_MAPS = /* @__PURE__ */ new Set(["properties", "patternProperties", "dependentSchemas", "dependencies", ...DEFS]);
@@ -8548,14 +8549,21 @@ function mergeable(target, siblings) {
   return !GROUPS.some((g) => names2.some((k) => g.includes(k)) && g.some((k) => target.has(k)));
 }
 var siblingCache = /* @__PURE__ */ new WeakMap();
+var besideRef = /* @__PURE__ */ new WeakSet();
 function siblingNode(node) {
   const v = node.v;
   let rest = siblingCache.get(v);
   if (!rest) {
     rest = Object.fromEntries(Object.entries(v).filter(([k]) => k !== "$ref" && !DEFS.includes(k)));
     siblingCache.set(v, rest);
+    besideRef.add(rest);
   }
   return { v: rest, ctx: node.ctx };
+}
+function standsAlone(node) {
+  const n = node.ctx.side.enter(node.v, node.ctx);
+  const e = expand(n);
+  return !n.ctx.legacy && e.kind === "schema" && !(isObj(n.v) && besideRef.has(n.v)) && ![...IN_PLACE, ...DYNAMIC].some((k) => e.kw.has(k));
 }
 var Differ = class {
   ids = /* @__PURE__ */ new Map();
@@ -8608,7 +8616,7 @@ var Differ = class {
     }
     if (a.kind === "unresolved" || b.kind === "unresolved") {
       if (a.kind === "unresolved" && b.kind === "unresolved") {
-        const out2 = this.keywords(a.kw, b.kw);
+        const out2 = this.keywords(a.kw, b.kw, false);
         if (a.ref !== b.ref) out2.unshift({ rule: "JS901", pointer: "/$ref", message: `$ref changed from ${show(a.ref)} to ${show(b.ref)}; neither can be resolved inside the repository.` });
         else if (a.stamp !== b.stamp) out2.unshift({ rule: "JS901", pointer: "/$ref", message: `$ref ${show(a.ref)} points to something in the repository that changed. The tool cannot use it: it cannot be read, its name differs in upper and lower case, or several files have this $id.` });
         return this.declaredElsewhere(o, out2);
@@ -8620,7 +8628,7 @@ var Differ = class {
       if (a.kind === b.kind) return [];
       return b.kind === "false" ? [{ rule: "JS005", pointer: "", message: "The schema is now `false`: no value is allowed here." }] : [{ rule: "JS006", pointer: "", message: "The schema was `false` (no value allowed) and now allows values." }];
     }
-    const out = this.keywords(a.kw, b.kw);
+    const out = this.keywords(a.kw, b.kw, standsAlone(o));
     if (!this.equals({ v: a.ignored ?? {}, ctx: a.ctx }, { v: b.ignored ?? {}, ctx: b.ctx })) {
       out.push({ rule: "JS900", pointer: "", message: "Keywords next to a $ref changed. Draft 7 says to ignore them, but some validators apply them." });
     }
@@ -8629,16 +8637,18 @@ var Differ = class {
   /**
    * An added optional property is safe because data rarely carries undeclared names. When another schema that judges
    * the same object (a parent, an allOf branch, a $ref next to it) already declares or requires the name, that reason is gone.
+   * The same goes for a keyword that says which undeclared names there may be, or what they hold, unless `keywords` compared it.
    */
   declaredElsewhere(old, found) {
     const added = found.filter((f) => (f.inner ?? f.rule) === "JS002");
     if (added.length === 0) return found;
-    const parts = closure([old]);
-    if (parts.length < 2 && !parts.some((p) => DEPENDENT.some((k) => p.kw.has(k)))) return found;
+    const parts = closure([old], SAME_VALUE);
+    if (parts.length < 2 && !parts.some((p) => OVERLAPPING.some((k) => p.kw.has(k)))) return found;
     const out = [...found];
     for (const f of added) {
-      if (found.some((x) => x.pointer === f.pointer && classOf(x) === "unknown") || !isDeclared(old, f.pointer)) continue;
-      out.push({ rule: "JS900", pointer: f.pointer, message: "Another part of the schema that applies to the same object already declares or requires the added property, so data that was valid may now be rejected." });
+      if (found.some((x) => x.pointer === f.pointer && classOf(x) === "unknown")) continue;
+      const why = expected(old, f.pointer);
+      if (why) out.push({ rule: "JS900", pointer: f.pointer, message: `${why}, so data that was valid may now be rejected.` });
     }
     return out;
   }
@@ -8716,7 +8726,8 @@ var Differ = class {
     }
     return [na, nb];
   }
-  keywords(allA, allB) {
+  /** `alone`: see standsAlone, for the old schema. */
+  keywords(allA, allB, alone) {
     const out = [];
     const add = (rule, pointer, message) => void out.push({ rule, pointer, message });
     const nest = (at, found) => {
@@ -8820,15 +8831,19 @@ var Differ = class {
       for (const name of ra) if (!rb.has(name)) add("JS004", "/required", `${show(name)} is no longer required.`);
     }
     take("additionalProperties");
-    const pa = openness(a.get("additionalProperties"));
+    const rest = a.get("additionalProperties") ?? (alone ? a.get("unevaluatedProperties") : void 0);
+    const covered = openness(rest);
+    const takesOver = b.has("additionalProperties") && !a.has("additionalProperties") && openness(a.get("unevaluatedProperties")) !== "open";
+    const before = takesOver ? rest : a.get("additionalProperties");
+    const pa = openness(before);
     const pb = openness(b.get("additionalProperties"));
-    if (pa === "bad" || pb === "bad") odd("additionalProperties");
+    if (pa === "bad" || pb === "bad" || takesOver && !alone) odd("additionalProperties");
     else if (pa !== pb) {
       const tighter = pb === "closed" || pa === "open";
       const says = { open: "any extra property", schema: "extra properties that match a schema", closed: "no extra properties" };
       add(tighter ? "JS014" : "JS015", "/additionalProperties", `additionalProperties went from allowing ${says[pa]} to allowing ${says[pb]}.`);
     } else if (pa !== "closed") {
-      nest("/additionalProperties", this.diff(a.get("additionalProperties") ?? ANY, b.get("additionalProperties") ?? ANY));
+      nest("/additionalProperties", this.diff(before ?? ANY, b.get("additionalProperties") ?? ANY));
     }
     if (a.has("additionalProperties") && !b.has("additionalProperties") && pa !== "closed") uncovered("/additionalProperties", "additionalProperties");
     take("patternProperties");
@@ -8849,7 +8864,7 @@ var Differ = class {
       for (const pattern of Object.keys(later)) {
         if (patterns.some(([p]) => p === pattern)) continue;
         const declared = isObj(val(a, "properties")) ? Object.keys(val(a, "properties")) : [];
-        const fresh = pa === "closed" && declared.every((name) => matches(pattern, name) === false) && patterns.every(([p]) => disjoint(p, pattern));
+        const fresh = covered === "closed" && declared.every((name) => matches(pattern, name) === false) && patterns.every(([p]) => disjoint(p, pattern));
         out.push({ rule: "JS018", cls: fresh ? "warning" : "breaking", pointer: ptr("patternProperties", pattern), message: `Pattern ${show(pattern)} was added to patternProperties; ${fresh ? "names that match it were not allowed before" : "names that match it are now constrained"}.` });
       }
     }
@@ -8869,13 +8884,13 @@ var Differ = class {
         const at = ptr("properties", name);
         const node = { v: mb[name], ctx: ob.ctx };
         const covering = patterns.filter(([p]) => matches(p, name) !== false);
-        const serious = covering.map(([, was]) => this.diff(was, node).filter((f) => classOf(f) === "breaking" || classOf(f) === "unknown"));
+        const serious = covering.map(([, was2]) => this.diff(was2, node).filter((f) => classOf(f) === "breaking" || classOf(f) === "unknown"));
         if (covering.some(([p]) => matches(p, name) === void 0)) {
           if (serious.some((f) => f.length > 0)) add("JS900", at, `Property ${show(name)} was added, and the tool cannot tell whether a pattern in patternProperties already covered it.`);
         } else if (serious.length > 0 && serious.every((f) => f.length > 0)) nest(at, serious[0]);
-        const before = covering.length > 0 ? void 0 : pa === "schema" ? a.get("additionalProperties") : pa === "open" && ra?.has(name) ? ANY : void 0;
-        if (before) nest(at, this.diff(before, node));
-        else if (covering.length === 0 && pa !== "closed" && expand(node.ctx.side.enter(node.v, node.ctx)).kind === "false") {
+        const was = covering.length > 0 ? void 0 : covered === "schema" || covered === "bad" ? rest : covered === "open" && ra?.has(name) ? ANY : void 0;
+        if (was) nest(at, this.diff(was, node));
+        else if (covering.length === 0 && covered !== "closed" && expand(node.ctx.side.enter(node.v, node.ctx)).kind === "false") {
           add("JS005", at, `Property ${show(name)} was added as \`false\`: it may no longer be sent.`);
           continue;
         }
@@ -8885,7 +8900,10 @@ var Differ = class {
     take("items");
     const [ia, ib] = [a.get("items"), b.get("items")];
     if (Array.isArray(ia?.v) || Array.isArray(ib?.v)) odd("items");
-    else if (ia || ib) {
+    else if (!ia && ib && openness(a.get("unevaluatedItems")) !== "open") {
+      if (alone && !a.has("contains")) nest("/items", this.diff(a.get("unevaluatedItems"), ib));
+      else odd("items");
+    } else if (ia || ib) {
       nest("/items", this.diff(ia ?? ANY, ib ?? ANY));
       if (!ib) uncovered("/items", "items");
     }
@@ -9039,13 +9057,14 @@ function disjoint(p, q) {
   return a !== "" && b !== "" && !a.startsWith(b) && !b.startsWith(a);
 }
 var DEPENDENT = ["dependentRequired", "dependentSchemas", "dependencies"];
+var OVERLAPPING = [...DEPENDENT, "const", "enum", "patternProperties", "propertyNames", "contains", "unevaluatedProperties", "unevaluatedItems"];
 function dependsOn(kw, name) {
   return DEPENDENT.some((k) => {
     const v = kw.get(k)?.v;
     return isObj(v) && (Object.hasOwn(v, name) || Object.values(v).some((x) => Array.isArray(x) && x.includes(name)));
   });
 }
-function closure(nodes, skip = /* @__PURE__ */ new Set()) {
+function closure(nodes, inPlace = IN_PLACE, skip = /* @__PURE__ */ new Set()) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   const stack = [...nodes];
@@ -9056,9 +9075,14 @@ function closure(nodes, skip = /* @__PURE__ */ new Set()) {
     const e = expand(n.ctx.side.enter(n.v, n.ctx));
     if (e.kind === "split") stack.push(e.target, e.siblings);
     if (e.kind !== "schema" && e.kind !== "unresolved") continue;
-    out.push({ raw: n.v, kw: e.kw });
+    const dynamic = DYNAMIC.map((k) => e.kw.get(k)).filter((r) => typeof r?.v === "string");
+    for (const r of dynamic) {
+      const target = r.ctx.side.resolve(r.v, r.ctx);
+      if (target) stack.push(target);
+    }
+    out.push({ raw: n.v, kw: e.kw, blind: e.kind === "unresolved" || dynamic.length > 0 });
     if (e.kind === "schema" && e.ignored) stack.push({ v: e.ignored, ctx: n.ctx });
-    for (const k of IN_PLACE) {
+    for (const k of inPlace) {
       const sub = e.kw.get(k);
       if (!sub) continue;
       const values = Array.isArray(sub.v) ? sub.v : k.startsWith("depend") && isObj(sub.v) ? Object.values(sub.v) : [sub.v];
@@ -9067,7 +9091,7 @@ function closure(nodes, skip = /* @__PURE__ */ new Set()) {
   }
   return out;
 }
-function isDeclared(root, pointer) {
+function expected(root, pointer) {
   const path = pointer.slice(1).split("/").map((p) => p.replaceAll("~1", "/").replaceAll("~0", "~"));
   const name = path.pop();
   path.pop();
@@ -9100,8 +9124,17 @@ function isDeclared(root, pointer) {
     }
     const key = k === "properties" || k === "patternProperties" ? path.shift() : void 0;
     const next = [];
-    for (const { raw, kw } of closure(pool, skip)) {
-      if (raw === self?.v) continue;
+    for (const { raw, kw } of closure(pool, SAME_VALUE, skip)) {
+      if (raw === self?.v) {
+        const patterns = kw.get("patternProperties");
+        const contains = child(kw, "contains");
+        if (k === "items" && contains) next.push(contains);
+        else if (k === "properties" && patterns && isObj(patterns.v)) {
+          for (const [p, v] of Object.entries(patterns.v)) if (matches(p, key) !== false) next.push({ v, ctx: patterns.ctx });
+        }
+        if (k === "patternProperties") next.push(...each(kw, "properties"), ...each(kw, "patternProperties").filter((n) => n.v !== own(patterns?.v, key)));
+        continue;
+      }
       if (k === "items") next.push(...["items", "additionalItems", "unevaluatedItems", "contains"].map((x) => child(kw, x)).filter((n) => n !== void 0), ...each(kw, "prefixItems"), ...Array.isArray(kw.get("items")?.v) ? each(kw, "items") : []);
       else {
         const extra = ["additionalProperties", "unevaluatedProperties"].map((x) => child(kw, x)).filter((n) => n !== void 0);
@@ -9116,19 +9149,33 @@ function isDeclared(root, pointer) {
         } else next.push(...each(kw, "properties"), ...each(kw, "patternProperties"), ...extra);
       }
     }
-    self = child(at, k, key) ?? (k === "properties" ? child(at, "additionalProperties") : void 0);
+    self = child(at, k, key) ?? (k === "properties" ? child(at, "additionalProperties") ?? child(at, "unevaluatedProperties") : k === "items" ? child(at, "unevaluatedItems") : void 0);
     pool = self ? [...next, self] : next;
   }
   const here = keywordsOf(self);
-  if (here && openness(here.get("additionalProperties")) === "closed") return false;
-  return closure(pool, skip).some(({ raw, kw }) => {
-    if (dependsOn(kw, name)) return true;
-    if (raw === self?.v) return false;
-    if (child(kw, "properties", name) || names(kw.get("required")?.v)?.has(name)) return true;
+  const alone = self !== void 0 && standsAlone(self);
+  const rest = openness(here?.get("additionalProperties") ?? (alone ? here?.get("unevaluatedProperties") : void 0));
+  if (here && rest === "closed") return void 0;
+  const covers = (kw) => {
     const patterns = kw.get("patternProperties");
-    if (patterns && isObj(patterns.v) && Object.entries(patterns.v).some(([p, v]) => matches(p, name) !== false && openness({ v, ctx: patterns.ctx }) !== "open")) return true;
-    return ["additionalProperties", "unevaluatedProperties"].some((k) => ["schema", "bad"].includes(openness(kw.get(k))));
-  });
+    return patterns !== void 0 && isObj(patterns.v) && Object.keys(patterns.v).some((p) => matches(p, name) !== false);
+  };
+  const lists = (kw) => [kw.get("const")?.v, ...[kw.get("enum")?.v].flat()].some((v) => own(v, name) !== void 0);
+  const compared = here !== void 0 && (rest !== "open" || covers(here));
+  const parts = closure(pool, SAME_VALUE, skip);
+  const declares = "Another part of the schema that applies to the same object already declares or requires the added property";
+  if (parts.some(({ raw, kw }) => dependsOn(kw, name) || raw !== self?.v && (child(kw, "properties", name) || names(kw.get("required")?.v)?.has(name) || covers(kw)) || lists(kw))) return declares;
+  for (const { raw, kw } of parts) {
+    for (const k of ["additionalProperties", "unevaluatedProperties"]) {
+      if (raw === self?.v && (k === "additionalProperties" || alone || kw.has("additionalProperties"))) continue;
+      if (["schema", "bad"].includes(openness(kw.get(k)))) return `${k} has a schema for properties that are not declared, and the tool cannot compare the added property with it`;
+    }
+    if (openness(kw.get("unevaluatedProperties")) === "closed" && parts.some((p) => p.blind || p.raw !== raw && ["additionalProperties", "unevaluatedProperties"].some((k) => p.kw.has(k) && openness(p.kw.get(k)) === "open"))) {
+      return "unevaluatedProperties is false, but another part of the schema may allow the added property";
+    }
+    if (!compared && openness(kw.get("propertyNames")) !== "open") return "propertyNames says which names a property may have, so undeclared ones are expected";
+  }
+  return void 0;
 }
 function reached(root) {
   const seen = /* @__PURE__ */ new Set();

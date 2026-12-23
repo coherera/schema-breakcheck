@@ -18,7 +18,7 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | Rule | Change | Class |
 |---|---|---|
 | JS001 | property removed from `properties` | breaking |
-| JS002 | property added, not required. When a pattern in `patternProperties` or a schema in `additionalProperties` already covered the name, the new schema is also compared with that one, which can add JS005 and others. JS900 is added when the tool cannot tell whether a pattern covers the name, or when another part of the schema for the same object (a parent, an `allOf` branch, a `$ref` beside it) already declares or requires it, or a `dependent*` keyword names it. Another `anyOf` branch does not count: when the `kind: b` branch gains `value`, that is safe although the `kind: a` branch has a `value`, and `{"kind": "b", "value": 5}` can now be rejected | safe |
+| JS002 | property added, not required. When a pattern in `patternProperties` or a schema in `additionalProperties` or `unevaluatedProperties` already covered the name, the new schema is also compared with that one, which can add JS005 and others. JS900 is added when the tool cannot tell what covered the name before, or when another part of the schema for the same object already names it: see [What judged it before](#what-judged-it-before). Another `anyOf` branch does not count: when the `kind: b` branch gains `value`, that is safe although the `kind: a` branch has a `value`, and `{"kind": "b", "value": 5}` can now be rejected | safe |
 | JS003 | name added to `required` (existing or new property) | breaking |
 | JS004 | name removed from `required` | warning |
 | JS005 | allowed `type` set loses a member (`integer` counts as part of `number`; a missing `type` allows every type); a schema becomes `false`, or a property is added as `false` | breaking |
@@ -30,11 +30,11 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | JS011 | `pattern` or `multipleOf` added or changed | breaking |
 | JS012 | `pattern` or `multipleOf` removed | warning |
 | JS013 | `format` added, changed or removed (many validators do not enforce it) | warning |
-| JS014 | `additionalProperties` becomes `false`, or goes from absent or `true` to a schema | breaking |
+| JS014 | `additionalProperties` becomes `false`, or goes from absent or `true` to a schema. When it is added beside `unevaluatedProperties`, it is compared with that one, or is JS900 when the two cannot be compared | breaking |
 | JS015 | `additionalProperties` loosened | warning |
 | JS016 | schema file removed, and git finds no file it moved to | breaking |
 | JS017 | `title`, `description`, `examples`, `default`, `$comment`, `deprecated`, `readOnly`/`writeOnly`, `markdownDescription` or any `x-` keyword changed (editors and generators read these, validators do not). Not `x-kubernetes-` keywords: the Kubernetes API server enforces some of them, so they are JS900 | safe |
-| JS018 | `patternProperties`. A pattern kept in both revisions is compared like a property. A pattern added is breaking (data under it is now constrained), or a warning when the old `additionalProperties` was `false` and no declared property and no existing pattern can match the same names. A pattern removed is a warning, or breaking when `additionalProperties` is now `false` or a schema; JS900 is added when the schema uses `unevaluatedProperties` or `unevaluatedItems` | as stated |
+| JS018 | `patternProperties`. A pattern kept in both revisions is compared like a property. A pattern added is breaking (data under it is now constrained), or a warning when the old `additionalProperties` was `false` (or `unevaluatedProperties` was, with nothing else that evaluates properties) and no declared property and no existing pattern can match the same names. A pattern removed is a warning, or breaking when `additionalProperties` is now `false` or a schema; JS900 is added when the schema uses `unevaluatedProperties` or `unevaluatedItems` | as stated |
 | JS019 | `anyOf`: branches only added | warning |
 | JS020 | `anyOf` or `allOf` where exactly one branch differs, in the same place, and every change inside it is `safe` or `warning`; `oneOf` where exactly one branch differs, in the same place, and only in JS017 keywords (a branch that accepts more can make data match twice) | the class of those changes |
 | JS021 | schema file moved, as git's rename detection sees it. Its content is compared with the new place as well | warning |
@@ -51,7 +51,32 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 - keywords beside a `$ref` changed in draft 7 or older (the draft ignores them, some validators do not), or overlap with the target in a way that cannot be compared
 - one place has more than 5000 changes, or the schema is nested too deeply to compare
 
-**One convention to know.** Adding an optional property is `safe`. In a schema that allows extra properties, data that already carried an undeclared property with that name and another type would now be rejected. Schemas are almost never read that way, and flagging every new field would make the tool useless, so it is not reported.
+**One convention to know.** Adding an optional property is `safe`. In a schema that allows any extra property, data that already carried an undeclared property with that name and another type would now be rejected. Schemas are almost never read that way, and flagging every new field would make the tool useless, so it is not reported. It holds only while the schema says nothing about undeclared properties; the next table lists the keywords that do.
+
+### What judged it before
+
+A property that is added to `properties`, or an `items` that is added, may have been judged by another keyword until then. This is what happens when that keyword itself stays the same.
+
+| Keyword that was already there | A property is added |
+|---|---|
+| none, or `additionalProperties` or `unevaluatedProperties` that is `true` or `{}` | `safe`, by the convention |
+| `additionalProperties: false` | `safe`: the name was not allowed before |
+| `additionalProperties` with a schema, or a matching pattern in `patternProperties` | compared with that schema |
+| `unevaluatedProperties` with a schema, or `false` | the same as `additionalProperties`. With a schema, `unknown` when `allOf`, `anyOf`, `oneOf`, `if`, `dependentSchemas`, `$ref` or `$dynamicRef` stands beside it, because those may have evaluated the name. With `false`, `unknown` when one of those names it, may allow every name, or cannot be read. In draft 7, which does not have the keyword, a schema is `unknown` and `false` is ignored |
+| `propertyNames` that is not `true` or `{}` | `unknown`, unless one of the rows above already compared the property or ruled it out |
+| `dependentRequired`, `dependentSchemas` or `dependencies` that names it | `unknown` |
+| `allOf`, `anyOf`, `oneOf`, `if`/`then`/`else`, `not`, a `$ref` beside it or a parent, `const` or `enum` that names it, or has a matching pattern or a schema for undeclared properties | `unknown` |
+| `minProperties`, `maxProperties` | `safe`, by the convention: they count properties and name none |
+
+| Keyword that was already there | `items` is added, or changes |
+|---|---|
+| `unevaluatedItems` with a schema, or `false` | an added `items` is compared with it, or `unknown` when `contains` or one of the keywords above stands beside it, and in draft 7. A removed `items` is `unknown` |
+| `contains` | `items` is compared as usual. A property added inside `items` is `unknown` when the `contains` schema names it |
+| `prefixItems`, `items` as a list, `additionalItems` | they judge other items than `items` does. Any change to them is `unknown` |
+
+A property that is removed or gets narrower is never `safe`, whatever stands beside it: it is `breaking`, or `unknown` in the places listed under JS900. A schema without a `$schema` is read like 2019-09 and later.
+
+The test suite runs these keywords, alone and in pairs, against [ajv](https://ajv.js.org) in all three drafts: when ajv accepts data under the old schema and rejects it under the new one, the answer has to be `breaking` or `unknown`, or the convention above has to be the only reason.
 
 The same rules apply inside `properties`, `items` and a schema-valued `additionalProperties`. Moving an identical schema behind a `$ref` is safe.
 
