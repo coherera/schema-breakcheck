@@ -86,7 +86,7 @@ export class Targets {
     /** Files with more names than the tool looks at. */
     crowded = [];
     used = new Set();
-    /** What `named` answers. */
+    /** What `content` answers. */
     all;
     /**
      * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
@@ -165,11 +165,10 @@ export class Targets {
         const p = this.get(path);
         return p ? (p.ok ? '' : (this.read(path) ?? '')) : this.mark(path);
     };
-    named = () => {
+    content = () => {
         if (this.all === undefined) {
-            const files = new Set([...this.index().values(), ...this.hidden.values(), this.crowded].flat());
             const hash = createHash('sha256');
-            for (const path of [...files].sort())
+            for (const path of [...this.list()].sort())
                 hash.update(`${path}\0${this.read(path) ?? ''}\0`);
             this.all = hash.digest('hex');
         }

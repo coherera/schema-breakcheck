@@ -195,10 +195,10 @@ function wellFormed(ref: string): boolean {
 }
 
 /**
- * What a reference stands for, without its fragment. `raw`: before it is put into its normal form. When it has no single
+ * What a reference stands for, without its fragment. `forms`: before it is put into its normal form, for whoever knows it by one of these. When it has no single
  * address, `readings` holds what it may stand for, and nobody may take it for a reference that leaves the repository.
  */
-export type Address = { sure: true; url: string; raw: string } | { sure: false; readings: [string, ...string[]]; raw: string };
+export type Address = { sure: true; url: string; forms: string[] } | { sure: false; readings: [string, ...string[]]; forms: string[] };
 
 /**
  * The address of a reference, an `$id` or a file name, resolved by RFC 3986, section 5.2, for every scheme: also for
@@ -214,18 +214,21 @@ export function addressOf(ref: string, base = REPO): Address {
   const text = ref.replace(/#.*$/s, '');
   const plain = text.replace(/%(?:2[de]|3\d|[46][1-9a-f]|[57][0-9a]|5f|7e)/gi, (x) => String.fromCharCode(parseInt(x.slice(1), 16)));
   const to = transform(plain, base);
-  const raw = join(to);
-  const url = normal(raw);
+  const url = normal(join(to));
   const all = new Set([url]);
+  const forms = [join(to), join(transform(text, base))];
   // Some take `%2E%2E` for the name of a folder.
-  if (/%2e/i.test(text)) all.add(normal(join(transform(text, base))));
+  if (/%2e/i.test(text)) all.add(normal(forms[1] as string));
   if (!/^repo:\/\/\/\.\.(\/|$)/.test(url)) {
-    if (URL.canParse(text, base)) all.add(normal(new URL(text, base).href));
     // For `https:/b` it matters to that class whether there is a base.
-    if (to.scheme !== undefined && URL.canParse(text)) all.add(normal(new URL(text).href));
+    for (const from of to.scheme === undefined ? [base] : [base, undefined]) {
+      if (!URL.canParse(text, from)) continue;
+      forms.push(new URL(text, from).href);
+      all.add(normal(forms.at(-1) as string));
+    }
   }
-  if (all.size === 1 && wellFormed(text) && !(to.authority === undefined && to.path.startsWith('//')) && !(to.path.includes('//') && (DOTS.test(plain) || to.path.endsWith('//')))) return { sure: true, url, raw };
-  return { sure: false, readings: [...all] as [string, ...string[]], raw };
+  if (all.size === 1 && wellFormed(text) && !(to.authority === undefined && to.path.startsWith('//')) && !(to.path.includes('//') && (DOTS.test(plain) || to.path.endsWith('//')))) return { sure: true, url, forms };
+  return { sure: false, readings: [...all] as [string, ...string[]], forms };
 }
 
 /** Everything that an address may be. The first is what the RFC makes of it. */

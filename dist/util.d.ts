@@ -19,17 +19,17 @@ export declare function decode(s: string): string;
 export declare const fileUrl: (path: string) => string;
 export declare const fileOf: (url: string) => string | undefined;
 /**
- * What a reference stands for, without its fragment. `raw`: before it is put into its normal form. When it has no single
+ * What a reference stands for, without its fragment. `forms`: before it is put into its normal form, for whoever knows it by one of these. When it has no single
  * address, `readings` holds what it may stand for, and nobody may take it for a reference that leaves the repository.
  */
 export type Address = {
     sure: true;
     url: string;
-    raw: string;
+    forms: string[];
 } | {
     sure: false;
     readings: [string, ...string[]];
-    raw: string;
+    forms: string[];
 };
 /**
  * The address of a reference, an `$id` or a file name, resolved by RFC 3986, section 5.2, for every scheme: also for

@@ -3,7 +3,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import { stringify } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { Targets } from '../src/check.js';
-import { summarize } from '../src/index.js';
+import { diffJsonSchema, summarize } from '../src/index.js';
 import { diffSchemas } from '../src/json-schema.js';
 import { addressOf, readings } from '../src/util.js';
 import { random } from './fuzz/generate.mjs';
@@ -37,6 +37,7 @@ const RFC: [string, string][] = [
   ['../..', 'http://a/'], ['../../', 'http://a/'], ['../../g', 'http://a/g'],
   ['../../../g', 'http://a/g'], ['../../../../g', 'http://a/g'], ['/./g', 'http://a/g'], ['/../g', 'http://a/g'], ['g.', 'http://a/b/c/g.'], ['.g', 'http://a/b/c/.g'],
   ['g..', 'http://a/b/c/g..'], ['..g', 'http://a/b/c/..g'], ['./../g', 'http://a/b/g'], ['./g/.', 'http://a/b/c/g/'], ['g/./h', 'http://a/b/c/g/h'], ['g/../h', 'http://a/b/c/h'],
+  ['#s', 'http://a/b/c/d;p?q'], ['g#s', 'http://a/b/c/g'], ['g?y#s', 'http://a/b/c/g?y'], ['g;x?y#s', 'http://a/b/c/g;x?y'], ['g#s/./x', 'http://a/b/c/g'], ['g#s/../x', 'http://a/b/c/g'],
   ['g;x=1/./y', 'http://a/b/c/g;x=1/y'], ['g;x=1/../y', 'http://a/b/c/y'], ['g?y/./x', 'http://a/b/c/g?y/./x'], ['g?y/../x', 'http://a/b/c/g?y/../x'],
 ];
 /** No section of the RFC has these. The RFC says how they are made, and ajv makes the same. */
@@ -51,7 +52,8 @@ describe('the address of a reference', () => {
   const ajv = (base: string, ref: string): string => new Ajv().opts.uriResolver.resolve(base, ref).replace(/^(http:\/\/\w+)$/, '$1/');
   it.each(RFC)('RFC 3986 5.4: %s', (ref, url) => {
     expect(readings(addressOf(ref, BASE))).toEqual([url]);
-    expect(ajv(BASE, ref)).toBe(url);
+    // An address here is without its fragment.
+    expect(ajv(BASE, ref).replace(/#.*$/, '')).toBe(url);
   });
   it('RFC 3986 5.4.2: http:g, which the RFC and the URL class read in two ways', () => {
     expect(addressOf('http:g', BASE)).toMatchObject({ sure: false, readings: ['http:g', 'http://a/b/c/g', 'http://g/'] });
@@ -112,7 +114,7 @@ describe('a reference that has no single address', () => {
       expect([ref, verdict({ [ROOT]: root('https://ex.com/s/a', 'b', { title: 'a' }) }, { [ROOT]: root('https://ex.com/s/a', 'b', { title: 'b' }) })]).toEqual([ref, 'safe']);
     }
   });
-  it('may lead to any file with a name, so a change in one of those is unknown', () => {
+  it('may lead to any file, so a change in one of those is unknown', () => {
     const files = (ref: string, t: S): Files => ({ [ROOT]: root('https://ex.com/s/a', ref), 'lib/z.json': { $id: 'urn:z', ...t }, 'lib/plain.json': { type: 'object' } });
     for (const ref of ['https:b', 'x\\b', 'a//b/../c', 'b//', '%2e%2e/b']) {
       const sure = addressOf(ref, 'https://ex.com/s/a').sure;
@@ -120,7 +122,11 @@ describe('a reference that has no single address', () => {
     }
     expect(['https:b', 'x\\b', 'a//b/../c', 'b//'].map((ref) => addressOf(ref, 'https://ex.com/s/a').sure)).toEqual([false, false, false, false]);
     expect(verdict(files('b', str), files('b', int))).toBe('safe');
-    expect(verdict(files('x\\b', str), { ...files('x\\b', str), 'lib/plain.json': { type: 'array' } })).toBe('safe');
+    expect(verdict(files('b', str), { ...files('b', str), 'lib/plain.json': { type: 'array' } })).toBe('safe');
+  });
+  it.each([['x\\b.json', 'schemas/x/b.json'], ['.\\b.json', 'schemas/b.json'], ['..\\b.json', 'b.json'], ['file:b.json', 'schemas/b.json'], [' b.json', 'schemas/b.json'], ['b\t.json', 'schemas/b.json']])('without an $id around it: %j may be the file %s', (ref, path) => {
+    const files = (t: S): Files => ({ [ROOT]: { $schema: D7, properties: { v: { $ref: ref } } }, [path]: t });
+    expect(verdict(files(str), files(int))).toBe('unknown');
   });
   it('one that starts from an $id that ends in dots', () => {
     const files = (t: S): Files => ({ [ROOT]: root('https://ex.com/s/..', 'b'), 'lib/b.json': { $id: 'https://ex.com/s/b', ...t } });
@@ -143,11 +149,19 @@ it('random references: what ajv or the URL class takes for the $id of a file nev
   const address = (scheme: string): string => scheme + (scheme && r.chance(0.6) ? r.pick(HOSTS) : '') + path();
   const attempt = (f: () => string): string | undefined => { try { return f(); } catch { return undefined; } };
   let met = 0;
+  let plain = 0;
   const missed: string[][] = [];
   for (let i = 0; i < 6000; i++) {
     const base = address(r.pick(SCHEMES.slice(0, -1)));
     const ref = r.chance(0.8) ? address('') : address(r.pick(SCHEMES));
     if (ref === '') continue;
+    // A schema without an $id, and a file without one: the reference is a path, as a reader of files takes it.
+    const path = attempt(() => decodeURIComponent(new URL(ref, `file:///r/${ROOT}`).href.replace(/[?#].*$/, '')).replace('file:///r/', ''));
+    if (path && !path.includes(':') && path !== ROOT && !/^$|\/$/.test(path)) {
+      const files = (t: S): Files => ({ [ROOT]: { $schema: D7, properties: { v: { $ref: ref } } }, [path]: t });
+      plain++;
+      if (!['breaking', 'unknown'].includes(verdict(files(str), files(int)))) missed.push(['(none)', ref, path]);
+    }
     const to = [attempt(() => new Ajv().opts.uriResolver.resolve(base, ref)), attempt(() => new URL(ref, base).href)];
     for (const id of new Set(to)) {
       if (!id || id === ref) continue;
@@ -160,6 +174,18 @@ it('random references: what ajv or the URL class takes for the $id of a file nev
   }
   expect(missed).toEqual([]);
   expect(met).toBeGreaterThan(4000);
+  expect(plain).toBeGreaterThan(900);
+});
+
+it('used as a library, whoever looks an address up gets every form of it', () => {
+  const go = (ref: string, key: string): string => {
+    const root = { $schema: D7, $id: 'https://ex.com/s/a', properties: { v: { $ref: ref } } };
+    const has = (t: S) => (p: string): S | undefined => (p === key ? t : undefined);
+    return summarize(diffJsonSchema(root, root, { file: ROOT, resolveOld: has(str), resolveNew: has(int) })).class;
+  };
+  for (const [ref, key] of [['b', 'https://ex.com/s/b'], ['https://EX.com/b', 'https://ex.com/b'], ['https:b', 'https://ex.com/s/b'], ['x\\b', 'https://ex.com/s/x/b'], ['https://ex.com/%7Eu/b', 'https://ex.com/%7Eu/b'], ['https://ex.com/%7Eu/b', 'https://ex.com/~u/b'], ['%7Eu/b', 'https://ex.com/s/%7Eu/b']] as const) {
+    expect([ref, key, go(ref, key)]).toEqual([ref, key, 'breaking']);
+  }
 });
 
 it('in a repository', async () => {

@@ -94,7 +94,7 @@ class Side {
     doubt;
     /** Some object has more names or places than the tool looks at. */
     crowded = false;
-    /** Some reference has no single address, so it can lead to any file with a name. */
+    /** Some reference has no single address, so it can lead to any file. */
     stray = false;
     surveys = new Map();
     nr = sides++;
@@ -179,10 +179,10 @@ class Side {
     /** What a reference or an `$id` in this place stands for. */
     address(ref, ctx) {
         const to = addressOf(ref, ctx.base);
-        return to.sure && ctx.vague && !isUrl(ref) ? { sure: false, readings: [to.url], raw: to.raw } : to;
+        return to.sure && ctx.vague && !isUrl(ref) ? { sure: false, readings: [to.url], forms: to.forms } : to;
     }
     fileBase(file) {
-        return isUrl(file) ? addressOf(file) : { sure: true, url: fileUrl(file), raw: fileUrl(file) };
+        return isUrl(file) ? addressOf(file) : { sure: true, url: fileUrl(file), forms: [] };
     }
     /** `inherited`: the draft for a file that names none itself. */
     index(schema, file, inherited) {
@@ -517,7 +517,7 @@ class Side {
             out.push(file);
         // Whoever looks the address up may know it in another form.
         else if (!this.finder.find)
-            out.push(uri, to.raw);
+            out.push(...readings(to), ...to.forms);
         return [...new Set(out.filter((p) => p !== undefined && p !== ''))];
     }
     relative(path, ctx) {
@@ -578,8 +578,8 @@ class Side {
         return at;
     }
 }
-/** A reference that has no single address can lead to any file with a name. */
-const sameNamed = (x, y) => !(x.stray || y.stray) || x.finder.named?.() === y.finder.named?.();
+/** A reference that has no single address can lead to any file. */
+const sameContent = (x, y) => !(x.stray || y.stray) || x.finder.content?.() === y.finder.content?.();
 /** True when both revisions read the same content, whatever the files are called now. */
 function sameFiles(x, y) {
     return x.files.length === y.files.length && x.files.every((d, i) => deepEqual(d.root.v, y.files[i]?.root.v));
@@ -1503,7 +1503,7 @@ export function diffSchemas(oldSchema, newSchema, opts = {}) {
             found.push({ rule: 'JS900', pointer: '', message: 'A file is read by another draft than before, and the tool does not know what that changes.' });
         const doubt = old.ctx.side.doubt ?? now.ctx.side.doubt;
         if (doubt !== undefined)
-            found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side) && sameNamed(old.ctx.side, now.ctx.side));
+            found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side) && sameContent(old.ctx.side, now.ctx.side));
         return found.map((f) => change(f.rule, label, f.pointer, f.message, f.proof, f.cls));
     }
     catch (e) {

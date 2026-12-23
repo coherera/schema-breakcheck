@@ -49,7 +49,7 @@ export declare class Targets implements Finder {
     /** Files with more names than the tool looks at. */
     private crowded;
     private used;
-    /** What `named` answers. */
+    /** What `content` answers. */
     private all;
     /**
      * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
@@ -65,7 +65,7 @@ export declare class Targets implements Finder {
     copies: (uri: string) => string[];
     maybe: (ref: string, uri: string, path: string | undefined) => string[];
     stamp: (uri: string, path: string | undefined) => string;
-    named: () => string;
+    content: () => string;
     /** Numbers JavaScript would round, in the files read since the last call. */
     takeBigNumbers(): string[];
 }

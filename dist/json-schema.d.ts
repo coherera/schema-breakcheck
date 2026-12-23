@@ -35,8 +35,8 @@ export interface Finder {
     copies?: ((uri: string) => string[]) | undefined;
     /** For a target that is there but cannot be read: something that changes when it changes. */
     stamp?: ((uri: string, path: string | undefined) => string) | undefined;
-    /** Differs when anything changed in a file that a reference can lead to by a name. */
-    named?: (() => string) | undefined;
+    /** Differs when anything changed in a file that a reference can lead to. */
+    content?: (() => string) | undefined;
     /** The files that a reference may mean, for one that leads to none: its text, its URL, and the path it stands for. */
     maybe?: ((ref: string, uri: string, path: string | undefined) => string[]) | undefined;
 }
@@ -52,7 +52,7 @@ declare class Side {
     doubt: string | undefined;
     /** Some object has more names or places than the tool looks at. */
     crowded: boolean;
-    /** Some reference has no single address, so it can lead to any file with a name. */
+    /** Some reference has no single address, so it can lead to any file. */
     stray: boolean;
     private surveys;
     private readonly nr;

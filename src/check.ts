@@ -103,7 +103,7 @@ export class Targets implements Finder {
   /** Files with more names than the tool looks at. */
   private crowded: string[] = [];
   private used = new Set<string>();
-  /** What `named` answers. */
+  /** What `content` answers. */
   private all: string | undefined;
 
   /**
@@ -185,11 +185,10 @@ export class Targets implements Finder {
     return p ? (p.ok ? '' : (this.read(path) ?? '')) : this.mark(path);
   };
 
-  named = (): string => {
+  content = (): string => {
     if (this.all === undefined) {
-      const files = new Set([...this.index().values(), ...this.hidden.values(), this.crowded].flat());
       const hash = createHash('sha256');
-      for (const path of [...files].sort()) hash.update(`${path}\0${this.read(path) ?? ''}\0`);
+      for (const path of [...this.list()].sort()) hash.update(`${path}\0${this.read(path) ?? ''}\0`);
       this.all = hash.digest('hex');
     }
     return this.all;

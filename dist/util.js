@@ -210,22 +210,24 @@ export function addressOf(ref, base = REPO) {
     const text = ref.replace(/#.*$/s, '');
     const plain = text.replace(/%(?:2[de]|3\d|[46][1-9a-f]|[57][0-9a]|5f|7e)/gi, (x) => String.fromCharCode(parseInt(x.slice(1), 16)));
     const to = transform(plain, base);
-    const raw = join(to);
-    const url = normal(raw);
+    const url = normal(join(to));
     const all = new Set([url]);
+    const forms = [join(to), join(transform(text, base))];
     // Some take `%2E%2E` for the name of a folder.
     if (/%2e/i.test(text))
-        all.add(normal(join(transform(text, base))));
+        all.add(normal(forms[1]));
     if (!/^repo:\/\/\/\.\.(\/|$)/.test(url)) {
-        if (URL.canParse(text, base))
-            all.add(normal(new URL(text, base).href));
         // For `https:/b` it matters to that class whether there is a base.
-        if (to.scheme !== undefined && URL.canParse(text))
-            all.add(normal(new URL(text).href));
+        for (const from of to.scheme === undefined ? [base] : [base, undefined]) {
+            if (!URL.canParse(text, from))
+                continue;
+            forms.push(new URL(text, from).href);
+            all.add(normal(forms.at(-1)));
+        }
     }
     if (all.size === 1 && wellFormed(text) && !(to.authority === undefined && to.path.startsWith('//')) && !(to.path.includes('//') && (DOTS.test(plain) || to.path.endsWith('//'))))
-        return { sure: true, url, raw };
-    return { sure: false, readings: [...all], raw };
+        return { sure: true, url, forms };
+    return { sure: false, readings: [...all], forms };
 }
 /** Everything that an address may be. The first is what the RFC makes of it. */
 export const readings = (a) => (a.sure ? [a.url] : a.readings);

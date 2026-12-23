@@ -7718,16 +7718,19 @@ function addressOf(ref, base = REPO) {
   const text = ref.replace(/#.*$/s, "");
   const plain2 = text.replace(/%(?:2[de]|3\d|[46][1-9a-f]|[57][0-9a]|5f|7e)/gi, (x) => String.fromCharCode(parseInt(x.slice(1), 16)));
   const to = transform(plain2, base);
-  const raw = join2(to);
-  const url = normal(raw);
+  const url = normal(join2(to));
   const all = /* @__PURE__ */ new Set([url]);
-  if (/%2e/i.test(text)) all.add(normal(join2(transform(text, base))));
+  const forms = [join2(to), join2(transform(text, base))];
+  if (/%2e/i.test(text)) all.add(normal(forms[1]));
   if (!/^repo:\/\/\/\.\.(\/|$)/.test(url)) {
-    if (URL.canParse(text, base)) all.add(normal(new URL(text, base).href));
-    if (to.scheme !== void 0 && URL.canParse(text)) all.add(normal(new URL(text).href));
+    for (const from of to.scheme === void 0 ? [base] : [base, void 0]) {
+      if (!URL.canParse(text, from)) continue;
+      forms.push(new URL(text, from).href);
+      all.add(normal(forms.at(-1)));
+    }
   }
-  if (all.size === 1 && wellFormed(text) && !(to.authority === void 0 && to.path.startsWith("//")) && !(to.path.includes("//") && (DOTS.test(plain2) || to.path.endsWith("//")))) return { sure: true, url, raw };
-  return { sure: false, readings: [...all], raw };
+  if (all.size === 1 && wellFormed(text) && !(to.authority === void 0 && to.path.startsWith("//")) && !(to.path.includes("//") && (DOTS.test(plain2) || to.path.endsWith("//")))) return { sure: true, url, forms };
+  return { sure: false, readings: [...all], forms };
 }
 var readings = (a) => a.sure ? [a.url] : a.readings;
 var isVague = (id, to) => !to.sure || /(^|\/)(\.|%2e){1,2}([?#]|$)/i.test(id);
@@ -8978,7 +8981,7 @@ var Side = class _Side {
   doubt;
   /** Some object has more names or places than the tool looks at. */
   crowded = false;
-  /** Some reference has no single address, so it can lead to any file with a name. */
+  /** Some reference has no single address, so it can lead to any file. */
   stray = false;
   surveys = /* @__PURE__ */ new Map();
   nr = sides++;
@@ -9046,10 +9049,10 @@ var Side = class _Side {
   /** What a reference or an `$id` in this place stands for. */
   address(ref, ctx) {
     const to = addressOf(ref, ctx.base);
-    return to.sure && ctx.vague && !isUrl(ref) ? { sure: false, readings: [to.url], raw: to.raw } : to;
+    return to.sure && ctx.vague && !isUrl(ref) ? { sure: false, readings: [to.url], forms: to.forms } : to;
   }
   fileBase(file) {
-    return isUrl(file) ? addressOf(file) : { sure: true, url: fileUrl(file), raw: fileUrl(file) };
+    return isUrl(file) ? addressOf(file) : { sure: true, url: fileUrl(file), forms: [] };
   }
   /** `inherited`: the draft for a file that names none itself. */
   index(schema, file, inherited) {
@@ -9308,7 +9311,7 @@ var Side = class _Side {
     const out = [this.finder.find?.(uri), this.relative(path, ctx)];
     const file = fileOf(uri);
     if (file !== void 0) out.push(file);
-    else if (!this.finder.find) out.push(uri, to.raw);
+    else if (!this.finder.find) out.push(...readings(to), ...to.forms);
     return [...new Set(out.filter((p) => p !== void 0 && p !== ""))];
   }
   relative(path, ctx) {
@@ -9360,7 +9363,7 @@ var Side = class _Side {
     return at;
   }
 };
-var sameNamed = (x, y) => !(x.stray || y.stray) || x.finder.named?.() === y.finder.named?.();
+var sameContent = (x, y) => !(x.stray || y.stray) || x.finder.content?.() === y.finder.content?.();
 function sameFiles(x, y) {
   return x.files.length === y.files.length && x.files.every((d, i) => deepEqual(d.root.v, y.files[i]?.root.v));
 }
@@ -10073,7 +10076,7 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
     }
     if (differ.redrafted && !found.some((f) => ["breaking", "unknown"].includes(classOf(f)))) found.push({ rule: "JS900", pointer: "", message: "A file is read by another draft than before, and the tool does not know what that changes." });
     const doubt = old.ctx.side.doubt ?? now.ctx.side.doubt;
-    if (doubt !== void 0) found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side) && sameNamed(old.ctx.side, now.ctx.side));
+    if (doubt !== void 0) found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side) && sameContent(old.ctx.side, now.ctx.side));
     return found.map((f) => change(f.rule, label, f.pointer, f.message, f.proof, f.cls));
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
@@ -10151,7 +10154,7 @@ var Targets = class {
   /** Files with more names than the tool looks at. */
   crowded = [];
   used = /* @__PURE__ */ new Set();
-  /** What `named` answers. */
+  /** What `content` answers. */
   all;
   get(path) {
     if (!this.parsed.has(path)) {
@@ -10213,11 +10216,10 @@ var Targets = class {
     const p = this.get(path);
     return p ? p.ok ? "" : this.read(path) ?? "" : this.mark(path);
   };
-  named = () => {
+  content = () => {
     if (this.all === void 0) {
-      const files = new Set([...this.index().values(), ...this.hidden.values(), this.crowded].flat());
       const hash = createHash("sha256");
-      for (const path of [...files].sort()) hash.update(`${path}\0${this.read(path) ?? ""}\0`);
+      for (const path of [...this.list()].sort()) hash.update(`${path}\0${this.read(path) ?? ""}\0`);
       this.all = hash.digest("hex");
     }
     return this.all;

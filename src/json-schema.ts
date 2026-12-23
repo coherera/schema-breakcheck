@@ -113,8 +113,8 @@ export interface Finder {
   copies?: ((uri: string) => string[]) | undefined;
   /** For a target that is there but cannot be read: something that changes when it changes. */
   stamp?: ((uri: string, path: string | undefined) => string) | undefined;
-  /** Differs when anything changed in a file that a reference can lead to by a name. */
-  named?: (() => string) | undefined;
+  /** Differs when anything changed in a file that a reference can lead to. */
+  content?: (() => string) | undefined;
   /** The files that a reference may mean, for one that leads to none: its text, its URL, and the path it stands for. */
   maybe?: ((ref: string, uri: string, path: string | undefined) => string[]) | undefined;
 }
@@ -169,7 +169,7 @@ class Side {
   doubt: string | undefined;
   /** Some object has more names or places than the tool looks at. */
   crowded = false;
-  /** Some reference has no single address, so it can lead to any file with a name. */
+  /** Some reference has no single address, so it can lead to any file. */
   stray = false;
   private surveys = new Map<Doc, Survey>();
   private readonly nr = sides++;
@@ -251,11 +251,11 @@ class Side {
   /** What a reference or an `$id` in this place stands for. */
   private address(ref: string, ctx: Ctx): Address {
     const to = addressOf(ref, ctx.base);
-    return to.sure && ctx.vague && !isUrl(ref) ? { sure: false, readings: [to.url], raw: to.raw } : to;
+    return to.sure && ctx.vague && !isUrl(ref) ? { sure: false, readings: [to.url], forms: to.forms } : to;
   }
 
   private fileBase(file: string): Address {
-    return isUrl(file) ? addressOf(file) : { sure: true, url: fileUrl(file), raw: fileUrl(file) };
+    return isUrl(file) ? addressOf(file) : { sure: true, url: fileUrl(file), forms: [] };
   }
 
   /** `inherited`: the draft for a file that names none itself. */
@@ -540,7 +540,7 @@ class Side {
     const file = fileOf(uri);
     if (file !== undefined) out.push(file);
     // Whoever looks the address up may know it in another form.
-    else if (!this.finder.find) out.push(uri, to.raw);
+    else if (!this.finder.find) out.push(...readings(to), ...to.forms);
     return [...new Set(out.filter((p) => p !== undefined && p !== ''))] as string[];
   }
 
@@ -598,8 +598,8 @@ class Side {
   }
 }
 
-/** A reference that has no single address can lead to any file with a name. */
-const sameNamed = (x: Side, y: Side): boolean => !(x.stray || y.stray) || x.finder.named?.() === y.finder.named?.();
+/** A reference that has no single address can lead to any file. */
+const sameContent = (x: Side, y: Side): boolean => !(x.stray || y.stray) || x.finder.content?.() === y.finder.content?.();
 
 /** True when both revisions read the same content, whatever the files are called now. */
 function sameFiles(x: Side, y: Side): boolean {
@@ -1422,7 +1422,7 @@ export function diffSchemas(oldSchema: unknown, newSchema: unknown, opts: Schema
     }
     if (differ.redrafted && !found.some((f) => ['breaking', 'unknown'].includes(classOf(f)))) found.push({ rule: 'JS900', pointer: '', message: 'A file is read by another draft than before, and the tool does not know what that changes.' });
     const doubt = old.ctx.side.doubt ?? now.ctx.side.doubt;
-    if (doubt !== undefined) found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side) && sameNamed(old.ctx.side, now.ctx.side));
+    if (doubt !== undefined) found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side) && sameContent(old.ctx.side, now.ctx.side));
     return found.map((f) => change(f.rule, label, f.pointer, f.message, f.proof, f.cls));
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
