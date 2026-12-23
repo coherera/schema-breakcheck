@@ -92,7 +92,8 @@ export class Prover {
     if (!places) return { why: 'The old schema has no object there that the property could be added to' };
     // Whatever stands around it: the object accepts all it accepted before, and all of this only passes that on.
     if (how !== 'open' && places.every((p) => p.upward)) return { proof: how === 'closed' ? 'not allowed before' : 'accepts all that was accepted' };
-    if (how === 'included') return { why: 'The object stands inside a keyword that turns the answer around' };
+    // The convention is about open objects only.
+    if (how !== 'open') return { why: 'The object stands inside a keyword that turns the answer around' };
     const itself = new Map<string, Judge>();
     this.put({ v: site, ctx: (this.roots[0] as Node).ctx }, true, itself);
     for (const { others, blind } of places) {

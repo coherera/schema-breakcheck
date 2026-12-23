@@ -70,7 +70,8 @@ export class Prover {
         // Whatever stands around it: the object accepts all it accepted before, and all of this only passes that on.
         if (how !== 'open' && places.every((p) => p.upward))
             return { proof: how === 'closed' ? 'not allowed before' : 'accepts all that was accepted' };
-        if (how === 'included')
+        // The convention is about open objects only.
+        if (how !== 'open')
             return { why: 'The object stands inside a keyword that turns the answer around' };
         const itself = new Map();
         this.put({ v: site, ctx: this.roots[0].ctx }, true, itself);

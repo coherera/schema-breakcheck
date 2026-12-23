@@ -228,3 +228,30 @@ describe.each(Object.keys(DRAFTS))('what ajv rejects is never called safe, %s', 
     expect(all.filter((r) => r.tool === 'safe' && !r.added && r.gained !== undefined).map((r) => `${r.name} | ${r.place}: safe, but ${JSON.stringify(r.gained)} is now accepted`)).toEqual([]);
   });
 });
+
+describe('checks of the proof that random schemas seldom get to', () => {
+  const $schema = 'https://json-schema.org/draft/2020-12/schema';
+  const says = (make: (added: object) => object): [object, object, string[]] => {
+    const [before, after] = [{ $schema, ...make({}) }, { $schema, ...make({ note: { type: 'integer' } }) }];
+    return [before, after, diffJsonSchema(before, after).map((c) => `${c.class} ${c.pointer}`)];
+  };
+  const breaks = (before: object, after: object, data: unknown): void => {
+    const [old, now] = [ajv2020.compile(before), ajv2020.compile(after)];
+    expect([old(data), now(data)]).toEqual([true, false]);
+    expect(byConvention((d) => old(d), (d) => now(d), data, ['note'])).toBe(false);
+  };
+  it('uniqueItems inside a keyword that turns the answer around', () => {
+    const [before, after, classes] = says((p) => ({ not: { uniqueItems: true }, items: { properties: p } }));
+    expect(classes).toEqual(['unknown /items/properties/note']);
+    breaks(before, after, [{ note: 'x' }, { note: 'x' }]);
+  });
+  it('a branch of anyOf that no longer evaluates the other properties', () => {
+    const [before, after, classes] = says((p) => ({ anyOf: [{ properties: { other: true, ...p } }, { properties: { note: { type: 'string' } } }], unevaluatedProperties: false }));
+    expect(classes).toEqual(['unknown /anyOf']);
+    breaks(before, after, { note: 'x', other: 5 });
+  });
+  it('a closed definition that is also used inside oneOf', () => {
+    const [, , classes] = says((p) => ({ $defs: { A: { properties: { id: true, ...p }, additionalProperties: false } }, properties: { x: { $ref: '#/$defs/A' } }, oneOf: [{ properties: { x: { $ref: '#/$defs/A' } } }, { required: ['no'] }] }));
+    expect(classes).toEqual(['unknown /properties/x/properties/note', 'unknown /oneOf']);
+  });
+});

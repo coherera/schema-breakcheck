@@ -8544,7 +8544,7 @@ var Prover = class {
     const places = isObj(site) ? this.places.get(site) : void 0;
     if (!places) return { why: "The old schema has no object there that the property could be added to" };
     if (how !== "open" && places.every((p) => p.upward)) return { proof: how === "closed" ? "not allowed before" : "accepts all that was accepted" };
-    if (how === "included") return { why: "The object stands inside a keyword that turns the answer around" };
+    if (how !== "open") return { why: "The object stands inside a keyword that turns the answer around" };
     const itself = /* @__PURE__ */ new Map();
     this.put({ v: site, ctx: this.roots[0].ctx }, true, itself);
     for (const { others, blind } of places) {
