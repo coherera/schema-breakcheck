@@ -31,6 +31,13 @@ describe('dbt rules', () => {
     const p = (d: string): Record<string, string> => ({ [`${d}/dbt_project.yml`]: '', [`${d}/models/s.yml`]: yml({ name: 'm' }) });
     expect(diffDbt(p('x'), p('y'))).toEqual([]);
   });
+  it('+contract on a model is not a contract: the + prefix is for dbt_project.yml', () => {
+    const plus = { config: { '+contract': { enforced: true } } };
+    const got = one({ ...col(), ...plus }, plus);
+    expect(brief(got)).toEqual(['DBT004 /models/m/columns/id']);
+    expect(got[0]?.message).toContain('contract: not stated here');
+    expect(brief(one({}, plus))).toEqual(['DBT901 /models/m/config/+contract']);
+  });
   it('DBT003, DBT004 column removed', () => {
     expect(brief(one({ ...on, ...col() }, on))).toEqual(['DBT003 /models/m/columns/id']);
     expect(brief(one({ contract: { enforced: true }, ...col() }, { contract: { enforced: true } }))).toEqual(['DBT003 /models/m/columns/id']);

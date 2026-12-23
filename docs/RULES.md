@@ -114,6 +114,8 @@ The same rules apply inside `properties`, `items` and a schema-valued `additiona
 
 Contract enforcement is read from the model's own `config.contract.enforced` (or `contract.enforced`). If it is inherited from `dbt_project.yml`, it is NOT seen, and the result says `contract: not stated here` on each DBT004 and DBT006.
 
+On a model, write `contract`, not `+contract`. dbt's documentation says that [the `+` prefix does not apply to `config` in a `.yml` file](https://docs.getdbt.com/reference/resource-configs/plus-prefix), so `config: {+contract: {enforced: true}}` on a model is read as a contract that is not stated, and a change to that key is DBT901.
+
 A model file is a `.sql` or `.py` file under the `model-paths` of its `dbt_project.yml` (`source-paths`, its old name, when only that is stated; `models` when neither is). A script with the same name elsewhere is not one.
 
 Settings are read from the top level of a model and from its `config`. Settings in a `config()` block inside a `.sql` file are not seen. What a model inherits from `dbt_project.yml` is not worked out either; a change there is DBT019.
