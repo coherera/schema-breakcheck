@@ -8541,8 +8541,10 @@ var Prover = class {
   }
   roots;
   unevaluated;
+  /** By object, and not by the meaning it has in one place: a property that is added to an alias is added in all of them. */
   places = /* @__PURE__ */ new Map();
   seen = /* @__PURE__ */ new Set();
+  /** For values in `const` and `enum`, which mean the same everywhere. For schemas see Side.place. */
   ids = /* @__PURE__ */ new Map();
   steps = 0;
   /** Why no added property can be proven safe in this schema. */
@@ -8560,7 +8562,7 @@ var Prover = class {
     if (how !== "open" && places.every((p) => p.upward)) return { proof: how === "closed" ? "not allowed before" : "accepts all that was accepted" };
     if (how !== "open") return { why: "The object stands inside a keyword that turns the answer around" };
     const itself = /* @__PURE__ */ new Map();
-    this.put({ v: site, ctx: this.roots[0].ctx }, true, itself);
+    this.put(places[0].here, true, itself);
     for (const { others, blind, off } of places) {
       const why = blind ?? (off === void 0 ? this.judged([...others, ...itself.values()], name) : `The object stands inside ${off}`);
       if (why !== void 0) return { why };
@@ -8606,7 +8608,7 @@ var Prover = class {
   }
   /** All that this schema applies to the same value: itself, and what its keywords bring in. */
   all(n, sure, into, seen) {
-    const key = `${this.id(n.v)}${sure}`;
+    const key = `${n.ctx.side.place(n)}${sure}`;
     if (!isObj(n.v) || seen.has(key)) return void 0;
     seen.add(key);
     this.step();
@@ -8616,7 +8618,7 @@ var Prover = class {
     return blind;
   }
   put(n, sure, into) {
-    const key = `${this.id(n.v)}${sure ? "!" : ""}`;
+    const key = `${n.ctx.side.place(n)}${sure ? "!" : ""}`;
     if (Object.keys(n.v).some((k) => FOLLOWED.has(k))) into.set(key, { key, schema: n, sure });
     this.putValues(n.v, into);
   }
@@ -8635,7 +8637,7 @@ var Prover = class {
   visit(n, others, upward, blindAbove, off) {
     if (this.lost !== void 0 || !isObj(n.v)) return;
     this.step();
-    const key = `${this.id(n.v)} ${upward} ${blindAbove ?? ""} ${off ?? ""} ${others.map((o) => o.key).sort().join()}`;
+    const key = `${n.ctx.side.place(n)} ${upward} ${blindAbove ?? ""} ${off ?? ""} ${others.map((o) => o.key).sort().join()}`;
     if (this.seen.has(key)) return;
     this.seen.add(key);
     for (const k of ["$dynamicRef", "$recursiveRef"]) if (Object.hasOwn(n.v, k)) this.lost = `${k} can lead to different places, so the tool cannot tell what says something about it`;
@@ -8652,7 +8654,7 @@ var Prover = class {
       for (const [k, j] of b.into) together.set(k, j);
     }
     const beside = [...others, ...together.values()];
-    this.places.set(n.v, [...this.places.get(n.v) ?? [], { others: beside, upward, blind, off }]);
+    this.places.set(n.v, [...this.places.get(n.v) ?? [], { here: n, others: beside, upward, blind, off }]);
     subs.forEach((s, i) => {
       const rest = /* @__PURE__ */ new Map();
       let why = blindAbove ?? this.unreadable(n);
@@ -8830,6 +8832,7 @@ var isModern = (draft) => /^([67]|2019-09|2020-12|next)$/.test(draft);
 var isLegacy = (draft) => /^[1-7]$/.test(draft);
 var BEFORE_6 = 'Before draft 6 a schema can be named by "id", which the tool does not follow, so it cannot say that this is safe.';
 var MAX_BASES = 32;
+var sides = 0;
 var split = (ref) => {
   const hash = ref.indexOf("#");
   return hash < 0 ? [ref, ""] : [ref.slice(0, hash), decode(ref.slice(hash + 1))];
@@ -8850,6 +8853,50 @@ var Side = class {
   /** Why the tool may not know everything that judges a value, when there is a reason. Then no change is safe. */
   doubt;
   surveys = /* @__PURE__ */ new Map();
+  nr = sides++;
+  numbers = /* @__PURE__ */ new Map();
+  contexts = /* @__PURE__ */ new Map();
+  numbered = /* @__PURE__ */ new WeakMap();
+  placed = /* @__PURE__ */ new WeakMap();
+  /** By the number of an object: the contexts it was seen in. */
+  seenIn = /* @__PURE__ */ new Map();
+  number(v) {
+    let nr = this.numbers.get(v);
+    if (nr === void 0) this.numbers.set(v, nr = this.numbers.size);
+    return nr;
+  }
+  /**
+   * The key for all that is remembered about a schema. The object alone is not enough: an alias in a YAML file is one
+   * object in several places, and what it means depends on the file, the base URI, the schema that `#/...` starts from
+   * and the draft. Two places where all of these are the same mean the same, so the way to them is not in the key.
+   */
+  place(n) {
+    let here = this.placed.get(n.ctx);
+    if (!here) this.placed.set(n.ctx, here = /* @__PURE__ */ new Map());
+    let key = here.get(n.v);
+    if (key === void 0) here.set(n.v, key = this.placeOf(this.enter(n.v, n.ctx)));
+    return key;
+  }
+  placeOf({ v, ctx }) {
+    const nr = this.number(v);
+    if (typeof v !== "object" || v === null) return `${this.nr}.${nr}`;
+    let context = this.numbered.get(ctx);
+    if (context === void 0) {
+      const key = JSON.stringify([ctx.file, ctx.base, this.number(ctx.root), ctx.draft]);
+      context = this.contexts.get(key) ?? this.contexts.size;
+      this.contexts.set(key, context);
+      this.numbered.set(ctx, context);
+    }
+    const all = this.seenIn.get(nr);
+    if (!all) this.seenIn.set(nr, [context]);
+    else if (!all.includes(context)) {
+      if (all.length >= MAX_BASES) {
+        this.doubt ??= `${show(this.fileName(ctx))} has a schema that stands in too many places with different addresses, so the tool cannot say that this is safe.`;
+        [context] = all;
+      } else all.push(context);
+    }
+    return `${this.nr}.${nr}.${context}`;
+  }
   /** The context that applies inside `v`: an `$id` starts a new base. */
   enter(v, ctx) {
     if (ctx.root === v) return { v, ctx };
@@ -8872,13 +8919,14 @@ var Side = class {
     const $schema = own(schema, "$schema");
     const root = this.enter(schema, { side: this, file, base, root: void 0, draft: $schema === void 0 ? inherited : draftOf($schema) });
     if (root.ctx.root === void 0) root.ctx = { ...root.ctx, root: schema };
-    const doc = { root, ids: /* @__PURE__ */ new Map([[base, root]]), anchors: /* @__PURE__ */ new Map(), known: /* @__PURE__ */ new Map(), dated: $schema !== void 0 };
+    const doc = { root, ids: /* @__PURE__ */ new Map([[base, root]]), anchors: /* @__PURE__ */ new Map(), known: /* @__PURE__ */ new Set(), dated: $schema !== void 0 };
     this.files.push(doc);
     const stack = [root];
     while (stack.length > 0) {
       const n = stack.pop();
-      if (!isObj(n.v) || doc.known.has(n.v)) continue;
-      doc.known.set(n.v, n.ctx);
+      const at = this.place(n);
+      if (!isObj(n.v) || doc.known.has(at)) continue;
+      doc.known.add(at);
       if (Object.hasOwn(n.v, "unevaluatedProperties") || Object.hasOwn(n.v, "unevaluatedItems")) this.unevaluated = true;
       if (isOld(n.ctx.draft) || !isModern(n.ctx.draft) && typeof own(n.v, "id") === "string") this.doubt ??= BEFORE_6;
       if (n.ctx.draft.startsWith("not known") && typeof own(n.v, "$ref") === "string" && besidesRef(n.v, true).some((k) => !IDENTITY.has(k))) {
@@ -8897,7 +8945,7 @@ var Side = class {
   survey(doc) {
     const done = this.surveys.get(doc);
     if (done) return done;
-    const out = { names: /* @__PURE__ */ new Map(), dynamic: /* @__PURE__ */ new Map(), bases: /* @__PURE__ */ new Map() };
+    const out = { names: /* @__PURE__ */ new Map(), dynamic: /* @__PURE__ */ new Map(), bases: /* @__PURE__ */ new Map(), anywhere: /* @__PURE__ */ new Map() };
     this.surveys.set(doc, out);
     const put = (into, key, x) => void (into.get(key)?.push(x) ?? into.set(key, [x]));
     const stack = [{ v: doc.root.v, ctx: doc.root.ctx, bases: [this.fileBase(doc.root.ctx.file)] }];
@@ -8908,22 +8956,25 @@ var Side = class {
         continue;
       }
       if (!isObj(v)) continue;
-      const known = doc.known.get(v);
-      const n = { v, ctx: known ?? this.enter(v, above).ctx };
+      const n = this.enter(v, above);
+      const at = this.place(n);
+      const known = doc.known.has(at);
       const ids = [own(v, "$id"), isModern(n.ctx.draft) ? void 0 : own(v, "id")].filter((x) => typeof x === "string").map(split);
       const moved = ids.flatMap(([path]) => path === "" ? [] : from.map((b) => resolveUri(path, b)));
       const sure = known && isModern(n.ctx.draft) && !(isLegacy(n.ctx.draft) && typeof own(v, "$ref") === "string");
-      const seen = out.bases.get(v);
+      const seen = out.bases.get(at);
       const bases = moved.length === 0 && !seen ? from : [.../* @__PURE__ */ new Set([...seen ?? [], ...sure && moved.length > 0 ? [] : from, ...moved])];
       if (seen && bases.length === seen.length) continue;
       if (bases.length > MAX_BASES) {
         this.doubt ??= `${show(this.fileName(n.ctx))} has too many schemas with a name inside each other, so the tool cannot say that this is safe.`;
         continue;
       }
-      out.bases.set(v, bases);
+      out.bases.set(at, bases);
+      out.anywhere.set(v, [.../* @__PURE__ */ new Set([...out.anywhere.get(v) ?? [], ...bases])]);
       const name = (uri, fragment) => {
         const key = fragment === "" ? uri : `${uri}#${fragment}`;
-        put(out.names, key, { node: n, hidden: (fragment === "" ? doc.ids : doc.anchors).get(key)?.v !== v });
+        const found = (fragment === "" ? doc.ids : doc.anchors).get(key);
+        put(out.names, key, { node: n, hidden: !found || this.place(found) !== at });
       };
       for (const [path, fragment] of ids) for (const b of from) if (path !== "" || fragment !== "") name(path === "" ? b : resolveUri(path, b), fragment);
       for (const k of ["$anchor", "$dynamicAnchor"]) if (typeof v[k] === "string" && Object.hasOwn(v, k)) for (const b of bases) name(b, v[k]);
@@ -8943,7 +8994,8 @@ var Side = class {
     return [...this.survey(this.rootDoc).names].filter(([, all]) => all.some((x) => x.hidden && (schema || typeof own(x.node.v, "$id") === "string"))).map(([name]) => name.replace(/#.*$/s, ""));
   }
   fileName(ctx) {
-    return isUrl(ctx.file) ? ctx.file : posix3.relative(posix3.dirname(this.rootDoc.root.ctx.file), ctx.file);
+    const from = this.rootDoc?.root.ctx.file ?? ctx.file;
+    return isUrl(ctx.file) ? ctx.file : posix3.relative(posix3.dirname(from), ctx.file);
   }
   /**
    * Reads every file that this schema leads to, and looks for references that the tool cannot follow although they lead,
@@ -8956,8 +9008,8 @@ var Side = class {
     const visit = () => {
       while (stack.length > 0) {
         const n = stack.pop();
-        if (!isObj(n.v) || seen.has(n.v)) continue;
-        seen.add(n.v);
+        if (!isObj(n.v) || seen.has(this.place(n))) continue;
+        seen.add(this.place(n));
         for (const k of ["$ref", ...DYNAMIC]) {
           const ref = own(n.v, k);
           if (typeof ref !== "string") continue;
@@ -8989,9 +9041,11 @@ var Side = class {
   elsewhere(k, ref, n, seen) {
     const [path, fragment] = split(ref);
     const to = this.resolve(ref, n.ctx);
+    const target = to && this.place(to);
     const others = /* @__PURE__ */ new Set();
     const doc = this.docs.get(keyOf(n.ctx.file));
-    for (const base of this.survey(doc).bases.get(n.v) ?? [n.ctx.base]) {
+    const { bases, anywhere } = this.survey(doc);
+    for (const base of bases.get(this.place(n)) ?? anywhere.get(n.v) ?? [n.ctx.base]) {
       const uri = path === "" ? base : resolveUri(path, base);
       const at = [];
       if (path !== "") {
@@ -9005,12 +9059,13 @@ var Side = class {
       }
       for (const x of at) {
         const there = pointer ? this.point(x, fragment) : x;
-        const compared = k === "$dynamicRef" && !pointer && own(there?.v, "$dynamicAnchor") === fragment && seen.has(there?.v);
-        if (there && there.v !== to?.v && !compared) others.add(there);
+        if (!there) continue;
+        const compared = k === "$dynamicRef" && !pointer && own(there.v, "$dynamicAnchor") === fragment && seen.has(this.place(there));
+        if (this.place(there) !== target && !compared) others.add(there);
       }
     }
     if (k !== "$ref" && (!to || (k === "$dynamicRef" ? own(to.v, "$dynamicAnchor") === fragment : own(to.v, "$recursiveAnchor") === true))) {
-      for (const d of this.files) for (const x of this.survey(d).dynamic.get(k === "$dynamicRef" ? fragment : "") ?? []) if (!seen.has(x.v)) others.add(x);
+      for (const d of this.files) for (const x of this.survey(d).dynamic.get(k === "$dynamicRef" ? fragment : "") ?? []) if (!seen.has(this.place(x))) others.add(x);
     }
     return { missing: !to && this.resolve(path, n.ctx) !== void 0, others: [...others] };
   }
@@ -9056,7 +9111,8 @@ var Side = class {
         for (const file of this.places(path, uri, ctx)) {
           doc = this.load(file, ctx.file);
           const named = doc && !doc.ids.has(uri) && this.finder.find?.(uri) === file ? this.survey(doc).names.get(uri) : void 0;
-          at = named?.every((x) => x.node.v !== doc?.root.v) ? void 0 : doc?.ids.get(uri) ?? doc?.root;
+          const top = doc && this.place(doc.root);
+          at = named?.every((x) => this.place(x.node) !== top) ? void 0 : doc?.ids.get(uri) ?? doc?.root;
           if (at) break;
         }
       }
@@ -9083,6 +9139,7 @@ var Side = class {
 function sameFiles(x, y) {
   return x.files.length === y.files.length && x.files.every((d, i) => deepEqual(d.root.v, y.files[i]?.root.v));
 }
+var placeOf = (n) => n.ctx.side.place(n);
 var LISTED = /* @__PURE__ */ new Set([...SCHEMA_MAPS, ...SCHEMA_LISTS, ...SCHEMA_VALUES, ...IDENTITY, "$ref", "$dynamicRef", "$recursiveRef", "enum", "const"]);
 var isOpaque = (k) => !LISTED.has(k) && !isAnnotation(k);
 function refsIn(node) {
@@ -9091,8 +9148,10 @@ function refsIn(node) {
   const stack = [node];
   while (stack.length > 0) {
     const { v, ctx } = stack.pop();
-    if (typeof v !== "object" || v === null || seen.has(v)) continue;
-    seen.add(v);
+    if (typeof v !== "object" || v === null) continue;
+    const at = placeOf({ v, ctx });
+    if (seen.has(at)) continue;
+    seen.add(at);
     if (Array.isArray(v)) for (const x of v) stack.push({ v: x, ctx });
     if (!isObj(v)) continue;
     const n = ctx.side.enter(v, ctx);
@@ -9111,8 +9170,9 @@ function expand(node, seen = /* @__PURE__ */ new Set()) {
   const kw = new Map(entries.map(([k, sub]) => [k, { v: sub, ctx }]));
   if (typeof ref !== "string") return { kind: "schema", kw, ctx };
   const target = ctx.side.resolve(ref, ctx);
-  if (!target || seen.has(v)) return { kind: "unresolved", ref, stamp: target ? "" : ctx.side.stamp(ref, ctx), kw };
-  seen.add(v);
+  const at = placeOf(node);
+  if (!target || seen.has(at)) return { kind: "unresolved", ref, stamp: target ? "" : ctx.side.stamp(ref, ctx), kw };
+  seen.add(at);
   const to = expand(target, seen);
   const notes = [];
   const asserts = [];
@@ -9158,8 +9218,10 @@ function sites(node) {
   const beside = isObj(node.v) ? besideRef.get(node.v) : void 0;
   if (beside) return [beside];
   const chain = [];
+  const seen = /* @__PURE__ */ new Set();
   let n = node;
-  while (n && !chain.includes(n.v)) {
+  while (n && !seen.has(placeOf(n))) {
+    seen.add(placeOf(n));
     n = n.ctx.side.enter(n.v, n.ctx);
     chain.push(n.v);
     const ref = own(n.v, "$ref");
@@ -9173,7 +9235,6 @@ var Differ = class {
     this.prover = prover;
   }
   prover;
-  ids = /* @__PURE__ */ new Map();
   cache = /* @__PURE__ */ new Map();
   active = /* @__PURE__ */ new Set();
   /** Pairs `same` has settled, so each part of a large schema is walked once and not once per `anyOf`. */
@@ -9188,19 +9249,13 @@ var Differ = class {
     if (a.ctx.draft !== b.ctx.draft && a.ctx.side !== ANY.ctx.side && b.ctx.side !== ANY.ctx.side) this.redrafted = true;
   }
   pair(a, b) {
-    const id = (v) => {
-      const known = this.ids.get(v);
-      if (known !== void 0) return known;
-      this.ids.set(v, this.ids.size);
-      return this.ids.size - 1;
-    };
-    return `${id(a)}:${id(b)}`;
+    return `${placeOf(a)}:${placeOf(b)}`;
   }
   /** Pointers in the result are relative to this place. Recursion through `$ref` ends at a pair already being compared. */
   diff(old, now) {
     const o = old.ctx.side.enter(old.v, old.ctx);
     const n = now.ctx.side.enter(now.v, now.ctx);
-    const key = this.pair(o.v, n.v);
+    const key = this.pair(o, n);
     const known = this.cache.get(key);
     if (known) return known;
     if (this.active.has(key)) return [];
@@ -9341,8 +9396,8 @@ var Differ = class {
       }
     }
     const uncovered = (at, what) => {
-      const sides = [...a.values(), ...b.values()].map((n) => n.ctx.side);
-      if (sides.some((x) => x.unevaluated)) add("JS900", at, `${what} was removed. The schema also uses unevaluatedProperties or unevaluatedItems, which may now reject what it covered.`);
+      const sides2 = [...a.values(), ...b.values()].map((n) => n.ctx.side);
+      if (sides2.some((x) => x.unevaluated)) add("JS900", at, `${what} was removed. The schema also uses unevaluatedProperties or unevaluatedItems, which may now reject what it covered.`);
     };
     const odd = (k, detail) => {
       const [x, y] = [a.get(k), b.get(k)];
@@ -9589,7 +9644,7 @@ var Differ = class {
         current = next.parent;
         continue;
       }
-      const key = this.pair(a.v, b.v);
+      const key = this.pair(a, b);
       if (equal.has(key) || parents.has(key)) continue;
       parents.set(key, next.parent);
       current = key;
@@ -9645,8 +9700,9 @@ function follow(node, loose) {
   const seen = /* @__PURE__ */ new Set();
   let n = node.ctx.side.enter(node.v, node.ctx);
   while (isObj(n.v) && typeof n.v.$ref === "string" && besidesRef(n.v, loose).length === 0) {
-    if (seen.has(n.v)) return void 0;
-    seen.add(n.v);
+    const at = placeOf(n);
+    if (seen.has(at)) return void 0;
+    seen.add(at);
     const target = n.ctx.side.resolve(n.v.$ref, n.ctx);
     if (!target) break;
     n = target;
@@ -9684,8 +9740,8 @@ function closure(nodes) {
   const stack = [...nodes];
   while (stack.length > 0) {
     const n = stack.pop();
-    if (!isObj(n.v) || seen.has(n.v)) continue;
-    seen.add(n.v);
+    if (!isObj(n.v) || seen.has(placeOf(n))) continue;
+    seen.add(placeOf(n));
     const e = expand(n.ctx.side.enter(n.v, n.ctx));
     if (e.kind === "split") stack.push(e.target, e.siblings);
     if (e.kind !== "schema" && e.kind !== "unresolved") continue;
@@ -9726,8 +9782,8 @@ function reached(root) {
   const stack = [root];
   while (stack.length > 0) {
     const n = stack.pop();
-    if (!isObj(n.v) || seen.has(n.v)) continue;
-    seen.add(n.v);
+    if (!isObj(n.v) || seen.has(placeOf(n))) continue;
+    seen.add(placeOf(n));
     const target = typeof n.v.$ref === "string" ? n.ctx.side.resolve(n.v.$ref, n.ctx) : void 0;
     if (target) stack.push(target);
     for (const sub of subschemas(n.v, false)) stack.push(n.ctx.side.enter(sub, n.ctx));
@@ -9772,7 +9828,7 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
     const now = new Side(newSchema, file, opts.now ?? {}).rootDoc.root;
     for (const { ctx } of [old, now]) ctx.side.explore();
     const used = reached(old);
-    const unused = definitions(old).filter((d) => !used.has(d.node.v));
+    const unused = definitions(old).filter((d) => !used.has(placeOf(d.node)));
     const differ = new Differ(new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated));
     let found = [...differ.diff(old, now)];
     for (const { node, path } of unused) {
@@ -10080,8 +10136,8 @@ function checkRepo(git, opts) {
   let described = 0;
   for (const { old, now } of pairs) {
     const label = (now ?? old)?.path;
-    const sides = [[old, oldFiles], [now, newFiles]];
-    for (const [e, into] of sides) {
+    const sides2 = [[old, oldFiles], [now, newFiles]];
+    for (const [e, into] of sides2) {
       if (!e || inSkippedDir(e.path)) continue;
       if (/\.(sql|py)$/i.test(e.path)) into.push([e.path, ""]);
       else if (isProjectFile(e.path)) into.push([e.path, text(e) ?? ""]);
@@ -10109,7 +10165,7 @@ function checkRepo(git, opts) {
       changes.push(change("DBT902", label, "", STRAYED));
       continue;
     }
-    for (const [e, into] of sides) if (e && !doubles.get(into)?.(e)) into.push([e.path, text(e) ?? ""]);
+    for (const [e, into] of sides2) if (e && !doubles.get(into)?.(e)) into.push([e.path, text(e) ?? ""]);
     if ([old, now].some((e) => e && !parseYaml(text(e) ?? "").ok)) skipped.push({ file: label, reason: "could not be parsed as YAML" });
   }
   changes.push(...diffDbt(Object.fromEntries(oldFiles), Object.fromEntries(newFiles)).filter((c) => !isProjectFile(c.file) || governs(c.file)));

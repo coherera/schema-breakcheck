@@ -63,8 +63,10 @@ function anything(v) {
 export class Prover {
     roots;
     unevaluated;
+    /** By object, and not by the meaning it has in one place: a property that is added to an alias is added in all of them. */
     places = new Map();
     seen = new Set();
+    /** For values in `const` and `enum`, which mean the same everywhere. For schemas see Side.place. */
     ids = new Map();
     steps = 0;
     /** Why no added property can be proven safe in this schema. */
@@ -95,7 +97,7 @@ export class Prover {
         if (how !== 'open')
             return { why: 'The object stands inside a keyword that turns the answer around' };
         const itself = new Map();
-        this.put({ v: site, ctx: this.roots[0].ctx }, true, itself);
+        this.put(places[0].here, true, itself);
         for (const { others, blind, off } of places) {
             const why = blind ?? (off === undefined ? this.judged([...others, ...itself.values()], name) : `The object stands inside ${off}`);
             if (why !== undefined)
@@ -164,7 +166,7 @@ export class Prover {
     }
     /** All that this schema applies to the same value: itself, and what its keywords bring in. */
     all(n, sure, into, seen) {
-        const key = `${this.id(n.v)}${sure}`;
+        const key = `${n.ctx.side.place(n)}${sure}`;
         if (!isObj(n.v) || seen.has(key))
             return undefined;
         seen.add(key);
@@ -176,7 +178,7 @@ export class Prover {
         return blind;
     }
     put(n, sure, into) {
-        const key = `${this.id(n.v)}${sure ? '!' : ''}`;
+        const key = `${n.ctx.side.place(n)}${sure ? '!' : ''}`;
         if (Object.keys(n.v).some((k) => FOLLOWED.has(k)))
             into.set(key, { key, schema: n, sure });
         this.putValues(n.v, into);
@@ -200,7 +202,7 @@ export class Prover {
         if (this.lost !== undefined || !isObj(n.v))
             return;
         this.step();
-        const key = `${this.id(n.v)} ${upward} ${blindAbove ?? ''} ${off ?? ''} ${others.map((o) => o.key).sort().join()}`;
+        const key = `${n.ctx.side.place(n)} ${upward} ${blindAbove ?? ''} ${off ?? ''} ${others.map((o) => o.key).sort().join()}`;
         if (this.seen.has(key))
             return;
         this.seen.add(key);
@@ -222,7 +224,7 @@ export class Prover {
                 together.set(k, j);
         }
         const beside = [...others, ...together.values()];
-        this.places.set(n.v, [...(this.places.get(n.v) ?? []), { others: beside, upward, blind, off }]);
+        this.places.set(n.v, [...(this.places.get(n.v) ?? []), { here: n, others: beside, upward, blind, off }]);
         // Into each schema for the same value, with all the rest beside it.
         subs.forEach((s, i) => {
             const rest = new Map();

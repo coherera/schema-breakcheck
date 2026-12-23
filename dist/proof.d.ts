@@ -10,8 +10,10 @@ export type Proof = 'annotation' | 'not allowed before' | 'accepts all that was 
 export declare class Prover {
     private roots;
     private unevaluated;
+    /** By object, and not by the meaning it has in one place: a property that is added to an alias is added in all of them. */
     private places;
     private seen;
+    /** For values in `const` and `enum`, which mean the same everywhere. For schemas see Side.place. */
     private ids;
     private steps;
     /** Why no added property can be proven safe in this schema. */

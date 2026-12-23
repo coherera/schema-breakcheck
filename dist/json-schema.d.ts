@@ -19,8 +19,8 @@ interface Doc {
     /** The schemas that the tool finds by name: those in the places where a draft from 6 on has schemas. */
     ids: Map<string, Node>;
     anchors: Map<string, Node>;
-    /** Every place where a schema can stand, with what applies there. */
-    known: Map<unknown, Ctx>;
+    /** Every place where a schema can stand: see Side.place. */
+    known: Set<string>;
     /** The file has a `$schema` of its own. */
     dated: boolean;
 }
@@ -43,7 +43,22 @@ declare class Side {
     /** Why the tool may not know everything that judges a value, when there is a reason. Then no change is safe. */
     doubt: string | undefined;
     private surveys;
+    private readonly nr;
+    private numbers;
+    private contexts;
+    private numbered;
+    private placed;
+    /** By the number of an object: the contexts it was seen in. */
+    private seenIn;
     constructor(schema: unknown, file: string, finder: Finder);
+    private number;
+    /**
+     * The key for all that is remembered about a schema. The object alone is not enough: an alias in a YAML file is one
+     * object in several places, and what it means depends on the file, the base URI, the schema that `#/...` starts from
+     * and the draft. Two places where all of these are the same mean the same, so the way to them is not in the key.
+     */
+    place(n: Node): string;
+    private placeOf;
     /** The context that applies inside `v`: an `$id` starts a new base. */
     enter(v: unknown, ctx: Ctx): Node;
     private fileBase;

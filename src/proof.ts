@@ -72,6 +72,7 @@ interface Judge {
   sure: boolean;
 }
 interface Place {
+  here: Node;
   others: Judge[];
   /** Accepting more here can only make the whole schema accept more. */
   upward: boolean;
@@ -93,8 +94,10 @@ function anything(v: unknown): boolean {
 }
 
 export class Prover {
+  /** By object, and not by the meaning it has in one place: a property that is added to an alias is added in all of them. */
   private places = new Map<object, Place[]>();
   private seen = new Set<string>();
+  /** For values in `const` and `enum`, which mean the same everywhere. For schemas see Side.place. */
   private ids = new Map<unknown, number>();
   private steps = 0;
   /** Why no added property can be proven safe in this schema. */
@@ -118,7 +121,7 @@ export class Prover {
     // The convention is about an open object that nothing else speaks about.
     if (how !== 'open') return { why: 'The object stands inside a keyword that turns the answer around' };
     const itself = new Map<string, Judge>();
-    this.put({ v: site, ctx: (this.roots[0] as Node).ctx }, true, itself);
+    this.put((places[0] as Place).here, true, itself);
     for (const { others, blind, off } of places) {
       const why = blind ?? (off === undefined ? this.judged([...others, ...itself.values()], name) : `The object stands inside ${off}`);
       if (why !== undefined) return { why };
@@ -176,7 +179,7 @@ export class Prover {
 
   /** All that this schema applies to the same value: itself, and what its keywords bring in. */
   private all(n: Node, sure: boolean, into: Map<string, Judge>, seen: Set<string>): string | undefined {
-    const key = `${this.id(n.v)}${sure}`;
+    const key = `${n.ctx.side.place(n)}${sure}`;
     if (!isObj(n.v) || seen.has(key)) return undefined;
     seen.add(key);
     this.step();
@@ -187,7 +190,7 @@ export class Prover {
   }
 
   private put(n: Node, sure: boolean, into: Map<string, Judge>): void {
-    const key = `${this.id(n.v)}${sure ? '!' : ''}`;
+    const key = `${n.ctx.side.place(n)}${sure ? '!' : ''}`;
     if (Object.keys(n.v as Obj).some((k) => FOLLOWED.has(k))) into.set(key, { key, schema: n, sure });
     this.putValues(n.v, into);
   }
@@ -210,7 +213,7 @@ export class Prover {
   private visit(n: Node, others: Judge[], upward: boolean, blindAbove: string | undefined, off: string | undefined): void {
     if (this.lost !== undefined || !isObj(n.v)) return;
     this.step();
-    const key = `${this.id(n.v)} ${upward} ${blindAbove ?? ''} ${off ?? ''} ${others.map((o) => o.key).sort().join()}`;
+    const key = `${n.ctx.side.place(n)} ${upward} ${blindAbove ?? ''} ${off ?? ''} ${others.map((o) => o.key).sort().join()}`;
     if (this.seen.has(key)) return;
     this.seen.add(key);
     // A dynamic reference can lead to any schema with that anchor, also back to one that is looked at here.
@@ -229,7 +232,7 @@ export class Prover {
       for (const [k, j] of b.into) together.set(k, j);
     }
     const beside = [...others, ...together.values()];
-    this.places.set(n.v, [...(this.places.get(n.v) ?? []), { others: beside, upward, blind, off }]);
+    this.places.set(n.v, [...(this.places.get(n.v) ?? []), { here: n, others: beside, upward, blind, off }]);
 
     // Into each schema for the same value, with all the rest beside it.
     subs.forEach((s, i) => {
