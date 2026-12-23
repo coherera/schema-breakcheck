@@ -118,7 +118,7 @@ var require_visit = __commonJS({
     var BREAK = /* @__PURE__ */ Symbol("break visit");
     var SKIP = /* @__PURE__ */ Symbol("skip children");
     var REMOVE = /* @__PURE__ */ Symbol("remove node");
-    function visit(node, visitor) {
+    function visit2(node, visitor) {
       const visitor_ = initVisitor(visitor);
       if (identity.isDocument(node)) {
         const cd = visit_(null, node.contents, visitor_, Object.freeze([node]));
@@ -127,9 +127,9 @@ var require_visit = __commonJS({
       } else
         visit_(null, node, visitor_, Object.freeze([]));
     }
-    visit.BREAK = BREAK;
-    visit.SKIP = SKIP;
-    visit.REMOVE = REMOVE;
+    visit2.BREAK = BREAK;
+    visit2.SKIP = SKIP;
+    visit2.REMOVE = REMOVE;
     function visit_(key, node, visitor, path) {
       const ctrl = callVisitor(key, node, visitor, path);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
@@ -263,7 +263,7 @@ var require_visit = __commonJS({
         throw new Error(`Cannot replace node with ${pt} parent`);
       }
     }
-    exports.visit = visit;
+    exports.visit = visit2;
     exports.visitAsync = visitAsync;
   }
 });
@@ -273,7 +273,7 @@ var require_directives = __commonJS({
   "node_modules/yaml/dist/doc/directives.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var visit = require_visit();
+    var visit2 = require_visit();
     var escapeChars = {
       "!": "%21",
       ",": "%2C",
@@ -417,7 +417,7 @@ var require_directives = __commonJS({
         let tagNames;
         if (doc && tagEntries.length > 0 && identity.isNode(doc.contents)) {
           const tags = {};
-          visit.visit(doc.contents, (_key, node) => {
+          visit2.visit(doc.contents, (_key, node) => {
             if (identity.isNode(node) && node.tag)
               tags[node.tag] = true;
           });
@@ -444,7 +444,7 @@ var require_anchors = __commonJS({
   "node_modules/yaml/dist/doc/anchors.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var visit = require_visit();
+    var visit2 = require_visit();
     function anchorIsValid(anchor) {
       if (/[\x00-\x19\s,[\]{}]/.test(anchor)) {
         const sa = JSON.stringify(anchor);
@@ -455,7 +455,7 @@ var require_anchors = __commonJS({
     }
     function anchorNames(root) {
       const anchors = /* @__PURE__ */ new Set();
-      visit.visit(root, {
+      visit2.visit(root, {
         Value(_key, node) {
           if (node.anchor)
             anchors.add(node.anchor);
@@ -635,7 +635,7 @@ var require_Alias = __commonJS({
   "node_modules/yaml/dist/nodes/Alias.js"(exports) {
     "use strict";
     var anchors = require_anchors();
-    var visit = require_visit();
+    var visit2 = require_visit();
     var identity = require_identity();
     var Node = require_Node();
     var toJS = require_toJS();
@@ -661,7 +661,7 @@ var require_Alias = __commonJS({
           nodes = ctx.aliasResolveCache;
         } else {
           nodes = [];
-          visit.visit(doc, {
+          visit2.visit(doc, {
             Node: (_key, node) => {
               if (identity.isAlias(node) || identity.hasAnchor(node))
                 nodes.push(node);
@@ -5583,15 +5583,15 @@ var require_cst_visit = __commonJS({
     var BREAK = /* @__PURE__ */ Symbol("break visit");
     var SKIP = /* @__PURE__ */ Symbol("skip children");
     var REMOVE = /* @__PURE__ */ Symbol("remove item");
-    function visit(cst, visitor) {
+    function visit2(cst, visitor) {
       if ("type" in cst && cst.type === "document")
         cst = { start: cst.start, value: cst.value };
       _visit(Object.freeze([]), cst, visitor);
     }
-    visit.BREAK = BREAK;
-    visit.SKIP = SKIP;
-    visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path) => {
+    visit2.BREAK = BREAK;
+    visit2.SKIP = SKIP;
+    visit2.REMOVE = REMOVE;
+    visit2.itemAtPath = (cst, path) => {
       let item = cst;
       for (const [field, index] of path) {
         const tok = item?.[field];
@@ -5602,8 +5602,8 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path) => {
-      const parent = visit.itemAtPath(cst, path.slice(0, -1));
+    visit2.parentCollection = (cst, path) => {
+      const parent = visit2.itemAtPath(cst, path.slice(0, -1));
       const field = path[path.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
@@ -5634,7 +5634,7 @@ var require_cst_visit = __commonJS({
       }
       return typeof ctrl === "function" ? ctrl(item, path) : ctrl;
     }
-    exports.visit = visit;
+    exports.visit = visit2;
   }
 });
 
@@ -7350,7 +7350,7 @@ var require_dist = __commonJS({
     var lineCounter = require_line_counter();
     var parser = require_parser();
     var publicApi = require_public_api();
-    var visit = require_visit();
+    var visit2 = require_visit();
     exports.Composer = composer.Composer;
     exports.Document = Document.Document;
     exports.Schema = Schema.Schema;
@@ -7378,8 +7378,8 @@ var require_dist = __commonJS({
     exports.parseAllDocuments = publicApi.parseAllDocuments;
     exports.parseDocument = publicApi.parseDocument;
     exports.stringify = publicApi.stringify;
-    exports.visit = visit.visit;
-    exports.visitAsync = visit.visitAsync;
+    exports.visit = visit2.visit;
+    exports.visitAsync = visit2.visitAsync;
   }
 });
 
@@ -7850,7 +7850,7 @@ function isProjectFile(path) {
   return /^dbt_project\.ya?ml$/.test(posix2.basename(path));
 }
 function describesModels(text) {
-  if (text === void 0 || !text.includes("models")) return false;
+  if (text === void 0 || !/models|\\/.test(text)) return false;
   const y = parseYaml(text);
   return y.ok ? own(y.value, "models") !== void 0 : /^\s*(["']?)models\1\s*:/m.test(text);
 }
@@ -9032,7 +9032,7 @@ var Side = class {
     const seen = /* @__PURE__ */ new Set();
     const refs = [];
     const stack = [this.rootDoc.root];
-    const visit = () => {
+    const visit2 = () => {
       while (stack.length > 0) {
         const n = stack.pop();
         if (!isObj(n.v) || seen.has(this.place(n))) continue;
@@ -9049,7 +9049,7 @@ var Side = class {
         for (const k of Object.keys(n.v).sort()) if (isOpaque(k)) stack.push(...refsIn({ v: n.v[k], ctx: n.ctx }));
       }
     };
-    visit();
+    visit2();
     for (let size = -1; size !== seen.size + this.files.length; ) {
       size = seen.size + this.files.length;
       for (const { k, ref, n } of refs) {
@@ -9058,7 +9058,7 @@ var Side = class {
         this.doubt ??= `${k} ${show(ref)} in ${this.fileName(n.ctx)} ${missing ? "leads into a file that the tool read, to a place that it cannot find there" : "can lead to a place that the tool does not follow"}, so it cannot say that this is safe.`;
         stack.push(...others);
       }
-      visit();
+      visit2();
     }
     const legacy = isLegacy(this.rootDoc.root.ctx.draft);
     const undated = this.files.find((d) => d !== this.rootDoc && !d.dated);
@@ -9910,17 +9910,29 @@ function inexactNumbers(text) {
   }
   return out;
 }
+function inexactScalars(doc) {
+  const out = [];
+  (0, import_yaml2.visit)(doc, {
+    Scalar: (_, { value, source }) => {
+      if (typeof value !== "number") return;
+      const text = source ?? String(value);
+      if (!Number.isFinite(value) || Number.isInteger(value) && !Number.isSafeInteger(value) || inexactNumbers(text).length > 0) out.push(text);
+    }
+  });
+  return out;
+}
 function parseTarget(text, path) {
   const json = parseJson(text);
   if (json.ok || !isYaml(path)) return json;
   try {
     const doc = (0, import_yaml2.parseDocument)(text, { merge: true, prettyErrors: false });
     if (doc.errors.length > 0) return { ok: false, reason: "not valid YAML" };
-    return { ok: true, value: doc.toJS({ maxAliasCount: 100 }), bigNumbers: inexactNumbers(text) };
+    return { ok: true, value: doc.toJS({ maxAliasCount: 100 }), bigNumbers: inexactScalars(doc) };
   } catch {
     return { ok: false, reason: "not valid YAML" };
   }
 }
+var mayHaveId = (text) => /\bid\b|\\/.test(text);
 function shown(paths) {
   const first = paths.filter((p) => !inSkippedDir(p));
   return first.length > 0 ? first : paths;
@@ -9970,7 +9982,7 @@ var Targets = class {
     };
     for (const path of this.list()) {
       put(this.rough, [roughUrl(fileUrl(path))], path);
-      if (!/\bid["']?\s*:/.test(this.read(path) ?? "")) continue;
+      if (!mayHaveId(this.read(path) ?? "")) continue;
       const p = this.get(path);
       if (!p?.ok) continue;
       const { ids, hidden, top, crowded } = idsOf(p.value, path);
@@ -10034,6 +10046,11 @@ function compareSchema(oldText, newText, opts) {
   const big = (p, t) => [...p, ...t.takeBigNumbers()].sort().join(" ");
   if (big(o.bigNumbers, opts.old) !== big(n.bigNumbers, opts.now)) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));
   return { changes };
+}
+function saysSchema(text) {
+  const parsed = parseJson(text);
+  if (parsed.ok) return /json-schema\.org/i.test(String(own(parsed.value, "$schema") ?? ""));
+  return /"\$schema"\s*:\s*"[^"]*json-schema\.org/i.test(text.replace(/\\u([0-9a-f]{4})/gi, (_, hex2) => String.fromCharCode(parseInt(hex2, 16))));
 }
 function runCheck(opts) {
   const git = new Git(opts.cwd);
@@ -10115,13 +10132,16 @@ function checkRepo(git, opts) {
   };
   const oldTargets = targets(oldRaw, oldLinks);
   const newTargets = targets(newRaw, newLinks);
+  const areSchemas = /* @__PURE__ */ new Map();
   const isSchema = (e) => {
     if (!e || !maybeSchema(e)) return false;
     if (namedSchema(e.path)) return true;
+    const known = areSchemas.get(e.oid);
+    if (known !== void 0) return known;
     const t = tooBig(e) ? void 0 : text(e);
-    if (!t?.includes("json-schema.org")) return false;
-    const parsed = parseJson(t);
-    return parsed.ok ? String(own(parsed.value, "$schema") ?? "").includes("json-schema.org") : /"\$schema"\s*:\s*"[^"]*json-schema\.org/.test(t);
+    const is = t !== void 0 && saysSchema(t);
+    areSchemas.set(e.oid, is);
+    return is;
   };
   const strayed = (old, now) => !!old && !!now && (isLink(old) || isLink(now)) && (isLink(old) !== isLink(now) || old.oid !== now.oid || oldLinks.mark(old.path) !== newLinks.mark(now.path));
   const seenElsewhere = (e) => {
@@ -10164,7 +10184,7 @@ function checkRepo(git, opts) {
     const compare = (oldFile, file) => compareSchema(text(old) ?? "", text(now), { file, oldFile, label, old: oldTargets, now: newTargets });
     const r = compare(old.path, now?.path ?? old.path);
     changes.push(...r.changes);
-    if (now && (old.real ?? now.real) !== void 0 && [old, now].some((e) => text(e)?.includes('"$ref"'))) {
+    if (now && (old.real ?? now.real) !== void 0) {
       const said = new Set(r.changes.map((c) => JSON.stringify(c)));
       changes.push(...compare(old.real ?? old.path, now.real ?? now.path).changes.filter((c) => !said.has(JSON.stringify(c))));
     }

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, posix, resolve, sep } from 'node:path';
-import { parseDocument } from 'yaml';
+import { parseDocument, visit, type Document } from 'yaml';
 import { Links, type Seen } from './links.js';
 import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './dbt.js';
 import { Git, UserError, type Entry } from './git.js';
@@ -51,6 +51,19 @@ function inexactNumbers(text: string): string[] {
   return out;
 }
 
+/** The same in YAML, where only the parser can tell a number from a part of a text. */
+function inexactScalars(doc: Document): string[] {
+  const out: string[] = [];
+  visit(doc, {
+    Scalar: (_, { value, source }) => {
+      if (typeof value !== 'number') return;
+      const text = source ?? String(value);
+      if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)) || inexactNumbers(text).length > 0) out.push(text);
+    },
+  });
+  return out;
+}
+
 /** The target of a `$ref`: JSON, or YAML when the file name says so. */
 function parseTarget(text: string, path: string): Parsed {
   const json = parseJson(text);
@@ -58,11 +71,17 @@ function parseTarget(text: string, path: string): Parsed {
   try {
     const doc = parseDocument(text, { merge: true, prettyErrors: false });
     if (doc.errors.length > 0) return { ok: false, reason: 'not valid YAML' };
-    return { ok: true, value: doc.toJS({ maxAliasCount: 100 }) as unknown, bigNumbers: inexactNumbers(text) };
+    return { ok: true, value: doc.toJS({ maxAliasCount: 100 }) as unknown, bigNumbers: inexactScalars(doc) };
   } catch {
     return { ok: false, reason: 'not valid YAML' };
   }
 }
+
+/**
+ * Can some key in this JSON or YAML be `$id` or `id`? It only saves the time to parse a file, and the parser decides. A key
+ * has its letters in the text next to each other and as a word of their own, wherever that is, or there is a backslash.
+ */
+export const mayHaveId = (text: string): boolean => /\bid\b|\\/.test(text);
 
 /** Files in a folder that the tool skips count only when there is no other. */
 function shown(paths: string[]): string[] {
@@ -117,7 +136,7 @@ export class Targets implements Finder {
     };
     for (const path of this.list()) {
       put(this.rough, [roughUrl(fileUrl(path))], path);
-      if (!/\bid["']?\s*:/.test(this.read(path) ?? '')) continue;
+      if (!mayHaveId(this.read(path) ?? '')) continue;
       const p = this.get(path);
       if (!p?.ok) continue;
       const { ids, hidden, top, crowded } = idsOf(p.value, path);
@@ -190,6 +209,13 @@ function compareSchema(oldText: string, newText: string | undefined, opts: Schem
   const big = (p: string[], t: Targets): string => [...p, ...t.takeBigNumbers()].sort().join(' ');
   if (big(o.bigNumbers, opts.old) !== big(n.bigNumbers, opts.now)) changes.push(change('JS900', opts.label, '', 'Numbers with more than 15 digits changed. The tool cannot compare them exactly.'));
   return { changes };
+}
+
+/** Does this file name a draft? One that cannot be parsed is judged on its text, with the escapes in it resolved. */
+function saysSchema(text: string): boolean {
+  const parsed = parseJson(text);
+  if (parsed.ok) return /json-schema\.org/i.test(String(own(parsed.value, '$schema') ?? ''));
+  return /"\$schema"\s*:\s*"[^"]*json-schema\.org/i.test(text.replace(/\\u([0-9a-f]{4})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))));
 }
 
 export function runCheck(opts: CheckOptions): Report {
@@ -285,13 +311,16 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   };
   const oldTargets = targets(oldRaw, oldLinks);
   const newTargets = targets(newRaw, newLinks);
+  const areSchemas = new Map<string, boolean>();
   const isSchema = (e: Entry | undefined): boolean => {
     if (!e || !maybeSchema(e)) return false;
     if (namedSchema(e.path)) return true;
+    const known = areSchemas.get(e.oid);
+    if (known !== undefined) return known;
     const t = tooBig(e) ? undefined : text(e);
-    if (!t?.includes('json-schema.org')) return false;
-    const parsed = parseJson(t);
-    return parsed.ok ? String(own(parsed.value, '$schema') ?? '').includes('json-schema.org') : /"\$schema"\s*:\s*"[^"]*json-schema\.org/.test(t);
+    const is = t !== undefined && saysSchema(t);
+    areSchemas.set(e.oid, is);
+    return is;
   };
   /** A link that cannot be followed leads somewhere else now, or to something else. */
   const strayed = (old: Seen | undefined, now: Seen | undefined): boolean =>
@@ -338,7 +367,7 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
     const r = compare(old.path, now?.path ?? old.path);
     changes.push(...r.changes);
     // Some readers look up a relative $ref next to the link, others next to the file it leads to.
-    if (now && (old.real ?? now.real) !== undefined && [old, now].some((e) => text(e)?.includes('"$ref"'))) {
+    if (now && (old.real ?? now.real) !== undefined) {
       const said = new Set(r.changes.map((c) => JSON.stringify(c)));
       changes.push(...compare(old.real ?? old.path, now.real ?? now.path).changes.filter((c) => !said.has(JSON.stringify(c))));
     }

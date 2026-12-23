@@ -28,6 +28,11 @@ type Parsed = {
     reason: string;
 };
 export declare function parseJson(text: string): Parsed;
+/**
+ * Can some key in this JSON or YAML be `$id` or `id`? It only saves the time to parse a file, and the parser decides. A key
+ * has its letters in the text next to each other and as a word of their own, wherever that is, or there is a backslash.
+ */
+export declare const mayHaveId: (text: string) => boolean;
 /** Reads `$ref` targets of one revision, and remembers the numbers in them that need an exact comparison. */
 export declare class Targets implements Finder {
     private read;

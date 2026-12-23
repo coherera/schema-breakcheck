@@ -23,7 +23,8 @@ export function isProjectFile(path) {
 }
 /** Does this YAML describe models? A file that cannot be parsed is judged on its text. */
 export function describesModels(text) {
-    if (text === undefined || !text.includes('models'))
+    // A key can only be written without its letters by an escape. This saves the time to parse all other YAML.
+    if (text === undefined || !/models|\\/.test(text))
         return false;
     const y = parseYaml(text);
     return y.ok ? own(y.value, 'models') !== undefined : /^\s*(["']?)models\1\s*:/m.test(text);
