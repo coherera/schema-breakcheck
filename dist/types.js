@@ -49,8 +49,16 @@ export const RULES = {
     DBT901: 'unknown',
     DBT902: 'unknown',
 };
-export function change(rule, file, pointer, message) {
-    return { rule, class: RULES[rule] ?? 'unknown', file, pointer, message };
+/** The one place that calls a change safe, and it does so only for a proof. `cls`: for the rules whose class depends on the change. */
+export function classFor(rule, proof, cls = RULES[rule]) {
+    return cls === undefined || (cls === 'safe' && proof === undefined) ? 'unknown' : cls;
+}
+export function change(rule, file, pointer, message, proof, cls) {
+    // The dbt rules do not name their proofs yet.
+    if (rule.startsWith('DBT') && proof === undefined)
+        return { rule, class: RULES[rule] ?? 'unknown', file, pointer, message };
+    const is = classFor(rule, proof, cls);
+    return { rule, class: is, file, pointer, message, ...(is === 'safe' ? { proof: proof } : {}) };
 }
 export function summarize(changes) {
     const counts = { breaking: 0, unknown: 0, warning: 0, safe: 0 };

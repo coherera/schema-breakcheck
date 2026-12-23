@@ -6,19 +6,36 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 |---|---|---|
 | `breaking` | Data that was valid is now rejected, or something readers relied on is gone. | 1 |
 | `warning` | Readers may now meet something they did not meet before, or the files cannot prove it either way. | 0, or 1 with `--strict` |
-| `safe` | Neither. | 0 |
+| `safe` | Neither, and the tool has a proof of it. The JSON output names the proof in `proof`. | 0 |
 | `unknown` | The tool cannot decide. It says so. It never reports `safe` instead. | 2, also with `--strict`; 1 if anything is also breaking, or a warning with `--strict`. The GitHub Action shows `unknown` and passes, unless `strict` is on |
 
 **Whose point of view.** A JSON Schema is judged for the people who send data against it (`breaking` when their data is now rejected) and then for the people who read it (`warning` when they may meet something new). A dbt model is an output, so it is judged only for the people who query it. A check that gets stricter on your own data can fail your build, but it does not break them.
 
 `unknown` is decided on CHANGE. A construct the tool does not analyse is fine while both revisions are deeply equal (key order ignored). A changed target of an unchanged `$ref` counts as a change.
 
+**No proof, no `safe`.** Every rule that can answer `safe` has to name one of the proofs below. The code has one place that gives a change its class, and it turns `safe` without a proof into `unknown`.
+
+| Proof | What it says | Rules |
+|---|---|---|
+| `annotation` | the keyword is on the list in JS017, and validators ignore those | JS017 |
+| `not allowed before` | the object did not allow the property at all, and nothing around the object turns that answer around | JS002 |
+| `accepts all that was accepted` | the new schema was compared with every schema that judged the property until now and does not reject more, and nothing around the object turns that answer around | JS002 |
+| `convention` | nothing but the open object itself allowed the property: see [The convention](#the-convention) | JS002 |
+| `documentation` | dbt does not use the text to build or name anything | DBT011 |
+| `new name` | the model had no file, or the column was not in the YAML, so nobody could rely on it from there | DBT011 |
+| `stricter check` | every check that was there is still there, or one that is as strict in its place | DBT010, DBT011, DBT012 |
+| `same type` | the type is made of plain words and numbers, and only case, spaces or a known second name differ | DBT011 |
+| `same relation` | something with the same name is still built, and only how it is built or stored differs | DBT017 |
+| `more access` | whoever could query the model still can | DBT017 |
+
+JS020 passes on the proof of the change inside the branch.
+
 ## JSON Schema (drafts 7, 2019-09, 2020-12)
 
 | Rule | Change | Class |
 |---|---|---|
 | JS001 | property removed from `properties` | breaking |
-| JS002 | property added, not required. When a pattern in `patternProperties` or a schema in `additionalProperties` or `unevaluatedProperties` already covered the name, the new schema is also compared with that one, which can add JS005 and others. JS900 is added when the tool cannot tell what covered the name before, or when another part of the schema for the same object already names it: see [What judged it before](#what-judged-it-before). Another `anyOf` branch does not count: when the `kind: b` branch gains `value`, that is safe although the `kind: a` branch has a `value`, and `{"kind": "b", "value": 5}` can now be rejected | safe |
+| JS002 | property added, not required, and there is a proof that this is safe. Without one the rule is JS900. When a pattern in `patternProperties` or a schema in `additionalProperties` or `unevaluatedProperties` already covered the name, the new schema is compared with that one, and what is stricter is reported as JS005 and others instead: see [What judged it before](#what-judged-it-before). Another `anyOf` branch does not count: when the `kind: b` branch gains `value`, that is safe although the `kind: a` branch has a `value`, and `{"kind": "b", "value": 5}` can now be rejected | safe |
 | JS003 | name added to `required` (existing or new property) | breaking |
 | JS004 | name removed from `required` | warning |
 | JS005 | allowed `type` set loses a member (`integer` counts as part of `number`; a missing `type` allows every type); a schema becomes `false`, or a property is added as `false` | breaking |
@@ -45,28 +62,46 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 
 **JS900 is also reported when**
 
+- a property was added and the tool cannot prove that this is safe. The message says what stands in the way
 - a number with more than 15 digits changed, because JavaScript would round it
 - a definition in `$defs` or `definitions` that nothing in its file uses was removed, or changed in a way that is not `safe`
 - `additionalProperties`, `items` or a pattern was removed from a schema that uses `unevaluatedProperties` or `unevaluatedItems`
+- two keywords differ and no rule above says something about it
 - keywords beside a `$ref` changed in draft 7 or older (the draft ignores them, some validators do not), or overlap with the target in a way that cannot be compared
 - one place has more than 5000 changes, or the schema is nested too deeply to compare
 
-**One convention to know.** Adding an optional property is `safe`. In a schema that allows any extra property, data that already carried an undeclared property with that name and another type would now be rejected. Schemas are almost never read that way, and flagging every new field would make the tool useless, so it is not reported. It holds only while the schema says nothing about undeclared properties; the next table lists the keywords that do.
+### The convention
+
+Adding an optional property to an open object is `safe`, although data that already carried an undeclared property with that name and another type is now rejected. Schemas are almost never read that way, and flagging every new field would make the tool useless. This is the only data the tool leaves out of account, and only when nothing but the open object itself allowed the name. Exactly:
+
+<!-- convention:start (the tests read the names of the conditions from here) -->
+Data that was valid and is now rejected does not count when it has an added property for which all of this is true:
+
+1. **Any value.** The old schema also accepts the data with any other value under that name. (A value that makes two items of an array equal does not count: `uniqueItems` compares whole items, and names no property.)
+2. **Any name.** The old schema also accepts the data when the property has another name, one that stands nowhere in the schema.
+3. **Nothing else.** With that name instead, the new schema accepts the data as well.
+<!-- convention:end -->
 
 ### What judged it before
 
-A property that is added to `properties`, or an `items` that is added, may have been judged by another keyword until then. This is what happens when that keyword itself stays the same.
+A property that is added to `properties`, or an `items` that is added, may have been judged by something else until then. This is what happens when that stays the same.
 
-| Keyword that was already there | A property is added |
+First, the object itself:
+
+| What the object said about the name | A property is added |
 |---|---|
-| none, or `additionalProperties` or `unevaluatedProperties` that is `true` or `{}` | `safe`, by the convention |
-| `additionalProperties: false` | `safe`: the name was not allowed before |
-| `additionalProperties` with a schema, or a matching pattern in `patternProperties` | compared with that schema |
-| `unevaluatedProperties` with a schema, or `false` | the same as `additionalProperties`. With a schema, `unknown` when `allOf`, `anyOf`, `oneOf`, `if`, `dependentSchemas`, `$ref` or `$dynamicRef` stands beside it, because those may have evaluated the name. With `false`, `unknown` when one of those names it, may allow every name, or cannot be read. In draft 7, which does not have the keyword, a schema is `unknown` and `false` is ignored |
-| `propertyNames` that is not `true` or `{}` | `unknown`, unless one of the rows above already compared the property or ruled it out |
-| `dependentRequired`, `dependentSchemas` or `dependencies` that names it | `unknown` |
-| `allOf`, `anyOf`, `oneOf`, `if`/`then`/`else`, `not`, a `$ref` beside it or a parent, `const` or `enum` that names it, or has a matching pattern or a schema for undeclared properties | `unknown` |
-| `minProperties`, `maxProperties` | `safe`, by the convention: they count properties and name none |
+| nothing, or `additionalProperties` or `unevaluatedProperties` that is `true` or `{}` | the next step decides |
+| `additionalProperties: false` | `safe` (`not allowed before`), except inside a keyword that can turn the answer around (`not`, `if`, `oneOf`, `contains`), where the next step decides |
+| a pattern in `patternProperties` that matches, or else a schema in `additionalProperties` | compared with that schema. What it accepts is all still accepted: `safe`, with the same exception, where it is `unknown` |
+| `unevaluatedProperties` with a schema, or `false`, and no keyword beside it that may have evaluated the name | the same as `additionalProperties` |
+| a pattern that the tool does not run | `unknown`. It does not run a pattern with a repeated group, a back-reference, more than three `*` or `+`, or more than 500 characters, and it does not guess |
+
+Then, for the convention, everything else that applies to the object or to a value that holds it. The tool walks from the root of the old schema to every place where the object can stand, through every `$ref` and every `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, `else`, `dependentSchemas`, `items` and so on, and collects all the schemas that apply on the way. The answer is `safe` only when every keyword of all of them is one of these:
+
+- **A keyword that cannot tell one property name from another and does not look at the value of a property.** This is a closed list: the ones that say nothing about data (`$schema`, `$id`, `$anchor`, `$defs` and so on, annotations, and keywords that only editors read, such as `enumDescriptions`), the ones that look at a type, a number or a string (`type`, `maximum`, `pattern`, `format` and so on), and the ones that count (`minProperties`, `maxItems` and so on).
+- **A keyword that the tool evaluates, and that says nothing about the name.** `properties`, `required`, `patternProperties`, `additionalProperties`, `unevaluatedProperties`, `propertyNames`, `dependentRequired`, `dependentSchemas`, `dependencies`, `const` and `enum`. A `const` or `enum` counts at any height: `enum: [{"o": {"note": 5}}]` at the root says something about `note` inside `o`.
+
+Everything else makes the answer `unknown`: a keyword the tool has never heard of, one that does not have the form it should have, a `$ref` that cannot be resolved inside the repository, a pattern the tool does not run, a `$dynamicRef` or `$recursiveRef` anywhere the walk gets to, and a schema with more than 400,000 places.
 
 | Keyword that was already there | `items` is added, or changes |
 |---|---|
@@ -76,11 +111,11 @@ A property that is added to `properties`, or an `items` that is added, may have 
 
 A property that is removed or gets narrower is never `safe`, whatever stands beside it: it is `breaking`, or `unknown` in the places listed under JS900. A schema without a `$schema` is read like 2019-09 and later.
 
-The test suite runs these keywords, alone and in pairs, against [ajv](https://ajv.js.org) in all three drafts: when ajv accepts data under the old schema and rejects it under the new one, the answer has to be `breaking` or `unknown`, or the convention above has to be the only reason.
+Two tests have [ajv](https://ajv.js.org) as the judge: when it accepts data under the old schema and rejects it under the new one, the answer has to be `breaking` or `unknown`, or the convention above has to be the only reason. One runs a table of keywords, alone and in pairs. The other makes random schemas from every keyword of the three drafts, at every depth, and random edits of them. The test suite runs a few thousand of those, and `node test/fuzz/run.mjs --pairs 2000000 --workers 8` runs as many as you like. A test shows mistakes and cannot show that there are none. ajv ignores keywords it does not know, and it is no judge of a few mixes of keywords that it does not handle as the drafts say, which `test/fuzz/run.mjs` lists.
 
 The same rules apply inside `properties`, `items` and a schema-valued `additionalProperties`. Moving an identical schema behind a `$ref` is safe.
 
-**`$ref`.** Every `$ref` whose target is in the repository is resolved, each in its own revision, so a change in a shared definition is reported where it is used. The target may be JSON or YAML, may lie outside the globs, and may be named by a relative path, a path from the top of the repository, or a URL that equals the `$id` of a file. Files searched for an `$id` are `.json`, `.yml`, `.yaml`, `.jsonschema` and `.schema` files up to 20 MB, files that match the schema globs, and files without a dot in their name up to 1 MB (JSON only, and only when the repository has at most 2000 of them). An `$id` in any other file is not found, and a reference to it counts as external. A reference to anything outside the repository is not fetched. While its text stays the same, nothing is reported, and **its content is not checked**.
+**`$ref`.** Every `$ref` whose target is in the repository is resolved, each in its own revision, so a change in a shared definition is reported where it is used. The target may be JSON or YAML, may lie outside the globs, and may be named by a relative path, a path from the top of the repository, or a URL that equals the `$id` of a file. Files searched for an `$id` are `.json`, `.yml`, `.yaml`, `.jsonschema` and `.schema` files up to 20 MB, files that match the schema globs, and files without a dot in their name up to 1 MB (JSON only, and only when the repository has at most 2000 of them). An `$id` in any other file is not found, and a reference to it counts as external. A reference to anything outside the repository is not fetched. While its text stays the same, nothing is reported about it, and **its content is not checked**. A property that is added to an object which such a reference also applies to is `unknown`. A schema outside the repository that refers to one of yours is not seen: it may say something about an added property too.
 
 **Symbolic links.** A link to a file or a folder in the repository is followed, and what it leads to is compared, for schemas and for dbt files. A relative `$ref` in a linked schema is looked up next to the link and next to the file. A link that leads out of the repository, into a submodule or nowhere is listed as skipped, and is JS902 or DBT902 when it changed.
 

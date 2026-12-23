@@ -6,6 +6,8 @@ export type Change = {
   file: string;
   pointer: string;
   message: string;
+  /** Why the change is safe, in the words of docs/RULES.md. Every safe change has it, and no other change does. */
+  proof?: string;
 };
 
 /**
@@ -73,8 +75,16 @@ export const RULES: Readonly<Record<string, ChangeClass>> = {
   DBT902: 'unknown',
 };
 
-export function change(rule: string, file: string, pointer: string, message: string): Change {
-  return { rule, class: RULES[rule] ?? 'unknown', file, pointer, message };
+/** The one place that calls a change safe, and it does so only for a proof. `cls`: for the rules whose class depends on the change. */
+export function classFor(rule: string, proof: string | undefined, cls: ChangeClass | undefined = RULES[rule]): ChangeClass {
+  return cls === undefined || (cls === 'safe' && proof === undefined) ? 'unknown' : cls;
+}
+
+export function change(rule: string, file: string, pointer: string, message: string, proof?: string, cls?: ChangeClass): Change {
+  // The dbt rules do not name their proofs yet.
+  if (rule.startsWith('DBT') && proof === undefined) return { rule, class: RULES[rule] ?? 'unknown', file, pointer, message };
+  const is = classFor(rule, proof, cls);
+  return { rule, class: is, file, pointer, message, ...(is === 'safe' ? { proof: proof as string } : {}) };
 }
 
 export function summarize(changes: Change[]): Summary {

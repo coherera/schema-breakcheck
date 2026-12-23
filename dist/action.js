@@ -6367,15 +6367,15 @@ var require_parser = __commonJS({
     var node_process = __require("process");
     var cst = require_cst();
     var lexer = require_lexer();
-    function includesToken(list, type) {
-      for (let i = 0; i < list.length; ++i)
-        if (list[i].type === type)
+    function includesToken(list2, type) {
+      for (let i = 0; i < list2.length; ++i)
+        if (list2[i].type === type)
           return true;
       return false;
     }
-    function findNonEmptyIndex(list) {
-      for (let i = 0; i < list.length; ++i) {
-        switch (list[i].type) {
+    function findNonEmptyIndex(list2) {
+      for (let i = 0; i < list2.length; ++i) {
+        switch (list2[i].type) {
           case "space":
           case "comment":
           case "newline":
@@ -7491,8 +7491,8 @@ var Git = class {
       GIT_ALTERNATE_OBJECT_DIRECTORIES: more ? `${objects}${delimiter}${more}` : objects
     };
     const names2 = (...which) => this.run(["ls-files", "-z", ...which]).toString("utf8").split("\0").filter((p) => p !== "" && !p.endsWith("/"));
-    const list = [.../* @__PURE__ */ new Set([...names2("--modified", "--deleted"), ...names2("--others", "--exclude-standard").filter(wanted)])];
-    if (list.length > 0) this.run(["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], list.map((p) => `${p}\0`).join(""));
+    const list2 = [.../* @__PURE__ */ new Set([...names2("--modified", "--deleted"), ...names2("--others", "--exclude-standard").filter(wanted)])];
+    if (list2.length > 0) this.run(["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], list2.map((p) => `${p}\0`).join(""));
     return this.run(["write-tree", "--missing-ok"]).toString("utf8").trim();
   }
   treeId(treeish) {
@@ -7780,8 +7780,13 @@ var RULES = {
   DBT901: "unknown",
   DBT902: "unknown"
 };
-function change(rule, file, pointer, message) {
-  return { rule, class: RULES[rule] ?? "unknown", file, pointer, message };
+function classFor(rule, proof, cls = RULES[rule]) {
+  return cls === void 0 || cls === "safe" && proof === void 0 ? "unknown" : cls;
+}
+function change(rule, file, pointer, message, proof, cls) {
+  if (rule.startsWith("DBT") && proof === void 0) return { rule, class: RULES[rule] ?? "unknown", file, pointer, message };
+  const is = classFor(rule, proof, cls);
+  return { rule, class: is, file, pointer, message, ...is === "safe" ? { proof } : {} };
 }
 function summarize(changes) {
   const counts = { breaking: 0, unknown: 0, warning: 0, safe: 0 };
@@ -7821,8 +7826,8 @@ function modelFiles(paths, projects) {
   const owned = /* @__PURE__ */ new Set();
   for (const [root, project] of projects) {
     const stated = project.value.ok ? modelPaths(project.value.value) : void 0;
-    const list = [stated].flat();
-    const dirs = list.every((d) => typeof d === "string" && !isJinja(d)) ? list : ["."];
+    const list2 = [stated].flat();
+    const dirs = list2.every((d) => typeof d === "string" && !isJinja(d)) ? list2 : ["."];
     const prefixes = dirs.map((d) => posix2.join(root, d, "/")).map((d) => d === "./" ? "" : d);
     const mine = code2.filter((p) => prefixes.some((d) => p.startsWith(d)));
     byRoot.set(root, new Set(mine.map(stem)));
@@ -7975,7 +7980,7 @@ function otherFolder(was, next, old, now) {
   const keys = new Set([...before, ...after].flatMap((o) => Object.keys(o)));
   return [...keys].filter((k) => {
     if (NOT_FOR_READERS.has(k)) return false;
-    const [x, y] = [before, after].map((list) => list.map((o) => own(o, k)));
+    const [x, y] = [before, after].map((list2) => list2.map((o) => own(o, k)));
     if (canon(x) === canon(y)) return false;
     return k !== "materialized" || y.some((v) => !filled(v) || isJinja(v) || String(v).toLowerCase() === "ephemeral");
   });
@@ -8198,7 +8203,7 @@ var CHECK_NOTES = ["description", "meta", "tags"];
 var CHECK_SETTINGS = ["name", "store_failures", "store_failures_as", "alias", "schema", "database", "group", "docs", "warn_unenforced", "warn_unsupported"];
 var KNOWN = /* @__PURE__ */ new Set(["not_null", "unique", "accepted_values"]);
 function checks(def) {
-  const list = [];
+  const list2 = [];
   const odd = [];
   const scan = (owner, column) => {
     for (const key of ["tests", "data_tests", "constraints"]) {
@@ -8262,23 +8267,23 @@ function checks(def) {
           off
         };
         if (kind === "primary_key") {
-          for (const c of cols) list.push({ ...base, kind: "not_null", cols: [c] });
-          list.push({ ...base, kind: "unique" });
-        } else if (kind === "not_null" && cols.length > 1) for (const c of cols) list.push({ ...base, cols: [c] });
-        else list.push(base);
+          for (const c of cols) list2.push({ ...base, kind: "not_null", cols: [c] });
+          list2.push({ ...base, kind: "unique" });
+        } else if (kind === "not_null" && cols.length > 1) for (const c of cols) list2.push({ ...base, cols: [c] });
+        else list2.push(base);
       }
     }
   };
   scan(def, void 0);
   for (const [name, c] of columns(def).named) scan(c, name);
-  return { list, odd: canon(odd) };
+  return { list: list2, odd: canon(odd) };
 }
 function diffChecks(was, now, ca, cb, addAny) {
   const [a, b] = [checks(was), checks(now)];
   if (a.odd !== b.odd) addAny("DBT901", "/tests", "An entry under tests, data_tests or constraints that the tool cannot read changed.");
-  const group = (list) => {
+  const group = (list2) => {
     const m = /* @__PURE__ */ new Map();
-    for (const c of list) m.set(canon([c.kind, c.cols]), [...m.get(canon([c.kind, c.cols])) ?? [], c]);
+    for (const c of list2) m.set(canon([c.kind, c.cols]), [...m.get(canon([c.kind, c.cols])) ?? [], c]);
     return m;
   };
   const [ga, gb] = [group(a.list), group(b.list)];
@@ -8297,9 +8302,9 @@ function diffChecks(was, now, ca, cb, addAny) {
     };
     const [x, y] = [allX.filter((c) => !c.off), allY.filter((c) => !c.off)];
     const loss = kind === "accepted_values" ? "DBT009" : KNOWN.has(kind) ? "DBT008" : "DBT016";
-    const cores = (list) => {
+    const cores = (list2) => {
       const m = /* @__PURE__ */ new Map();
-      for (const c of list) m.set(c.core, (m.get(c.core) ?? /* @__PURE__ */ new Set()).add(c.limits));
+      for (const c of list2) m.set(c.core, (m.get(c.core) ?? /* @__PURE__ */ new Set()).add(c.limits));
       return m;
     };
     const [cx, cy] = [cores(x), cores(y)];
@@ -8314,7 +8319,7 @@ function diffChecks(was, now, ca, cb, addAny) {
       else if ([...sy].some((s) => !sx.has(s))) add("DBT012", sy.has("") ? `Check ${where} now applies in full.` : `Check ${where} was added with other settings.`);
     }
     if (kind === "accepted_values" && x.length > 0 && y.length > 0) {
-      const allowed = (list) => (list[0]?.values ?? []).filter((v) => list.every((c) => c.values.includes(v)));
+      const allowed = (list2) => (list2[0]?.values ?? []).filter((v) => list2.every((c) => c.values.includes(v)));
       const [va, vb] = [allowed(x), allowed(y)];
       const gained = vb.filter((v) => !va.includes(v));
       const lost = va.filter((v) => !vb.includes(v));
@@ -8323,7 +8328,7 @@ function diffChecks(was, now, ca, cb, addAny) {
       if (canon([...va].sort()) === canon([...vb].sort()) && canon(va) !== canon(vb)) rules.add("order");
     }
     if (x.length > 0 && y.length > 0) {
-      const set = (list, f) => canon([...new Set(list.map((c) => c[f]))].sort());
+      const set = (list2, f) => canon([...new Set(list2.map((c) => c[f]))].sort());
       if (set(x, "notes") !== set(y, "notes")) add("DBT011", `The description, meta or tags of check ${where} changed.`);
       if (set(x, "extra") !== set(y, "extra")) add("DBT901", `A setting of check ${where} changed that the tool does not know the effect of, for example name or store_failures.`);
     }
@@ -8333,12 +8338,340 @@ function diffChecks(was, now, ca, cb, addAny) {
 
 // src/json-schema.ts
 import { posix as posix3 } from "node:path";
-var classOf = (f) => f.cls ?? RULES[f.rule] ?? "unknown";
+
+// src/pattern.ts
+function matches(pattern, name) {
+  const unbounded = pattern.match(/[*+]|\{\d*,\d*\}/g)?.length ?? 0;
+  if (name.length > 200 || pattern.length > 500 || unbounded > 3 || /\)[*+{]|\\[1-9k]/.test(pattern)) return void 0;
+  try {
+    return new RegExp(pattern, "u").test(name);
+  } catch {
+    return void 0;
+  }
+}
+function literalPrefix(pattern) {
+  if (!pattern.startsWith("^") || pattern.includes("|")) return "";
+  let out = "";
+  for (let i = 1; i < pattern.length; i++) {
+    let c = pattern[i];
+    if (c === "\\" && /[^a-z0-9]/i.test(pattern[i + 1] ?? "a")) c = pattern[++i];
+    else if (!/[\w\-/:@ ]/.test(c)) break;
+    if (/[*?{]/.test(pattern[i + 1] ?? "")) break;
+    out += c;
+  }
+  return out;
+}
+function disjoint(p, q) {
+  const [a, b] = [literalPrefix(p), literalPrefix(q)];
+  return a !== "" && b !== "" && !a.startsWith(b) && !b.startsWith(a);
+}
+
+// src/proof.ts
 var ANNOTATIONS = /* @__PURE__ */ new Set(["title", "description", "examples", "default", "$comment", "deprecated", "readOnly", "writeOnly", "markdownDescription"]);
 var isAnnotation = (k) => ANNOTATIONS.has(k) || k.startsWith("x-") && !k.startsWith("x-kubernetes-");
+var EDITOR = ["enumDescriptions", "markdownEnumDescriptions", "defaultSnippets", "deprecationMessage", "errorMessage", "patternErrorMessage", "doNotSuggest", "suggestSortText", "allowComments", "allowTrailingCommas", "tsType", "tsEnumNames"];
+var CANNOT_JUDGE = /* @__PURE__ */ new Set([
+  // They say nothing about data.
+  "$schema",
+  "$id",
+  "id",
+  "$anchor",
+  "$dynamicAnchor",
+  "$recursiveAnchor",
+  "$vocabulary",
+  "$defs",
+  "definitions",
+  // They look at the type of a value, or at a number or a string.
+  "type",
+  "multipleOf",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "format",
+  "contentEncoding",
+  "contentMediaType",
+  "contentSchema",
+  // They count.
+  "minItems",
+  "maxItems",
+  "minProperties",
+  "maxProperties",
+  "minContains",
+  "maxContains",
+  ...EDITOR
+]);
+var EVALUATED = /* @__PURE__ */ new Set([
+  "$ref",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "not",
+  "if",
+  "then",
+  "else",
+  "dependentSchemas",
+  "dependencies",
+  "properties",
+  "patternProperties",
+  "additionalProperties",
+  "unevaluatedProperties",
+  "propertyNames",
+  "required",
+  "dependentRequired",
+  "items",
+  "prefixItems",
+  "additionalItems",
+  "unevaluatedItems",
+  "contains",
+  "uniqueItems",
+  "const",
+  "enum"
+]);
+var COMBINED = ["allOf", "anyOf", "oneOf"];
+var MAX_STEPS = 4e5;
+var list = (v) => Array.isArray(v) ? v : [];
+function anything(v) {
+  return v === true || isObj(v) && Object.keys(v).every(isAnnotation);
+}
+var Prover = class {
+  /** `unevaluated`: does the schema use unevaluatedProperties or unevaluatedItems anywhere? */
+  constructor(roots, unevaluated) {
+    this.roots = roots;
+    this.unevaluated = unevaluated;
+  }
+  roots;
+  unevaluated;
+  places = /* @__PURE__ */ new Map();
+  seen = /* @__PURE__ */ new Set();
+  ids = /* @__PURE__ */ new Map();
+  steps = 0;
+  /** Why no added property can be proven safe in this schema. */
+  lost;
+  /**
+   * May a property with this name be added to `site`, an object of the old schema? `how` says what is known about the
+   * object itself: `closed`, it did not allow the name; `included`, every value it allowed under the name is still
+   * allowed; `open`, it allowed the name and any value.
+   */
+  added(site, name, how) {
+    if (this.places.size === 0 && this.lost === void 0) for (const root of this.roots) this.visit(root, [], true, void 0);
+    if (this.lost !== void 0) return { why: this.lost };
+    const places = isObj(site) ? this.places.get(site) : void 0;
+    if (!places) return { why: "The old schema has no object there that the property could be added to" };
+    if (how !== "open" && places.every((p) => p.upward)) return { proof: how === "closed" ? "not allowed before" : "accepts all that was accepted" };
+    if (how === "included") return { why: "The object stands inside a keyword that turns the answer around" };
+    const itself = /* @__PURE__ */ new Map();
+    this.put({ v: site, ctx: this.roots[0].ctx }, true, itself);
+    for (const { others, blind } of places) {
+      const why = blind ?? this.judged([...others, ...itself.values()], name);
+      if (why !== void 0) return { why };
+    }
+    return { proof: "convention" };
+  }
+  id(v) {
+    const known = this.ids.get(v);
+    if (known !== void 0) return known;
+    this.ids.set(v, this.ids.size);
+    return this.ids.size - 1;
+  }
+  enter(v, from) {
+    return from.ctx.side.enter(v, from.ctx);
+  }
+  /** The schemas that `n` applies to the same value, each with how. */
+  inPlace(n) {
+    const v = n.v;
+    const out = [];
+    const add = (sub, k, keeps, upward) => void out.push({ to: this.enter(sub, n), k, keeps, upward });
+    if (typeof v.$ref === "string") {
+      const target = n.ctx.side.resolve(v.$ref, n.ctx);
+      if (target) out.push({ to: target.ctx.side.enter(target.v, target.ctx), k: "$ref", keeps: true, upward: true });
+    }
+    for (const sub of list(own(v, "allOf"))) add(sub, "allOf", true, true);
+    for (const sub of list(own(v, "anyOf"))) add(sub, "anyOf", !this.unevaluated(), true);
+    for (const sub of list(own(v, "oneOf"))) add(sub, "oneOf", false, false);
+    for (const k of ["not", "if"]) if (Object.hasOwn(v, k)) add(v[k], k, false, false);
+    for (const k of ["then", "else"]) if (Object.hasOwn(v, k)) add(v[k], k, false, true);
+    for (const k of ["dependentSchemas", "dependencies"]) for (const sub of isObj(own(v, k)) ? Object.values(v[k]) : []) if (!Array.isArray(sub)) add(sub, k, false, true);
+    return out;
+  }
+  /** The first keyword of this one schema that the walk cannot evaluate. */
+  unreadable(n) {
+    for (const [k, x] of Object.entries(n.v)) {
+      if (CANNOT_JUDGE.has(k) || isAnnotation(k)) continue;
+      if (!EVALUATED.has(k)) return `The tool does not know whether ${show(k)} says something about it`;
+      const form = k === "$ref" ? typeof x === "string" : ["properties", "patternProperties", "dependentSchemas", "dependencies", "dependentRequired"].includes(k) ? isObj(x) : [...COMBINED, "prefixItems", "required", "enum"].includes(k) ? Array.isArray(x) : k === "items" ? isObj(x) || Array.isArray(x) || typeof x === "boolean" : k === "uniqueItems" ? typeof x === "boolean" : k === "const" || isObj(x) || typeof x === "boolean";
+      if (!form) return `${k} does not have the form it should have`;
+      if (k === "$ref" && !n.ctx.side.resolve(x, n.ctx)) return `$ref ${show(x)} cannot be resolved inside the repository, so the tool does not know whether it says something about it`;
+    }
+    return void 0;
+  }
+  /** All that this schema applies to the same value: itself, and what its keywords bring in. */
+  all(n, sure, into, seen) {
+    const key = `${this.id(n.v)}${sure}`;
+    if (!isObj(n.v) || seen.has(key)) return void 0;
+    seen.add(key);
+    this.step();
+    let blind = this.unreadable(n);
+    this.put(n, sure, into);
+    for (const s of this.inPlace(n)) blind = this.all(s.to, sure && s.keeps && s.k !== "anyOf", into, seen) ?? blind;
+    return blind;
+  }
+  put(n, sure, into) {
+    const key = `${this.id(n.v)}${sure ? "!" : ""}`;
+    if (Object.keys(n.v).some((k) => EVALUATED.has(k))) into.set(key, { key, schema: n, sure });
+    this.putValues(n.v, into);
+  }
+  putValues(schema, into) {
+    for (const v of [own(schema, "const"), ...list(own(schema, "enum"))]) this.putValue(v, into);
+  }
+  /** A number or a string in `const` or `enum` has no properties, so only what holds something is kept. */
+  putValue(v, into) {
+    if (typeof v !== "object" || v === null) return;
+    const key = `=${this.id(v)}`;
+    into.set(key, { key, value: v, sure: false });
+  }
+  step() {
+    if (++this.steps > MAX_STEPS) this.lost = "The schema is too large to look at everything that could say something about it";
+  }
+  visit(n, others, upward, blindAbove) {
+    if (this.lost !== void 0 || !isObj(n.v)) return;
+    this.step();
+    const key = `${this.id(n.v)} ${upward} ${blindAbove ?? ""} ${others.map((o) => o.key).sort().join()}`;
+    if (this.seen.has(key)) return;
+    this.seen.add(key);
+    for (const k of ["$dynamicRef", "$recursiveRef"]) if (Object.hasOwn(n.v, k)) this.lost = `${k} can lead to different places, so the tool cannot tell what says something about it`;
+    let blind = blindAbove ?? this.unreadable(n);
+    const subs = this.inPlace(n);
+    const brought = subs.map((s) => {
+      const into2 = /* @__PURE__ */ new Map();
+      const why = this.all(s.to, upward && s.keeps && s.k !== "anyOf", into2, /* @__PURE__ */ new Set());
+      return { into: into2, why };
+    });
+    const together = /* @__PURE__ */ new Map();
+    for (const b of brought) {
+      blind ??= b.why;
+      for (const [k, j] of b.into) together.set(k, j);
+    }
+    const beside = [...others, ...together.values()];
+    this.places.set(n.v, [...this.places.get(n.v) ?? [], { others: beside, upward, blind }]);
+    subs.forEach((s, i) => {
+      const rest = /* @__PURE__ */ new Map();
+      let why = blindAbove ?? this.unreadable(n);
+      subs.forEach((t, j) => {
+        if (i === j || s.k === "anyOf" && t.k === "anyOf" && upward && s.keeps) return;
+        why ??= brought[j]?.why;
+        for (const [k, x] of brought[j]?.into ?? []) rest.set(k, x);
+      });
+      this.put(n, upward, rest);
+      this.visit(s.to, [...new Map([...others, ...rest.values()].map((o) => [o.key, o])).values()], upward && s.upward, why);
+    });
+    const v = n.v;
+    const values = /* @__PURE__ */ new Map();
+    this.putValues(v, values);
+    const into = (sub, k, step, up = true) => {
+      const found = /* @__PURE__ */ new Map();
+      let why = blind;
+      const same = this.parts({ key: "", schema: n, sure: upward }, step, found, k, sub);
+      why ??= same;
+      for (const o of [...beside, ...values.values()]) why ??= this.parts(o, step, found);
+      this.visit(this.enter(sub, n), [...found.values()], upward && up, why);
+    };
+    const props = isObj(own(v, "properties")) ? v.properties : {};
+    const patterns = isObj(own(v, "patternProperties")) ? v.patternProperties : {};
+    for (const [name, sub] of Object.entries(props)) into(sub, "properties", { name });
+    for (const [p, sub] of Object.entries(patterns)) into(sub, "patternProperties", { may: (x) => matches(p, x) !== false, pattern: p });
+    const undeclared = (x) => !Object.hasOwn(props, x) && !Object.keys(patterns).some((p) => matches(p, x) === true);
+    for (const k of ["additionalProperties", "unevaluatedProperties"]) if (Object.hasOwn(v, k)) into(v[k], k, { may: undeclared });
+    for (const k of ["items", "prefixItems", "additionalItems", "unevaluatedItems"]) for (const sub of Array.isArray(own(v, k)) ? list(v[k]) : Object.hasOwn(v, k) ? [v[k]] : []) into(sub, k, "items");
+    if (Object.hasOwn(v, "contains")) into(v.contains, "contains", "items", false);
+  }
+  /** What a judge applies to these children of the value. `but`: leave out this subschema of this keyword, which is the way the walk goes. */
+  parts(judge, step, into, way, but) {
+    if (!judge.schema) {
+      const v2 = judge.value;
+      const inside = step === "items" ? list(v2) : !isObj(v2) ? [] : "name" in step ? [own(v2, step.name)] : Object.entries(v2).filter(([k]) => step.may(k)).map(([, x]) => x);
+      for (const x of inside) this.putValue(x, into);
+      return void 0;
+    }
+    const n = judge.schema;
+    const v = n.v;
+    let blind;
+    const add = (sub, sure = judge.sure) => {
+      if (sub !== but) blind = this.all(this.enter(sub, n), sure, into, /* @__PURE__ */ new Set()) ?? blind;
+    };
+    if (step === "items") {
+      if (own(v, "uniqueItems") === true && !judge.sure) blind = "uniqueItems compares whole items inside a keyword that can turn the answer around";
+      const later = { items: ["additionalItems", "unevaluatedItems"], prefixItems: ["unevaluatedItems"], additionalItems: ["items", "unevaluatedItems"], unevaluatedItems: ["items", "additionalItems"] };
+      for (const k of ["items", "prefixItems", "additionalItems", "unevaluatedItems"]) {
+        if (!Object.hasOwn(v, k) || way !== void 0 && later[way]?.includes(k)) continue;
+        for (const sub of Array.isArray(v[k]) ? list(v[k]) : [v[k]]) add(sub);
+      }
+      if (Object.hasOwn(v, "contains")) add(v.contains, false);
+      return blind;
+    }
+    const props = isObj(own(v, "properties")) ? v.properties : {};
+    const patterns = Object.entries(isObj(own(v, "patternProperties")) ? v.patternProperties : {});
+    let covered = false;
+    if ("name" in step) {
+      if (Object.hasOwn(props, step.name)) add(props[step.name]);
+      covered = Object.hasOwn(props, step.name);
+      if (way !== "additionalProperties" && way !== "unevaluatedProperties") {
+        for (const [p, sub] of patterns) {
+          const hit = matches(p, step.name);
+          if (hit !== false) add(sub);
+          covered ||= hit === true;
+        }
+      }
+    } else {
+      for (const [name, sub] of Object.entries(props)) if (step.may(name)) add(sub);
+      if (way !== "additionalProperties" && way !== "unevaluatedProperties") {
+        for (const [p, sub] of patterns) if (step.pattern === void 0 || !disjoint(p, step.pattern)) add(sub);
+      }
+      covered = way !== void 0;
+    }
+    if (!covered) {
+      for (const k of ["additionalProperties", "unevaluatedProperties"]) if (Object.hasOwn(v, k)) add(v[k]);
+    }
+    return blind;
+  }
+  /** Why one of these tells an object with this property from one without it, or sees what the property holds. */
+  judged(judges, name) {
+    const open = (k, x) => x.schema !== void 0 && Object.hasOwn(x.schema.v, k) && anything(own(x.schema.v, k));
+    for (const j of judges) {
+      if (!j.schema) {
+        if (own(j.value, name) !== void 0) return "A value in const or enum has the added property";
+        continue;
+      }
+      const v = j.schema.v;
+      const declares = "Another part of the schema that applies to the same object already declares or requires the added property";
+      if (own(own(v, "properties"), name) !== void 0 || list(own(v, "required")).includes(name)) return declares;
+      for (const k of ["dependentRequired", "dependentSchemas", "dependencies"]) {
+        const d = own(v, k);
+        if (isObj(d) && (Object.hasOwn(d, name) || Object.values(d).some((x) => list(x).includes(name)))) return `${k} names the added property`;
+      }
+      for (const p of Object.keys(isObj(own(v, "patternProperties")) ? v.patternProperties : {})) {
+        const hit = matches(p, name);
+        if (hit !== false) return hit ? `The pattern ${show(p)} in patternProperties matches the added property` : `The tool does not run the pattern ${show(p)} in patternProperties, so it cannot tell whether it covered the added property`;
+      }
+      for (const k of ["additionalProperties", "unevaluatedProperties"]) {
+        if (Object.hasOwn(v, k) && v[k] !== false && !anything(v[k])) return `${k} has a schema for properties that are not declared, and the tool cannot compare the added property with it`;
+      }
+      if (Object.hasOwn(v, "propertyNames") && !anything(v.propertyNames)) return "propertyNames says which names a property may have, so undeclared ones are expected";
+      if (own(v, "unevaluatedProperties") === false && judges.some((x) => x.schema?.v !== v && (open("additionalProperties", x) || open("unevaluatedProperties", x)))) {
+        return "unevaluatedProperties is false, but another part of the schema may allow the added property";
+      }
+    }
+    return void 0;
+  }
+};
+
+// src/json-schema.ts
+var classOf = (f) => classFor(f.rule, f.proof, f.cls);
 var COMBINATORS = ["allOf", "anyOf", "oneOf"];
 var IN_PLACE = [...COMBINATORS, "if", "then", "else", "dependentSchemas", "dependencies"];
-var SAME_VALUE = [...IN_PLACE, "not"];
 var IDENTITY = /* @__PURE__ */ new Set(["$schema", "$id", "id", "$anchor", "$dynamicAnchor", "$recursiveAnchor", "$vocabulary"]);
 var DEFS = ["$defs", "definitions"];
 var SCHEMA_MAPS = /* @__PURE__ */ new Set(["properties", "patternProperties", "dependentSchemas", "dependencies", ...DEFS]);
@@ -8394,12 +8727,15 @@ function decode(s) {
   }
 }
 function* subschemas(v, withDefs) {
+  for (const [sub] of located(v, withDefs)) yield sub;
+}
+function* located(v, withDefs) {
   if (!isObj(v)) return;
   for (const [k, sub] of Object.entries(v)) {
     if (SCHEMA_MAPS.has(k) && isObj(sub)) {
-      if (withDefs || !DEFS.includes(k)) yield* Object.values(sub);
-    } else if (SCHEMA_LISTS.has(k) && Array.isArray(sub)) yield* sub;
-    else if (SCHEMA_VALUES.has(k)) yield sub;
+      if (withDefs || !DEFS.includes(k)) for (const [name, x] of Object.entries(sub)) yield [x, [k, name]];
+    } else if (SCHEMA_LISTS.has(k) && Array.isArray(sub)) for (const [i, x] of sub.entries()) yield [x, [k, String(i)]];
+    else if (SCHEMA_VALUES.has(k)) yield [sub, [k]];
   }
 }
 var Side = class {
@@ -8539,7 +8875,7 @@ function expand(node, seen = /* @__PURE__ */ new Set()) {
   for (const [k, n] of notes) merged.set(k, n);
   if (!ctx.legacy || to.kind === "unresolved") for (const [k, n] of asserts) merged.set(k, n);
   if (to.kind === "unresolved") return { kind: "unresolved", ref: to.ref, stamp: to.stamp, kw: merged };
-  const ignored = ctx.legacy && asserts.length > 0 ? { ...to.ignored, ...assertObj } : to.ignored;
+  const ignored = ctx.legacy && asserts.length > 0 ? { ...assertObj, ...to.ignored ? { $ref: to.ignored } : {} } : to.ignored;
   return { kind: "schema", kw: merged, ctx, ...ignored ? { ignored } : {} };
 }
 function mergeable(target, siblings) {
@@ -8549,14 +8885,14 @@ function mergeable(target, siblings) {
   return !GROUPS.some((g) => names2.some((k) => g.includes(k)) && g.some((k) => target.has(k)));
 }
 var siblingCache = /* @__PURE__ */ new WeakMap();
-var besideRef = /* @__PURE__ */ new WeakSet();
+var besideRef = /* @__PURE__ */ new WeakMap();
 function siblingNode(node) {
   const v = node.v;
   let rest = siblingCache.get(v);
   if (!rest) {
     rest = Object.fromEntries(Object.entries(v).filter(([k]) => k !== "$ref" && !DEFS.includes(k)));
     siblingCache.set(v, rest);
-    besideRef.add(rest);
+    besideRef.set(rest, v);
   }
   return { v: rest, ctx: node.ctx };
 }
@@ -8565,7 +8901,25 @@ function standsAlone(node) {
   const e = expand(n);
   return !n.ctx.legacy && e.kind === "schema" && !(isObj(n.v) && besideRef.has(n.v)) && ![...IN_PLACE, ...DYNAMIC].some((k) => e.kw.has(k));
 }
+function sites(node) {
+  const beside = isObj(node.v) ? besideRef.get(node.v) : void 0;
+  if (beside) return [beside];
+  const chain = [];
+  let n = node;
+  while (n && !chain.includes(n.v)) {
+    n = n.ctx.side.enter(n.v, n.ctx);
+    chain.push(n.v);
+    const ref = own(n.v, "$ref");
+    n = typeof ref === "string" ? n.ctx.side.resolve(ref, n.ctx) : void 0;
+  }
+  const declaring = chain.filter((v) => own(v, "properties") !== void 0);
+  return declaring.length > 0 ? declaring : chain;
+}
 var Differ = class {
+  constructor(prover) {
+    this.prover = prover;
+  }
+  prover;
   ids = /* @__PURE__ */ new Map();
   cache = /* @__PURE__ */ new Map();
   active = /* @__PURE__ */ new Set();
@@ -8611,15 +8965,15 @@ var Differ = class {
     }
     if (a.kind === "split" || b.kind === "split") {
       if (this.equals(o, n)) return [];
-      if (a.kind === "split" && b.kind === "split") return this.declaredElsewhere(o, [...this.diff(a.target, b.target), ...this.diff(a.siblings, b.siblings)]);
+      if (a.kind === "split" && b.kind === "split") return [...this.diff(a.target, b.target), ...this.diff(a.siblings, b.siblings)];
       return [{ rule: "JS900", pointer: "", message: "Keywords next to a $ref overlap with the schema it points to, so the change cannot be judged." }];
     }
     if (a.kind === "unresolved" || b.kind === "unresolved") {
       if (a.kind === "unresolved" && b.kind === "unresolved") {
-        const out2 = this.keywords(a.kw, b.kw, false);
+        const out2 = this.keywords(a.kw, b.kw, false, sites(o));
         if (a.ref !== b.ref) out2.unshift({ rule: "JS901", pointer: "/$ref", message: `$ref changed from ${show(a.ref)} to ${show(b.ref)}; neither can be resolved inside the repository.` });
         else if (a.stamp !== b.stamp) out2.unshift({ rule: "JS901", pointer: "/$ref", message: `$ref ${show(a.ref)} points to something in the repository that changed. The tool cannot use it: it cannot be read, its name differs in upper and lower case, or several files have this $id.` });
-        return this.declaredElsewhere(o, out2);
+        return out2;
       }
       const [ref, which] = a.kind === "unresolved" ? [a.ref, "old"] : [b.ref, "new"];
       return [{ rule: "JS901", pointer: "/$ref", message: `$ref ${show(ref)} cannot be resolved inside the repository in the ${which} revision, so the two cannot be compared.` }];
@@ -8628,31 +8982,13 @@ var Differ = class {
       if (a.kind === b.kind) return [];
       return b.kind === "false" ? [{ rule: "JS005", pointer: "", message: "The schema is now `false`: no value is allowed here." }] : [{ rule: "JS006", pointer: "", message: "The schema was `false` (no value allowed) and now allows values." }];
     }
-    const out = this.keywords(a.kw, b.kw, standsAlone(o));
+    const out = this.keywords(a.kw, b.kw, standsAlone(o), sites(o));
     if (!this.equals({ v: a.ignored ?? {}, ctx: a.ctx }, { v: b.ignored ?? {}, ctx: b.ctx })) {
       out.push({ rule: "JS900", pointer: "", message: "Keywords next to a $ref changed. Draft 7 says to ignore them, but some validators apply them." });
     }
-    return this.declaredElsewhere(o, out);
-  }
-  /**
-   * An added optional property is safe because data rarely carries undeclared names. When another schema that judges
-   * the same object (a parent, an allOf branch, a $ref next to it) already declares or requires the name, that reason is gone.
-   * The same goes for a keyword that says which undeclared names there may be, or what they hold, unless `keywords` compared it.
-   */
-  declaredElsewhere(old, found) {
-    const added = found.filter((f) => (f.inner ?? f.rule) === "JS002");
-    if (added.length === 0) return found;
-    const parts = closure([old], SAME_VALUE);
-    if (parts.length < 2 && !parts.some((p) => OVERLAPPING.some((k) => p.kw.has(k)))) return found;
-    const out = [...found];
-    for (const f of added) {
-      if (found.some((x) => x.pointer === f.pointer && classOf(x) === "unknown")) continue;
-      const why = expected(old, f.pointer);
-      if (why) out.push({ rule: "JS900", pointer: f.pointer, message: `${why}, so data that was valid may now be rejected.` });
-    }
     return out;
   }
-  /** anyOf, oneOf and allOf: JS019, JS020, or else JS900. */
+  /** anyOf, oneOf and allOf: JS019, JS020, or else JS900. A string is what stands in the way in the one branch that changed. */
   combinator(k, x, y) {
     if (!x || !y || !Array.isArray(x.v) || !Array.isArray(y.v) || x.v.length === 0) return void 0;
     const branches = (n) => n.v.map((v) => ({ v, ctx: n.ctx }));
@@ -8673,7 +9009,8 @@ var Differ = class {
     const [was, now] = [a[i], b[i]];
     if (k === "oneOf" && !this.equals(was, now, void 0, true)) return void 0;
     const found = this.diff(was, now);
-    if (found.some((f) => classOf(f) === "breaking" || classOf(f) === "unknown" || k === "oneOf" && (f.inner ?? f.rule) !== "JS017")) return void 0;
+    const blocks = found.find((f) => classOf(f) === "breaking" || classOf(f) === "unknown" || k === "oneOf" && (f.inner ?? f.rule) !== "JS017");
+    if (blocks) return `Branch ${i}: ${blocks.message}`;
     return found.map((f) => ({ ...f, rule: "JS020", inner: f.inner ?? f.rule, cls: classOf(f), pointer: `/${i}${f.pointer}` }));
   }
   /** Takes out what moved between this schema and its combinators, and reports it as unknown. */
@@ -8683,7 +9020,7 @@ var Differ = class {
     const inside = (m) => closure(changed.flatMap((k) => {
       const n = m.get(k);
       return n && Array.isArray(n.v) ? n.v.map((v) => ({ v, ctx: n.ctx })) : [];
-    })).map((e) => e.kw);
+    }));
     const [ia, ib] = [inside(a), inside(b)];
     const [na, nb] = [new Map(a), new Map(b)];
     const moved = (inA, inB, has) => {
@@ -8726,8 +9063,8 @@ var Differ = class {
     }
     return [na, nb];
   }
-  /** `alone`: see standsAlone, for the old schema. */
-  keywords(allA, allB, alone) {
+  /** `alone`: see standsAlone, for the old schema. `where`: see sites, for the old schema. */
+  keywords(allA, allB, alone, where) {
     const out = [];
     const add = (rule, pointer, message) => void out.push({ rule, pointer, message });
     const nest = (at, found) => {
@@ -8748,12 +9085,13 @@ var Differ = class {
       const sides = [...a.values(), ...b.values()].map((n) => n.ctx.side);
       if (sides.some((x) => x.unevaluated)) add("JS900", at, `${what} was removed. The schema also uses unevaluatedProperties or unevaluatedItems, which may now reject what it covered.`);
     };
-    const odd = (k) => {
+    const odd = (k, detail) => {
       const [x, y] = [a.get(k), b.get(k)];
       if (!x && !y) return;
       if (x && y && this.equals(x, y, k)) return;
-      add("JS900", ptr(k), `${show(k)} was ${!x ? "added" : !y ? "removed" : "changed"}. The tool does not analyse this, so it cannot say whether the change breaks anything.`);
+      add("JS900", ptr(k), `${show(k)} was ${!x ? "added" : !y ? "removed" : "changed"}. ${detail ? `The tool cannot say whether this breaks anything. ${detail}` : "The tool does not analyse this, so it cannot say whether the change breaks anything."}`);
     };
+    const settled = /* @__PURE__ */ new Set();
     const done = /* @__PURE__ */ new Set();
     const take = (...ks) => ks.forEach((k) => done.add(k));
     take("type");
@@ -8767,6 +9105,7 @@ var Differ = class {
       const to = b.has("type") ? show(val(b, "type")) : "any type";
       if (lost.length > 0) add("JS005", "/type", `Allowed type went from ${from} to ${to}; no longer allowed: ${lost.join(", ")}.`);
       else if (gained.length > 0) add("JS006", "/type", `Allowed type went from ${from} to ${to}; newly allowed: ${gained.join(", ")}.`);
+      settled.add("type");
     }
     take("enum", "const");
     const ea = val(a, "enum");
@@ -8780,6 +9119,7 @@ var Differ = class {
       const gained = eb.filter((x) => !sa.has(canon(x)));
       if (lost.length > 0) add("JS007", "/enum", `enum no longer allows ${showList(lost)}.`);
       if (gained.length > 0) add("JS008", "/enum", `enum now also allows ${showList(gained)}.`);
+      settled.add("enum");
     }
     if (a.has("const") && !b.has("const")) add("JS008", "/const", `const ${show(val(a, "const"))} was removed.`);
     else if (!a.has("const") && b.has("const")) add("JS007", "/const", `const ${show(val(b, "const"))} was added.`);
@@ -8792,13 +9132,17 @@ var Differ = class {
       if (!deepEqual(val(a, ex), val(b, ex)) || !deepEqual(val(a, limit), val(b, limit))) {
         add("JS903", ptr(ex), `${ex} is written as a boolean (draft 4) and it or ${limit} changed.`);
       }
+      settled.add(limit);
     }
     for (const k of [...LOWER, ...UPPER]) {
       if (done.has(k)) continue;
       take(k);
       const zero = ZERO_DEFAULT.has(k) ? 0 : void 0;
       const [x, y] = [val(a, k) ?? zero, val(b, k) ?? zero];
-      if (x === y) continue;
+      if (x === y) {
+        settled.add(k);
+        continue;
+      }
       if (x !== void 0 && typeof x !== "number" || y !== void 0 && typeof y !== "number") odd(k);
       else if (x === void 0 || !a.has(k)) add("JS009", ptr(k), `${k} ${show(y)} was added.`);
       else if (y === void 0 || !b.has(k)) add("JS010", ptr(k), `${k} ${show(x)} was removed.`);
@@ -8810,7 +9154,8 @@ var Differ = class {
     take("uniqueItems");
     const [ua, ub] = [val(a, "uniqueItems") ?? false, val(b, "uniqueItems") ?? false];
     if (typeof ua !== "boolean" || typeof ub !== "boolean") odd("uniqueItems");
-    else if (ua !== ub) add(ub ? "JS009" : "JS010", "/uniqueItems", `uniqueItems was turned ${ub ? "on" : "off"}.`);
+    else if (ua === ub) settled.add("uniqueItems");
+    else add(ub ? "JS009" : "JS010", "/uniqueItems", `uniqueItems was turned ${ub ? "on" : "off"}.`);
     for (const k of ["pattern", "multipleOf"]) {
       take(k);
       if (a.has(k) && !b.has(k)) add("JS012", ptr(k), `${k} ${show(val(a, k))} was removed.`);
@@ -8829,6 +9174,7 @@ var Differ = class {
     else {
       for (const name of rb) if (!ra.has(name)) add("JS003", "/required", `${show(name)} is now required.`);
       for (const name of ra) if (!rb.has(name)) add("JS004", "/required", `${show(name)} is no longer required.`);
+      settled.add("required");
     }
     take("additionalProperties");
     const rest = a.get("additionalProperties") ?? (alone ? a.get("unevaluatedProperties") : void 0);
@@ -8844,7 +9190,8 @@ var Differ = class {
       add(tighter ? "JS014" : "JS015", "/additionalProperties", `additionalProperties went from allowing ${says[pa]} to allowing ${says[pb]}.`);
     } else if (pa !== "closed") {
       nest("/additionalProperties", this.diff(before ?? ANY, b.get("additionalProperties") ?? ANY));
-    }
+      settled.add("additionalProperties");
+    } else settled.add("additionalProperties");
     if (a.has("additionalProperties") && !b.has("additionalProperties") && pa !== "closed") uncovered("/additionalProperties", "additionalProperties");
     take("patternProperties");
     const [qa, qb] = [a.get("patternProperties"), b.get("patternProperties")];
@@ -8867,6 +9214,7 @@ var Differ = class {
         const fresh = covered === "closed" && declared.every((name) => matches(pattern, name) === false) && patterns.every(([p]) => disjoint(p, pattern));
         out.push({ rule: "JS018", cls: fresh ? "warning" : "breaking", pointer: ptr("patternProperties", pattern), message: `Pattern ${show(pattern)} was added to patternProperties; ${fresh ? "names that match it were not allowed before" : "names that match it are now constrained"}.` });
       }
+      settled.add("patternProperties");
     }
     take("properties");
     const [oa, ob] = [a.get("properties"), b.get("properties")];
@@ -8883,40 +9231,61 @@ var Differ = class {
         if (Object.hasOwn(ma, name)) continue;
         const at = ptr("properties", name);
         const node = { v: mb[name], ctx: ob.ctx };
-        const covering = patterns.filter(([p]) => matches(p, name) !== false);
-        const serious = covering.map(([, was2]) => this.diff(was2, node).filter((f) => classOf(f) === "breaking" || classOf(f) === "unknown"));
-        if (covering.some(([p]) => matches(p, name) === void 0)) {
-          if (serious.some((f) => f.length > 0)) add("JS900", at, `Property ${show(name)} was added, and the tool cannot tell whether a pattern in patternProperties already covered it.`);
-        } else if (serious.length > 0 && serious.every((f) => f.length > 0)) nest(at, serious[0]);
-        const was = covering.length > 0 ? void 0 : covered === "schema" || covered === "bad" ? rest : covered === "open" && ra?.has(name) ? ANY : void 0;
-        if (was) nest(at, this.diff(was, node));
-        else if (covering.length === 0 && covered !== "closed" && expand(node.ctx.side.enter(node.v, node.ctx)).kind === "false") {
+        const known = patterns.filter(([p]) => matches(p, name) === true).map(([, was2]) => was2);
+        const unsure = patterns.find(([p]) => matches(p, name) === void 0);
+        if (unsure) {
+          add("JS900", at, `Property ${show(name)} was added. The tool does not run the pattern ${show(unsure[0])} in patternProperties, so it cannot tell whether that covered the property before.`);
+          continue;
+        }
+        const was = known.length > 0 ? known : covered === "schema" || covered === "bad" ? [rest] : covered === "open" && ra?.has(name) ? [ANY] : [];
+        const compared = was.map((w) => this.diff(w, node));
+        const fits = compared.find((found) => !found.some((f) => classOf(f) === "breaking" || classOf(f) === "unknown"));
+        if (compared.length > 0 && !fits) {
+          const judge = known.length > 0 ? "A pattern in patternProperties" : covered === "open" ? "required" : `${a.has("additionalProperties") ? "additionalProperties" : "unevaluatedProperties"}`;
+          nest(at, compared[0].map((f) => ({ ...f, message: `Property ${show(name)} was added. ${judge} already said something about it, and this is stricter: ${f.message}` })));
+          continue;
+        }
+        if (fits && known.length === 0) nest(at, fits);
+        if (was.length === 0 && covered !== "closed" && expand(node.ctx.side.enter(node.v, node.ctx)).kind === "false") {
           add("JS005", at, `Property ${show(name)} was added as \`false\`: it may no longer be sent.`);
           continue;
         }
-        if (!rb?.has(name)) add("JS002", at, `Optional property ${show(name)} was added.`);
+        if (rb?.has(name) && !ra?.has(name)) continue;
+        const answers = where.map((site) => this.prover.added(site, name, was.length > 0 ? "included" : covered === "closed" ? "closed" : "open"));
+        const no = answers.find((x) => "why" in x);
+        const [yes] = answers;
+        if (no && "why" in no) add("JS900", at, `Property ${show(name)} was added. ${no.why}. Data that was valid may now be rejected.`);
+        else if (yes && "proof" in yes) {
+          if (!rb?.has(name)) out.push({ rule: "JS002", pointer: at, message: `Optional property ${show(name)} was added.`, proof: yes.proof });
+        } else add("JS900", at, `Property ${show(name)} was added, and the tool has no proof that this is safe.`);
       }
+      settled.add("properties");
     }
     take("items");
     const [ia, ib] = [a.get("items"), b.get("items")];
     if (Array.isArray(ia?.v) || Array.isArray(ib?.v)) odd("items");
     else if (!ia && ib && openness(a.get("unevaluatedItems")) !== "open") {
-      if (alone && !a.has("contains")) nest("/items", this.diff(a.get("unevaluatedItems"), ib));
-      else odd("items");
+      if (alone && !a.has("contains")) {
+        nest("/items", this.diff(a.get("unevaluatedItems"), ib));
+        settled.add("items");
+      } else odd("items");
     } else if (ia || ib) {
       nest("/items", this.diff(ia ?? ANY, ib ?? ANY));
       if (!ib) uncovered("/items", "items");
+      settled.add("items");
     }
     for (const k of COMBINATORS) {
       take(k);
       const found = this.combinator(k, a.get(k), b.get(k));
-      if (found) nest(ptr(k), found);
-      else odd(k);
+      if (Array.isArray(found)) {
+        nest(ptr(k), found);
+        settled.add(k);
+      } else odd(k, found);
     }
     for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) {
       if (!isAnnotation(k)) continue;
       take(k);
-      if (a.has(k) !== b.has(k) || !deepEqual(val(a, k), val(b, k))) add("JS017", ptr(k), `${k} was ${!a.has(k) ? "added" : !b.has(k) ? "removed" : "changed"}.`);
+      if (a.has(k) !== b.has(k) || !deepEqual(val(a, k), val(b, k))) out.push({ rule: "JS017", pointer: ptr(k), message: `${k} was ${!a.has(k) ? "added" : !b.has(k) ? "removed" : "changed"}.`, proof: "annotation" });
     }
     for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) if (!done.has(k)) odd(k);
     for (const k of DYNAMIC) {
@@ -8924,6 +9293,11 @@ var Differ = class {
       if (!x || !y || x.v !== y.v || !leaves(x.v)) continue;
       const asRef = (n) => ({ v: { $ref: n.v }, ctx: n.ctx });
       if (!this.equals(asRef(x), asRef(y))) add("JS900", ptr(k), `What ${k} ${show(x.v)} points to changed.`);
+    }
+    for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) {
+      const [x, y] = [a.get(k), b.get(k)];
+      if (settled.has(k) || x && y && this.equals(x, y, k) || out.some((f) => f.pointer === ptr(k) || f.pointer.startsWith(`${ptr(k)}/`))) continue;
+      add("JS900", ptr(k), `${show(k)} changed, and the tool has no proof that it means the same.`);
     }
     return out;
   }
@@ -9010,9 +9384,9 @@ var ANY = { v: {}, ctx: void 0 };
 ANY.ctx = new Side(ANY.v, "", {}).rootDoc.root.ctx;
 function atoms(type) {
   if (type === void 0) return ALL_ATOMS;
-  const list = Array.isArray(type) ? type : [type];
+  const list2 = Array.isArray(type) ? type : [type];
   const out = /* @__PURE__ */ new Set();
-  for (const t of list) {
+  for (const t of list2) {
     if (typeof t !== "string" || !Object.hasOwn(ATOMS, t)) return void 0;
     for (const atom of ATOMS[t]) out.add(atom);
   }
@@ -9031,58 +9405,19 @@ function openness(node) {
   if (e.kind === "schema" && !e.ignored && [...e.kw.keys()].every(isAnnotation)) return "open";
   return "schema";
 }
-function matches(pattern, name) {
-  const unbounded = pattern.match(/[*+]|\{\d*,\d*\}/g)?.length ?? 0;
-  if (name.length > 200 || pattern.length > 500 || unbounded > 3 || /\)[*+{]|\\[1-9k]/.test(pattern)) return void 0;
-  try {
-    return new RegExp(pattern, "u").test(name);
-  } catch {
-    return void 0;
-  }
-}
-function literalPrefix(pattern) {
-  if (!pattern.startsWith("^") || pattern.includes("|")) return "";
-  let out = "";
-  for (let i = 1; i < pattern.length; i++) {
-    let c = pattern[i];
-    if (c === "\\" && /[^a-z0-9]/i.test(pattern[i + 1] ?? "a")) c = pattern[++i];
-    else if (!/[\w\-/:@ ]/.test(c)) break;
-    if (/[*?{]/.test(pattern[i + 1] ?? "")) break;
-    out += c;
-  }
-  return out;
-}
-function disjoint(p, q) {
-  const [a, b] = [literalPrefix(p), literalPrefix(q)];
-  return a !== "" && b !== "" && !a.startsWith(b) && !b.startsWith(a);
-}
-var DEPENDENT = ["dependentRequired", "dependentSchemas", "dependencies"];
-var OVERLAPPING = [...DEPENDENT, "const", "enum", "patternProperties", "propertyNames", "contains", "unevaluatedProperties", "unevaluatedItems"];
-function dependsOn(kw, name) {
-  return DEPENDENT.some((k) => {
-    const v = kw.get(k)?.v;
-    return isObj(v) && (Object.hasOwn(v, name) || Object.values(v).some((x) => Array.isArray(x) && x.includes(name)));
-  });
-}
-function closure(nodes, inPlace = IN_PLACE, skip = /* @__PURE__ */ new Set()) {
+function closure(nodes) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   const stack = [...nodes];
   while (stack.length > 0) {
     const n = stack.pop();
-    if (!isObj(n.v) || seen.has(n.v) || skip.has(n.v)) continue;
+    if (!isObj(n.v) || seen.has(n.v)) continue;
     seen.add(n.v);
     const e = expand(n.ctx.side.enter(n.v, n.ctx));
     if (e.kind === "split") stack.push(e.target, e.siblings);
     if (e.kind !== "schema" && e.kind !== "unresolved") continue;
-    const dynamic = DYNAMIC.map((k) => e.kw.get(k)).filter((r) => typeof r?.v === "string");
-    for (const r of dynamic) {
-      const target = r.ctx.side.resolve(r.v, r.ctx);
-      if (target) stack.push(target);
-    }
-    out.push({ raw: n.v, kw: e.kw, blind: e.kind === "unresolved" || dynamic.length > 0 });
-    if (e.kind === "schema" && e.ignored) stack.push({ v: e.ignored, ctx: n.ctx });
-    for (const k of inPlace) {
+    out.push(e.kw);
+    for (const k of IN_PLACE) {
       const sub = e.kw.get(k);
       if (!sub) continue;
       const values = Array.isArray(sub.v) ? sub.v : k.startsWith("depend") && isObj(sub.v) ? Object.values(sub.v) : [sub.v];
@@ -9091,91 +9426,27 @@ function closure(nodes, inPlace = IN_PLACE, skip = /* @__PURE__ */ new Set()) {
   }
   return out;
 }
-function expected(root, pointer) {
-  const path = pointer.slice(1).split("/").map((p) => p.replaceAll("~1", "/").replaceAll("~0", "~"));
-  const name = path.pop();
-  path.pop();
-  const keywordsOf = (n) => {
-    const e = n && expand(n.ctx.side.enter(n.v, n.ctx));
-    return e && (e.kind === "schema" || e.kind === "unresolved") ? e.kw : void 0;
-  };
-  const child = (kw, k, key) => {
-    const n = kw?.get(k);
-    if (!n) return void 0;
-    const v = key === void 0 ? n.v : Array.isArray(n.v) ? n.v[Number(key)] : own(n.v, String(key));
-    return v === void 0 ? void 0 : { v, ctx: n.ctx };
-  };
-  const each = (kw, k) => {
-    const n = kw.get(k);
-    if (!n) return [];
-    return (Array.isArray(n.v) ? n.v : isObj(n.v) ? Object.values(n.v) : []).map((v) => ({ v, ctx: n.ctx }));
-  };
-  let self = root;
-  let pool = [root];
-  const skip = /* @__PURE__ */ new Set();
-  while (path.length > 0) {
-    const k = path.shift();
-    const at = keywordsOf(self);
-    if (COMBINATORS.includes(k)) {
-      const i = Number(path.shift());
-      if (at && k !== "allOf") each(at, k).forEach((n, j) => j !== i && isObj(n.v) && skip.add(n.v));
-      self = child(at, k, i);
-      continue;
+function definitions(root) {
+  const out = [];
+  const stack = [{ node: root, path: [] }];
+  while (stack.length > 0) {
+    const { node, path } = stack.pop();
+    for (const [sub, keys] of located(node.v, true)) {
+      const next = { node: node.ctx.side.enter(sub, node.ctx), path: [...path, ...keys] };
+      if (DEFS.includes(keys[0])) out.push(next);
+      if (isObj(sub)) stack.push(next);
     }
-    const key = k === "properties" || k === "patternProperties" ? path.shift() : void 0;
-    const next = [];
-    for (const { raw, kw } of closure(pool, SAME_VALUE, skip)) {
-      if (raw === self?.v) {
-        const patterns = kw.get("patternProperties");
-        const contains = child(kw, "contains");
-        if (k === "items" && contains) next.push(contains);
-        else if (k === "properties" && patterns && isObj(patterns.v)) {
-          for (const [p, v] of Object.entries(patterns.v)) if (matches(p, key) !== false) next.push({ v, ctx: patterns.ctx });
-        }
-        if (k === "patternProperties") next.push(...each(kw, "properties"), ...each(kw, "patternProperties").filter((n) => n.v !== own(patterns?.v, key)));
-        continue;
-      }
-      if (k === "items") next.push(...["items", "additionalItems", "unevaluatedItems", "contains"].map((x) => child(kw, x)).filter((n) => n !== void 0), ...each(kw, "prefixItems"), ...Array.isArray(kw.get("items")?.v) ? each(kw, "items") : []);
-      else {
-        const extra = ["additionalProperties", "unevaluatedProperties"].map((x) => child(kw, x)).filter((n) => n !== void 0);
-        if (k === "properties") {
-          const same = child(kw, "properties", key);
-          const patterns = kw.get("patternProperties");
-          if (same) next.push(same);
-          if (patterns && isObj(patterns.v)) {
-            for (const [p, v] of Object.entries(patterns.v)) if (matches(p, key) !== false) next.push({ v, ctx: patterns.ctx });
-          }
-          if (!same) next.push(...extra);
-        } else next.push(...each(kw, "properties"), ...each(kw, "patternProperties"), ...extra);
-      }
-    }
-    self = child(at, k, key) ?? (k === "properties" ? child(at, "additionalProperties") ?? child(at, "unevaluatedProperties") : k === "items" ? child(at, "unevaluatedItems") : void 0);
-    pool = self ? [...next, self] : next;
   }
-  const here = keywordsOf(self);
-  const alone = self !== void 0 && standsAlone(self);
-  const rest = openness(here?.get("additionalProperties") ?? (alone ? here?.get("unevaluatedProperties") : void 0));
-  if (here && rest === "closed") return void 0;
-  const covers = (kw) => {
-    const patterns = kw.get("patternProperties");
-    return patterns !== void 0 && isObj(patterns.v) && Object.keys(patterns.v).some((p) => matches(p, name) !== false);
-  };
-  const lists = (kw) => [kw.get("const")?.v, ...[kw.get("enum")?.v].flat()].some((v) => own(v, name) !== void 0);
-  const compared = here !== void 0 && (rest !== "open" || covers(here));
-  const parts = closure(pool, SAME_VALUE, skip);
-  const declares = "Another part of the schema that applies to the same object already declares or requires the added property";
-  if (parts.some(({ raw, kw }) => dependsOn(kw, name) || raw !== self?.v && (child(kw, "properties", name) || names(kw.get("required")?.v)?.has(name) || covers(kw)) || lists(kw))) return declares;
-  for (const { raw, kw } of parts) {
-    for (const k of ["additionalProperties", "unevaluatedProperties"]) {
-      if (raw === self?.v && (k === "additionalProperties" || alone || kw.has("additionalProperties"))) continue;
-      if (["schema", "bad"].includes(openness(kw.get(k)))) return `${k} has a schema for properties that are not declared, and the tool cannot compare the added property with it`;
-    }
-    if (openness(kw.get("unevaluatedProperties")) === "closed" && parts.some((p) => p.blind || p.raw !== raw && ["additionalProperties", "unevaluatedProperties"].some((k) => p.kw.has(k) && openness(p.kw.get(k)) === "open"))) {
-      return "unevaluatedProperties is false, but another part of the schema may allow the added property";
-    }
-    if (!compared && openness(kw.get("propertyNames")) !== "open") return "propertyNames says which names a property may have, so undeclared ones are expected";
+  return out;
+}
+function locate(root, path) {
+  let at = root;
+  for (const k of path) {
+    const v = Array.isArray(at.v) ? at.v[Number(k)] : own(at.v, k);
+    if (v === void 0) return void 0;
+    at = at.ctx.side.enter(v, at.ctx);
   }
-  return void 0;
+  return at;
 }
 function reached(root) {
   const seen = /* @__PURE__ */ new Set();
@@ -9220,30 +9491,27 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
     const now = new Side(newSchema, file, opts.now ?? {}).rootDoc.root;
     const unevaluated = () => old.ctx.side.unevaluated || now.ctx.side.unevaluated;
     const before = unevaluated();
-    let differ = new Differ();
-    let found = [...differ.diff(old, now)];
-    if (unevaluated() !== before) {
-      differ = new Differ();
-      found = [...differ.diff(old, now)];
-    }
     const used = reached(old);
-    for (const container of DEFS) {
-      const defs = own(old.v, container);
-      if (!isObj(defs)) continue;
-      for (const [name, def] of Object.entries(defs)) {
-        if (used.has(def)) continue;
-        const at = ptr(container, name);
-        const next = own(own(now.v, container), name) ?? own(own(now.v, container === "$defs" ? "definitions" : "$defs"), name);
-        if (next === void 0) {
-          found.push({ rule: "JS900", pointer: at, message: `Definition ${show(name)} was removed. Nothing in this file uses it, but another file might.` });
-          continue;
-        }
-        const inside = differ.diff({ v: def, ctx: old.ctx }, { v: next, ctx: now.ctx });
-        if (inside.every((f) => classOf(f) === "safe")) found.push(...inside.map((f) => ({ ...f, pointer: at + f.pointer })));
-        else found.push({ rule: "JS900", pointer: at, message: `Definition ${show(name)} changed. Nothing in this file uses it, but another file might.` });
+    const unused = definitions(old).filter((d) => !used.has(d.node.v));
+    const compare = () => {
+      const differ2 = new Differ(new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated));
+      return [differ2, [...differ2.diff(old, now)]];
+    };
+    let [differ, found] = compare();
+    if (unevaluated() !== before) [differ, found] = compare();
+    for (const { node, path } of unused) {
+      const at = ptr(...path);
+      const name = path.at(-1);
+      const next = locate(now, path) ?? locate(now, path.with(-2, path.at(-2) === "$defs" ? "definitions" : "$defs"));
+      if (next === void 0) {
+        found.push({ rule: "JS900", pointer: at, message: `Definition ${show(name)} was removed. Nothing in this file uses it, but another file might.` });
+        continue;
       }
+      const inside = differ.diff(node, next);
+      if (inside.every((f) => classOf(f) === "safe")) found.push(...inside.map((f) => ({ ...f, pointer: at + f.pointer })));
+      else found.push({ rule: "JS900", pointer: at, message: `Definition ${show(name)} changed. Nothing in this file uses it, but another file might.` });
     }
-    return found.map((f) => ({ ...change(f.rule, label, f.pointer, f.message), class: classOf(f) }));
+    return found.map((f) => change(f.rule, label, f.pointer, f.message, f.proof, f.cls));
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
     return [change("JS900", label, "", "The schema is nested too deeply to compare.")];
@@ -9285,9 +9553,9 @@ var Targets = class {
    * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
    * with a target that `read` cannot return, such as a submodule.
    */
-  constructor(read2, list, mark = () => "") {
+  constructor(read2, list2, mark = () => "") {
     this.read = read2;
-    this.list = list;
+    this.list = list2;
     this.mark = mark;
   }
   read;
@@ -9434,10 +9702,10 @@ function checkRepo(git, opts) {
       () => {
         const all = [...tree.values()].filter(isFile);
         const bare = all.filter((e) => !posix4.basename(e.path).includes("."));
-        const list = all.filter((e) => /\.(json|ya?ml|jsonschema|schema)$/i.test(e.path) || matches2(schemaGlobs, e.path));
-        if (bare.length <= MAX_BARE) list.push(...bare);
-        const size = git.sizes(list);
-        const small = list.filter((e) => (size.get(e.oid) ?? 0) <= (posix4.basename(e.path).includes(".") ? MAX_JSON : MAX_BARE_SIZE));
+        const list2 = all.filter((e) => /\.(json|ya?ml|jsonschema|schema)$/i.test(e.path) || matches2(schemaGlobs, e.path));
+        if (bare.length <= MAX_BARE) list2.push(...bare);
+        const size = git.sizes(list2);
+        const small = list2.filter((e) => (size.get(e.oid) ?? 0) <= (posix4.basename(e.path).includes(".") ? MAX_JSON : MAX_BARE_SIZE));
         for (const [oid, buf] of git.blobs(small.filter((e) => !blobs.has(e.oid)))) blobs.set(oid, buf);
         return small.map((e) => e.path);
       },
@@ -9604,7 +9872,7 @@ function headline(r) {
 var tally = (r) => `checked ${r.checked} of ${r.found} files`;
 function toText(r) {
   const out = [];
-  for (const c of r.changes) out.push(`${c.class.padEnd(8)} ${c.rule.padEnd(6)} ${plain(c.file)} ${plain(c.pointer)}`.trimEnd(), `         ${plain(c.message)}`);
+  for (const c of r.changes) out.push(`${c.class.padEnd(8)} ${c.rule.padEnd(6)} ${plain(c.file)} ${plain(c.pointer)}`.trimEnd(), `         ${plain(c.message)}${c.proof ? ` Proof: ${c.proof}.` : ""}`);
   if (out.length > 0) out.push("");
   out.push(headline(r), ...r.notes);
   if (r.skipped.length > 0) out.push("Skipped:", ...r.skipped.map((s) => `  ${plain(s.file)}: ${plain(s.reason)}`));
@@ -9666,8 +9934,8 @@ ${toMarkdown(r, COMMENT_LIMIT - MARKER.length - extra.length - 2)}${extra}`;
 var env = process.env;
 var input = (name) => (env[`INPUT_${name.toUpperCase()}`] ?? "").trim();
 var lines = (name) => {
-  const list = input(name).split("\n").map((s) => s.trim()).filter(Boolean);
-  return list.length > 0 ? list : void 0;
+  const list2 = input(name).split("\n").map((s) => s.trim()).filter(Boolean);
+  return list2.length > 0 ? list2 : void 0;
 };
 function flag(name, fallback) {
   const v = input(name).toLowerCase();
@@ -9711,9 +9979,9 @@ async function comment(event, body, create) {
   };
   const marked = [];
   for (let page = 1; ; page++) {
-    const list = await call("GET", `/repos/${repo}/issues/${number}/comments?per_page=100&page=${page}`);
-    marked.push(...list.filter((c) => c.body?.startsWith(MARKER)));
-    if (list.length < 100) break;
+    const list2 = await call("GET", `/repos/${repo}/issues/${number}/comments?per_page=100&page=${page}`);
+    marked.push(...list2.filter((c) => c.body?.startsWith(MARKER)));
+    if (list2.length < 100) break;
   }
   let mine = marked.find((c) => !c.user || c.user.type === "Bot");
   if (!mine && marked.length > 0) {

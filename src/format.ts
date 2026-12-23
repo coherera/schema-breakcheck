@@ -45,7 +45,7 @@ const tally = (r: Report): string => `checked ${r.checked} of ${r.found} files`;
 
 export function toText(r: Report): string {
   const out: string[] = [];
-  for (const c of r.changes) out.push(`${c.class.padEnd(8)} ${c.rule.padEnd(6)} ${plain(c.file)} ${plain(c.pointer)}`.trimEnd(), `         ${plain(c.message)}`);
+  for (const c of r.changes) out.push(`${c.class.padEnd(8)} ${c.rule.padEnd(6)} ${plain(c.file)} ${plain(c.pointer)}`.trimEnd(), `         ${plain(c.message)}${c.proof ? ` Proof: ${c.proof}.` : ''}`);
   if (out.length > 0) out.push('');
   out.push(headline(r), ...r.notes);
   if (r.skipped.length > 0) out.push('Skipped:', ...r.skipped.map((s) => `  ${plain(s.file)}: ${plain(s.reason)}`));

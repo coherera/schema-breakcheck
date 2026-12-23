@@ -1,0 +1,45 @@
+import type { Node } from './json-schema.js';
+export declare const isAnnotation: (k: string) => boolean;
+type Answer = {
+    proof: Proof;
+} | {
+    why: string;
+};
+export type Proof = 'annotation' | 'not allowed before' | 'accepts all that was accepted' | 'convention';
+export declare class Prover {
+    private roots;
+    private unevaluated;
+    private places;
+    private seen;
+    private ids;
+    private steps;
+    /** Why no added property can be proven safe in this schema. */
+    private lost;
+    /** `unevaluated`: does the schema use unevaluatedProperties or unevaluatedItems anywhere? */
+    constructor(roots: Node[], unevaluated: () => boolean);
+    /**
+     * May a property with this name be added to `site`, an object of the old schema? `how` says what is known about the
+     * object itself: `closed`, it did not allow the name; `included`, every value it allowed under the name is still
+     * allowed; `open`, it allowed the name and any value.
+     */
+    added(site: unknown, name: string, how: 'closed' | 'included' | 'open'): Answer;
+    private id;
+    private enter;
+    /** The schemas that `n` applies to the same value, each with how. */
+    private inPlace;
+    /** The first keyword of this one schema that the walk cannot evaluate. */
+    private unreadable;
+    /** All that this schema applies to the same value: itself, and what its keywords bring in. */
+    private all;
+    private put;
+    private putValues;
+    /** A number or a string in `const` or `enum` has no properties, so only what holds something is kept. */
+    private putValue;
+    private step;
+    private visit;
+    /** What a judge applies to these children of the value. `but`: leave out this subschema of this keyword, which is the way the walk goes. */
+    private parts;
+    /** Why one of these tells an object with this property from one without it, or sees what the property holds. */
+    private judged;
+}
+export {};

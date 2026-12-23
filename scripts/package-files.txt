@@ -18,6 +18,10 @@ dist/json-schema.d.ts
 dist/json-schema.js
 dist/links.d.ts
 dist/links.js
+dist/pattern.d.ts
+dist/pattern.js
+dist/proof.d.ts
+dist/proof.js
 dist/types.d.ts
 dist/types.js
 dist/util.d.ts

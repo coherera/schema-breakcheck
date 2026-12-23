@@ -86,7 +86,7 @@ describe('JSON Schema rules', () => {
   });
 
   it('judges a new property against the rule that covered it before', () => {
-    expect(diff(props({}, { additionalProperties: str }), props({ a: { type: 'integer' } }, { additionalProperties: str }))).toEqual(['JS002 /properties/a', 'JS005 /properties/a/type']);
+    expect(diff(props({}, { additionalProperties: str }), props({ a: { type: 'integer' } }, { additionalProperties: str }))).toEqual(['JS005 /properties/a/type']);
     expect(diff({ required: ['a'] }, { required: ['a'], properties: { a: str } })).toEqual(['JS005 /properties/a/type']);
     expect(diff(props({}), props({ a: false }))).toEqual(['JS005 /properties/a']);
   });
@@ -115,11 +115,11 @@ describe('patternProperties and combinators', () => {
   });
   it('judges a new property against the pattern that covered it', () => {
     const p = pat({ '^x': { type: ['string', 'integer'] } });
-    expect(result(p, { ...p, properties: { x1: str } })).toEqual(['JS002 safe /properties/x1', 'JS005 breaking /properties/x1/type']);
+    expect(result(p, { ...p, properties: { x1: str } })).toEqual(['JS005 breaking /properties/x1/type']);
     expect(result(p, { ...p, properties: { a: str } })).toEqual(['JS002 safe /properties/a']);
     // A pattern that could take very long to match is not run.
     const slow = pat({ '^(a+)+$': { type: ['string', 'integer'] } });
-    expect(result(slow, { ...slow, properties: { [`${'a'.repeat(60)}!`]: str } }).map((x) => x.split(' ')[0])).toEqual(['JS002', 'JS900']);
+    expect(result(slow, { ...slow, properties: { [`${'a'.repeat(60)}!`]: str } }).map((x) => x.split(' ')[0])).toEqual(['JS900']);
   });
   it('JS019 branches only added to anyOf', () => {
     expect(result({ anyOf: [str] }, { anyOf: [{ type: 'null' }, str] })).toEqual(['JS019 warning /anyOf']);
@@ -175,17 +175,17 @@ describe('patternProperties and combinators', () => {
 
     it('is compared with unevaluatedProperties, as with additionalProperties', () => {
       for (const k of ['additionalProperties', 'unevaluatedProperties']) {
-        expect(add({ [k]: str })).toEqual([`JS002 safe ${at}`, `JS005 breaking ${at}/type`]);
-        expect(add({ [k]: str }, { type: 'string', maxLength: 3 })).toEqual([`JS002 safe ${at}`, `JS009 breaking ${at}/maxLength`]);
+        expect(add({ [k]: str })).toEqual([`JS005 breaking ${at}/type`]);
+        expect(add({ [k]: str }, { type: 'string', maxLength: 3 })).toEqual([`JS009 breaking ${at}/maxLength`]);
         for (const [v, note] of [[str, str], [false, int], [false, false], [true, int], [{}, int]]) expect(add({ [k]: v }, note)).toEqual([`JS002 safe ${at}`]);
       }
     });
     it('also without $schema', () => {
       const s = (p: S): S => ({ properties: p, unevaluatedProperties: str });
-      expect(result(s({}), s({ note: int }))).toEqual([`JS002 safe ${at}`, `JS005 breaking ${at}/type`]);
+      expect(result(s({}), s({ note: int }))).toEqual([`JS005 breaking ${at}/type`]);
     });
     it('is unknown when something else may have evaluated it', () => {
-      const unknown = [`JS002 safe ${at}`, `JS900 unknown ${at}`];
+      const unknown = [`JS900 unknown ${at}`];
       const u = { unevaluatedProperties: str };
       const no = { unevaluatedProperties: false };
       expect(add({ ...u, allOf: [props({ other: int })] })).toEqual(unknown);
@@ -198,7 +198,7 @@ describe('patternProperties and combinators', () => {
       expect(add({ ...u, $schema: 'http://json-schema.org/draft-07/schema#' })).toEqual(unknown);
     });
     it('is unknown when the schema names it in another keyword, or says which undeclared names there may be', () => {
-      const unknown = [`JS002 safe ${at}`, `JS900 unknown ${at}`];
+      const unknown = [`JS900 unknown ${at}`];
       for (const more of [{ propertyNames: { enum: ['id', 'note'] } }, { propertyNames: { maxLength: 9 } }, { allOf: [{ propertyNames: { maxLength: 9 } }] }, { not: { required: ['note'] } }, { enum: [{ note: 'x' }, {}] }, { const: { note: 'x' } }, { dependentRequired: { id: ['note'] } }]) expect(add(more)).toEqual(unknown);
       expect(add({ propertyNames: { maxLength: 9 }, additionalProperties: false })).toEqual([`JS002 safe ${at}`]);
       expect(add({ propertyNames: true })).toEqual([`JS002 safe ${at}`]);
@@ -211,13 +211,13 @@ describe('patternProperties and combinators', () => {
       expect(items({}, { items: str }, { unevaluatedItems: str })).toEqual([]);
       expect(items({}, { items: str }, { unevaluatedItems: false })).toEqual(['JS006 warning /items']);
       expect(items({}, { items: str }, { unevaluatedItems: str, contains: int })).toEqual(['JS900 unknown /items']);
-      expect(items({}, { items: note }, { contains: typed })).toEqual(['JS002 safe /items/properties/note', 'JS900 unknown /items/properties/note']);
-      expect(items({ items: {} }, { items: note }, { contains: typed })).toEqual(['JS002 safe /items/properties/note', 'JS900 unknown /items/properties/note']);
+      expect(items({}, { items: note }, { contains: typed })).toEqual(['JS900 unknown /items/properties/note']);
+      expect(items({ items: {} }, { items: note }, { contains: typed })).toEqual(['JS900 unknown /items/properties/note']);
       expect(items({ items: {} }, { items: note }, { unevaluatedItems: typed })).toEqual(['JS002 safe /items/properties/note']);
     });
     it('in a property that a pattern in the same schema also covers', () => {
       const old = (p: S): S => props({ o: props(p) }, { patternProperties: { '^o': props({ note: str }) } });
-      expect(result(old({}), old({ note: int }))).toEqual(['JS002 safe /properties/o/properties/note', 'JS900 unknown /properties/o/properties/note']);
+      expect(result(old({}), old({ note: int }))).toEqual(['JS900 unknown /properties/o/properties/note']);
     });
     it('additionalProperties added beside unevaluatedProperties is compared with it', () => {
       const both = (u: unknown, more: S = {}): string[] => result({ $schema: D, unevaluatedProperties: u, ...more }, { $schema: D, unevaluatedProperties: u, additionalProperties: str, ...more });
