@@ -4,18 +4,19 @@ import { Ajv2019 } from 'ajv/dist/2019.js';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import { diffJsonSchema, summarize } from '../src/index.js';
+import { byConvention, conditions } from './fuzz/convention.mjs';
 
 /*
  * A real validator is the judge. Every case is a schema with a keyword that judges properties or items which are not
  * named beside it, and one change to what is named. If some data was valid and is now rejected, the tool must say
- * `breaking` or `unknown`. The one exemption is the convention in docs/RULES.md, and it is measured, not assumed: the
- * old schema took any value at all under the added name.
+ * `breaking` or `unknown`. The one exemption is the convention in docs/RULES.md, and it is measured, not assumed.
  */
 
 type S = Record<string, unknown>;
 type Judge = (schema: S) => ValidateFunction;
 
-const options = { strict: false, validateFormats: false, logger: false } as const;
+const options = { strict: false, validateFormats: false, logger: false, allErrors: true, ownProperties: true } as const;
+const CONDITIONS = conditions();
 // One instance for each draft: a new one compiles the schema of the draft again, which takes most of the time.
 const [ajv7, ajv2019, ajv2020] = [new Ajv(options), new Ajv2019(options), new Ajv2020(options)];
 const DRAFTS: Record<string, [string, Judge]> = {
@@ -155,7 +156,7 @@ function arrayCases(): Case[] {
   ];
   for (const [key, more] of Object.entries(ARRAYS)) for (const [way, old, now, added] of ways) {
     if ('items' in more) continue;
-    out.push({ name: `${key} | ${way}`, old: { ...more, ...old }, now: { ...more, ...now }, data: key === 'uniqueItems' ? arrays.filter((v) => v.length < 2) : arrays, added: added ?? false });
+    out.push({ name: `${key} | ${way}`, old: { ...more, ...old }, now: { ...more, ...now }, data: arrays, added: added ?? false });
   }
   const tuple = (n: unknown[], more: S = {}): S => ({ items: n, ...more });
   for (const [key, more] of Object.entries(ARRAYS)) {
@@ -170,25 +171,6 @@ function arrayCases(): Case[] {
     ] as [string, S, S][]) out.push({ name: `${key} | ${way}`, old: { ...more, ...old }, now: { ...more, ...now }, data: arrays });
   }
   return out;
-}
-
-/** All copies of the data with one `note` changed: to each of the values, and left out. */
-function places(data: unknown): { others: unknown[]; without: unknown }[] {
-  if (Array.isArray(data)) return data.flatMap((x, i) => places(x).map((p) => ({ others: p.others.map((y) => data.with(i, y)), without: data.with(i, p.without) })));
-  if (typeof data !== 'object' || data === null) return [];
-  return Object.entries(data).flatMap(([k, x]) => {
-    const inside = places(x).map((p) => ({ others: p.others.map((y) => ({ ...data, [k]: y })), without: { ...data, [k]: p.without } }));
-    if (k !== 'note') return inside;
-    const { note: _, ...without } = data as S;
-    return [{ others: VALUES.map((y) => ({ ...data, note: y })), without }, ...inside];
-  });
-}
-
-/** Is this data only rejected for a `note` under which the old schema took any value at all? */
-function byConvention(before: ValidateFunction, after: ValidateFunction, data: unknown): boolean {
-  let rest = data;
-  for (let free; (free = places(rest).find((p) => p.others.every((v) => before(v)))); ) rest = free.without;
-  return rest !== data && (!before(rest) || (after(rest) as boolean));
 }
 
 interface Row {
@@ -227,7 +209,7 @@ function rows(draft: string, cases: Case[]): Row[] {
     const [before, after] = [judge(draft, old), judge(draft, now)];
     if (!before || !after) continue;
     const lost = c.data.map(around).filter((v) => before(v) && !after(v));
-    const kept = c.added ? lost.filter((v) => !byConvention(before, after, v)) : lost;
+    const kept = c.added ? lost.filter((v) => !byConvention(before, after, v, ['note'], CONDITIONS)) : lost;
     out.push({ draft, name: c.name, place, tool: summarize(diffJsonSchema(old, now)).class, broken: kept[0] ?? lost[0], exempt: lost.length > 0 && kept.length === 0, gained: c.data.map(around).find((v) => !before(v) && after(v)), added: c.added ?? false });
   }
   return out;
