@@ -9369,12 +9369,17 @@ var Differ = class {
       take(k);
       if (a.has(k) !== b.has(k) || !deepEqual(val(a, k), val(b, k))) out.push({ rule: "JS017", pointer: ptr(k), message: `${k} was ${!a.has(k) ? "added" : !b.has(k) ? "removed" : "changed"}.`, proof: "annotation" });
     }
-    for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) if (!done.has(k)) odd(k);
+    for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) if (!done.has(k) && !(DYNAMIC.includes(k) && val(a, k) === val(b, k))) odd(k);
     for (const k of DYNAMIC) {
       const [x, y] = [a.get(k), b.get(k)];
-      if (!x || !y || x.v !== y.v || !leaves(x.v)) continue;
+      if (!x || !y || x.v !== y.v) continue;
+      if (x.v === "#" && [x, y].every((n) => n.ctx.root === n.ctx.side.rootDoc.root.v)) {
+        settled.add(k);
+        continue;
+      }
       const asRef = (n) => ({ v: { $ref: n.v }, ctx: n.ctx });
-      if (!this.equals(asRef(x), asRef(y))) add("JS900", ptr(k), `What ${k} ${show(x.v)} points to changed.`);
+      if (this.equals(asRef(x), asRef(y), void 0, true)) settled.add(k);
+      else add("JS900", ptr(k), `What ${k} ${show(x.v)} points to changed.`);
     }
     for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) {
       const [x, y] = [a.get(k), b.get(k)];
@@ -9416,6 +9421,10 @@ var Differ = class {
     else for (let key = current; key !== void 0; key = parents.get(key)) unequal.add(key);
     return ok;
   }
+  fileSame;
+  sameFile(x, y) {
+    return this.fileSame ??= canon(x.rootDoc.root.v) === canon(y.rootDoc.root.v);
+  }
   /** Compares one level and leaves the subschemas for `later`. */
   sameNode(a, b, later, loose) {
     const [ra, rb] = [own(a.v, "$ref"), own(b.v, "$ref")];
@@ -9432,7 +9441,10 @@ var Differ = class {
   }
   sameKeyword(k, x, y, later) {
     const [a, b] = [x.v, y.v];
-    if (DYNAMIC.includes(k) && a === b && leaves(a)) return later({ v: { $ref: a }, ctx: x.ctx }, { v: { $ref: b }, ctx: y.ctx });
+    if (DYNAMIC.includes(k) && a === b && typeof a === "string") {
+      if (!leaves(a) && !this.sameFile(x.ctx.side, y.ctx.side)) return false;
+      return later({ v: { $ref: a }, ctx: x.ctx }, { v: { $ref: b }, ctx: y.ctx });
+    }
     if (["enum", "required", "type"].includes(k) && Array.isArray(a) && Array.isArray(b)) return deepEqual([...new Set(a.map(canon))].sort(), [...new Set(b.map(canon))].sort());
     const sub = (p, q) => later({ v: p, ctx: x.ctx }, { v: q, ctx: y.ctx });
     if (SCHEMA_MAPS.has(k) && isObj(a) && isObj(b)) {

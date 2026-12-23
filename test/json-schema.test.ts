@@ -345,3 +345,18 @@ it('summarize puts the most serious class first', () => {
   expect(summarize([c('a', 'warning'), c('b', 'unknown')]).class).toBe('unknown');
   expect(summarize([c('a', 'unknown'), c('b', 'breaking')])).toEqual({ class: 'breaking', counts: { breaking: 1, unknown: 1, warning: 0, safe: 0 } });
 });
+
+it('a reference back to the whole schema, inside a keyword that can turn the answer around', () => {
+  const says = (key: string, wrap: (s: unknown) => unknown, now: object = { type: ['object', 'integer'] }): string[] => {
+    const $schema = `https://json-schema.org/draft/${key === '$recursiveRef' ? '2019-09' : '2020-12'}/schema`;
+    const base = { $schema, properties: { o: wrap({ [key]: '#' }) }, type: 'object' };
+    return diffJsonSchema(base, { ...base, ...now }).map((c) => c.class);
+  };
+  for (const key of ['$ref', '$recursiveRef', '$dynamicRef']) {
+    for (const wrap of [(s: unknown) => ({ not: s }), (s: unknown) => ({ oneOf: [s, {}] })]) expect(says(key, wrap)).toEqual(['warning', 'unknown']);
+    expect(new Set(says(key, (s) => s))).toEqual(new Set(['warning']));
+  }
+  // The other schema with the anchor changed, and something else uses it too.
+  const anchors = (b: object): object => ({ $schema: 'https://json-schema.org/draft/2020-12/schema', properties: { q: { $ref: '#/$defs/b' } }, not: { $dynamicRef: '#x' }, $defs: { a: { $dynamicAnchor: 'x' }, b: { $dynamicAnchor: 'x', ...b } } });
+  expect(diffJsonSchema(anchors({ type: 'object' }), anchors({ type: ['object', 'null'] })).map((c) => c.class)).toEqual(['warning', 'unknown']);
+});

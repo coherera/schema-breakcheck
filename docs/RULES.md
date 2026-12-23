@@ -68,6 +68,7 @@ JS020 passes on the proof of the change inside the branch.
 - `additionalProperties`, `items` or a pattern was removed from a schema that uses `unevaluatedProperties` or `unevaluatedItems`
 - two keywords differ and no rule above says something about it
 - keywords beside a `$ref` changed in draft 7 or older (the draft ignores them, some validators do not), or overlap with the target in a way that cannot be compared
+- a `$dynamicRef` or `$recursiveRef` changed or what it points to did, or it stands inside a keyword that is not analysed (`not`, `if`, a changed `oneOf` and so on) and anything in the file changed that validators read. Only `#` for the whole file is followed elsewhere
 - one place has more than 5000 changes, or the schema is nested too deeply to compare
 
 ### The convention
