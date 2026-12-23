@@ -9324,7 +9324,7 @@ var Differ = class {
         const fits = compared.find((found) => !found.some((f) => classOf(f) === "breaking" || classOf(f) === "unknown"));
         if (compared.length > 0 && !fits) {
           const judge = known.length > 0 ? "A pattern in patternProperties" : covered === "open" ? "required" : `${a.has("additionalProperties") ? "additionalProperties" : "unevaluatedProperties"}`;
-          nest(at, compared[0].map((f) => ({ ...f, message: `Property ${show(name)} was added. ${judge} already said something about it, and this is stricter: ${f.message}` })));
+          nest(at, compared[0].map((f) => ({ ...f, message: `Property ${show(name)} was added. ${judge} already said something about it. Compared with that: ${f.message}` })));
           continue;
         }
         if (fits && known.length === 0) nest(at, fits);
