@@ -326,26 +326,26 @@ var require_directives = __commonJS({
           this.tags = Object.assign({}, _Directives.defaultTags);
           this.atNextDocument = false;
         }
-        const parts = line.trim().split(/[ \t]+/);
-        const name = parts.shift();
+        const parts2 = line.trim().split(/[ \t]+/);
+        const name = parts2.shift();
         switch (name) {
           case "%TAG": {
-            if (parts.length !== 2) {
+            if (parts2.length !== 2) {
               onError(0, "%TAG directive should contain exactly two parts");
-              if (parts.length < 2)
+              if (parts2.length < 2)
                 return false;
             }
-            const [handle, prefix] = parts;
+            const [handle, prefix] = parts2;
             this.tags[handle] = prefix;
             return true;
           }
           case "%YAML": {
             this.yaml.explicit = true;
-            if (parts.length !== 1) {
+            if (parts2.length !== 1) {
               onError(0, "%YAML directive should contain exactly one part");
               return false;
             }
-            const [version] = parts;
+            const [version] = parts2;
             if (version === "1.1" || version === "1.2") {
               this.yaml.version = version;
               return true;
@@ -3082,9 +3082,9 @@ var require_timestamp = __commonJS({
     var stringifyNumber = require_stringifyNumber();
     function parseSexagesimal(str, asBigInt) {
       const sign = str[0];
-      const parts = sign === "-" || sign === "+" ? str.substring(1) : str;
+      const parts2 = sign === "-" || sign === "+" ? str.substring(1) : str;
       const num = (n) => asBigInt ? BigInt(n) : Number(n);
-      const res = parts.replace(/_/g, "").split(":").reduce((res2, p) => res2 * num(60) + num(p), num(0));
+      const res = parts2.replace(/_/g, "").split(":").reduce((res2, p) => res2 * num(60) + num(p), num(0));
       return sign === "-" ? num(-1) * res : res;
     }
     function stringifySexagesimal(node) {
@@ -3100,18 +3100,18 @@ var require_timestamp = __commonJS({
         value *= num(-1);
       }
       const _60 = num(60);
-      const parts = [value % _60];
+      const parts2 = [value % _60];
       if (value < 60) {
-        parts.unshift(0);
+        parts2.unshift(0);
       } else {
-        value = (value - parts[0]) / _60;
-        parts.unshift(value % _60);
+        value = (value - parts2[0]) / _60;
+        parts2.unshift(value % _60);
         if (value >= 60) {
-          value = (value - parts[0]) / _60;
-          parts.unshift(value);
+          value = (value - parts2[0]) / _60;
+          parts2.unshift(value);
         }
       }
-      return sign + parts.map((n) => String(n).padStart(2, "0")).join(":").replace(/000000\d*$/, "");
+      return sign + parts2.map((n) => String(n).padStart(2, "0")).join(":").replace(/000000\d*$/, "");
     }
     var intTime = {
       identify: (value) => typeof value === "bigint" || Number.isInteger(value),
@@ -7388,6 +7388,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { resolve as resolve3 } from "node:path";
 
 // src/check.ts
+import { createHash } from "node:crypto";
 var import_yaml2 = __toESM(require_dist(), 1);
 import { isAbsolute, posix as posix4, resolve as resolve2, sep } from "node:path";
 
@@ -7526,12 +7527,12 @@ var Git = class {
   }
   /** Old path to new path, from git's own rename detection. */
   renames(from, to, pathspecs) {
-    const parts = this.run(["diff-tree", "-r", "-z", "-M", "-l0", "--name-status", "--no-ext-diff", from, to, "--", ...pathspecs]).toString("utf8").split("\0");
+    const parts2 = this.run(["diff-tree", "-r", "-z", "-M", "-l0", "--name-status", "--no-ext-diff", from, to, "--", ...pathspecs]).toString("utf8").split("\0");
     const out = /* @__PURE__ */ new Map();
-    for (let i = 0; i + 1 < parts.length; ) {
-      const status = parts[i];
+    for (let i = 0; i + 1 < parts2.length; ) {
+      const status = parts2[i];
       if (/^[RC]/.test(status)) {
-        if (status.startsWith("R")) out.set(parts[i + 1], parts[i + 2]);
+        if (status.startsWith("R")) out.set(parts2[i + 1], parts2[i + 2]);
         i += 3;
       } else i += 2;
     }
@@ -7572,6 +7573,7 @@ var Git = class {
 };
 
 // src/util.ts
+import { domainToASCII } from "node:url";
 function isObj(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date) && !(v instanceof Map) && !(v instanceof Set);
 }
@@ -7604,8 +7606,8 @@ function showList(values) {
   const head = values.slice(0, 10).map(show).join(", ");
   return values.length > 10 ? `${head} and ${values.length - 10} more` : head;
 }
-function ptr(...parts) {
-  return parts.map((p) => `/${p.replaceAll("~", "~0").replaceAll("/", "~1")}`).join("");
+function ptr(...parts2) {
+  return parts2.map((p) => `/${p.replaceAll("~", "~0").replaceAll("/", "~1")}`).join("");
 }
 var SKIP_DIRS = /* @__PURE__ */ new Set(["node_modules", "target", "dbt_packages", "dist"]);
 function inSkippedDir(path) {
@@ -7657,23 +7659,80 @@ function encoded(url) {
     return /[\w.~-]/.test(c) ? c : x.toUpperCase();
   }).replace(/[^\w.~:/?#[\]@!$&'()*+,;=%-]/gu, encodeURIComponent);
 }
-function urlOf(ref, base = REPO) {
-  let url;
-  try {
-    url = new URL(ref, base).href.replace(/#.*$/s, "");
-  } catch {
-    const text = encoded(ref.trim().replace(/#.*$/s, ""));
-    return isUrl(text) ? text : `${base}\0${text}`;
-  }
-  url = url.replace(/^([a-z][a-z0-9+.-]*:\/\/(?:[^/?@]*@)?)([^/?]+)/, (_, before, host) => before + host.toLowerCase()).replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?]+)(?=\?|$)/, "$1/");
-  if (url.startsWith(REPO)) {
-    const [path, ...query] = url.slice(REPO.length).split("?");
-    url = [REPO + path.split("/").map((x) => encodeURIComponent(decode(x))).join("/"), ...query].join("?");
-  }
-  return encoded(url);
+function parts(url) {
+  const m = /^(?:([a-z][a-z0-9+.-]*):)?(?:\/\/([^/?]*))?([^?]*)(?:\?(.*))?$/is.exec(url.replace(/#.*$/s, ""));
+  return { scheme: m[1], authority: m[2], path: m[3], query: m[4] };
 }
+var join2 = (p) => `${p.scheme === void 0 ? "" : `${p.scheme}:`}${p.authority === void 0 ? "" : `//${p.authority}`}${p.path}${p.query === void 0 ? "" : `?${p.query}`}`;
+function removeDots(path, climb) {
+  if (!/(^|\/)\.\.?(\/|$)/.test(path)) return path;
+  const out = [];
+  let left = path;
+  while (left !== "") {
+    if (/^\.\.?\//.test(left)) left = left.replace(/^\.\.?\//, "");
+    else if (/^\/\.(\/|$)/.test(left)) left = `/${left.slice(3)}`;
+    else if (/^\/\.\.(\/|$)/.test(left)) {
+      left = `/${left.slice(4)}`;
+      if (climb && (out.length === 0 || out.at(-1) === "/..")) out.push("/..");
+      else out.pop();
+    } else if (left === "." || left === "..") left = "";
+    else {
+      const [first] = /^\/?[^/]*/.exec(left);
+      out.push(first);
+      left = left.slice(first.length);
+    }
+  }
+  return out.join("");
+}
+function transform(ref, base) {
+  const [r, b] = [parts(ref), parts(base)];
+  const dots = (path) => removeDots(path, base.startsWith(REPO) && r.scheme === void 0 && r.authority === void 0);
+  if (r.scheme !== void 0) return { ...r, path: dots(r.path) };
+  if (r.authority !== void 0) return { ...r, scheme: b.scheme, path: dots(r.path) };
+  if (r.path === "") return { ...b, query: r.query ?? b.query };
+  const merged = r.path.startsWith("/") ? r.path : b.authority !== void 0 && b.path === "" ? `/${r.path}` : b.path.replace(/[^/]*$/, "") + r.path;
+  return { ...b, path: dots(merged), query: r.query };
+}
+var DOTS = /(^|\/)\.\.?(\/|\?|$)/;
+var PORTS = { http: "80", https: "443", ws: "80", wss: "443", ftp: "21" };
+function normal(url) {
+  const p = parts(encoded(url));
+  const scheme = p.scheme?.toLowerCase();
+  let { authority, path } = p;
+  if (authority !== void 0) {
+    const [, user, host, port] = /^(.*@)?(.*?)(?::(\d*))?$/s.exec(authority);
+    const name = scheme !== void 0 && Object.hasOwn(PORTS, scheme) && /%/.test(host) ? domainToASCII(decode(host)) || host : host;
+    authority = `${user ?? ""}${/^\[|^[^:]*$/.test(name) ? name.toLowerCase() : name}${port === void 0 || port === "" || port === PORTS[scheme ?? ""] ? "" : `:${port}`}`;
+    if (path === "") path = "/";
+  }
+  if (scheme === "repo" && authority === "") path = path.split("/").map((x) => encodeURIComponent(decode(x))).join("/");
+  return join2({ scheme, authority, path, query: p.query });
+}
+function wellFormed(ref) {
+  if (new RegExp("[\\\\\\u0000-\\u001f\\u007f]|^ | $|%(?![0-9a-f]{2})|\\p{Surrogate}", "iu").test(ref)) return false;
+  const { scheme, authority, path } = parts(ref);
+  if (scheme === void 0 && authority === void 0 && /^[^/]*:/.test(path)) return false;
+  return authority === void 0 || /^(?:[^@[\]]*@)?(?:\[[0-9a-f:.]+\]|[^:@[\]]*)(?::\d*)?$/i.test(authority);
+}
+function addressOf(ref, base = REPO) {
+  const text = ref.replace(/#.*$/s, "");
+  const plain2 = text.replace(/%(?:2[de]|3\d|[46][1-9a-f]|[57][0-9a]|5f|7e)/gi, (x) => String.fromCharCode(parseInt(x.slice(1), 16)));
+  const to = transform(plain2, base);
+  const raw = join2(to);
+  const url = normal(raw);
+  const all = /* @__PURE__ */ new Set([url]);
+  if (/%2e/i.test(text)) all.add(normal(join2(transform(text, base))));
+  if (!/^repo:\/\/\/\.\.(\/|$)/.test(url)) {
+    if (URL.canParse(text, base)) all.add(normal(new URL(text, base).href));
+    if (to.scheme !== void 0 && URL.canParse(text)) all.add(normal(new URL(text).href));
+  }
+  if (all.size === 1 && wellFormed(text) && !(to.authority === void 0 && to.path.startsWith("//")) && !(to.path.includes("//") && (DOTS.test(plain2) || to.path.endsWith("//")))) return { sure: true, url, raw };
+  return { sure: false, readings: [...all], raw };
+}
+var readings = (a) => a.sure ? [a.url] : a.readings;
+var isVague = (id, to) => !to.sure || /(^|\/)(\.|%2e){1,2}([?#]|$)/i.test(id);
 function roughUrl(url) {
-  return decode(url.startsWith(REPO) ? url.replace(/\?.*$/s, "") : url).normalize("NFC").toLowerCase().replace(/^(?:https?|repo):(?=\/\/[^/])/, "").replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/[^/?:]+)\.(?=[/?:]|$)/, "$1").replace(/\?$/, "");
+  return decode(url.startsWith(REPO) ? url.replace(/\?.*$/s, "") : url).normalize("NFC").toLowerCase().replace(/^(?:https?|repo):(?=\/\/[^/])/, "").replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/[^/?:]+)\.(?=[/?:]|$)/, "$1").replace(/\?$/, "").replace(/^(repo:\/\/\/)(?:\.\.\/)+/, "$1");
 }
 
 // src/links.ts
@@ -8879,6 +8938,8 @@ var Side = class _Side {
   doubt;
   /** Some object has more names or places than the tool looks at. */
   crowded = false;
+  /** Some reference has no single address, so it can lead to any file with a name. */
+  stray = false;
   surveys = /* @__PURE__ */ new Map();
   nr = sides++;
   numbers = /* @__PURE__ */ new Map();
@@ -8913,7 +8974,7 @@ var Side = class _Side {
     if (typeof v !== "object" || v === null) return `${this.nr}.${nr}`;
     let context = this.numbered.get(ctx);
     if (context === void 0) {
-      const key = JSON.stringify([ctx.file, ctx.base, this.number(ctx.root), ctx.draft]);
+      const key = JSON.stringify([ctx.file, ctx.base, ctx.vague, this.number(ctx.root), ctx.draft]);
       context = this.contexts.get(key) ?? this.contexts.size;
       this.contexts.set(key, context);
       this.numbered.set(ctx, context);
@@ -8937,18 +8998,25 @@ var Side = class _Side {
     if (typeof dialect === "string") next = { ...next, draft: draftOf(dialect) };
     const id = own(v, "$id");
     if (typeof id === "string" && id !== "" && !id.startsWith("#") && !(isLegacy(next.draft) && typeof own(v, "$ref") === "string")) {
-      next = { ...next, base: urlOf(id, ctx.base), root: v };
+      const to = this.address(id, ctx);
+      next = { ...next, base: readings(to)[0], vague: isVague(id, to), root: v };
     }
     return { v, ctx: next };
   }
+  /** What a reference or an `$id` in this place stands for. */
+  address(ref, ctx) {
+    const to = addressOf(ref, ctx.base);
+    return to.sure && ctx.vague && !isUrl(ref) ? { sure: false, readings: [to.url], raw: to.raw } : to;
+  }
   fileBase(file) {
-    return isUrl(file) ? urlOf(file) : fileUrl(file);
+    return isUrl(file) ? addressOf(file) : { sure: true, url: fileUrl(file), raw: fileUrl(file) };
   }
   /** `inherited`: the draft for a file that names none itself. */
   index(schema, file, inherited) {
-    const base = this.fileBase(file);
+    const from = this.fileBase(file);
+    const [base] = readings(from);
     const $schema = own(schema, "$schema");
-    const root = this.enter(schema, { side: this, file, base, root: void 0, draft: $schema === void 0 ? inherited : draftOf($schema) });
+    const root = this.enter(schema, { side: this, file, base, vague: !from.sure, root: void 0, draft: $schema === void 0 ? inherited : draftOf($schema) });
     if (root.ctx.root === void 0) root.ctx = { ...root.ctx, root: schema };
     const doc = { root, ids: /* @__PURE__ */ new Map([[base, root]]), anchors: /* @__PURE__ */ new Map(), known: /* @__PURE__ */ new Set(), dated: $schema !== void 0 };
     this.files.push(doc);
@@ -8979,7 +9047,7 @@ var Side = class _Side {
     const out = { names: /* @__PURE__ */ new Map(), rough: /* @__PURE__ */ new Map(), dynamic: /* @__PURE__ */ new Map(), bases: /* @__PURE__ */ new Map(), anywhere: /* @__PURE__ */ new Map() };
     this.surveys.set(doc, out);
     const put = (into, key, x) => void (into.get(key)?.push(x) ?? into.set(key, [x]));
-    const stack = [{ v: doc.root.v, ctx: doc.root.ctx, bases: [this.fileBase(doc.root.ctx.file)] }];
+    const stack = [{ v: doc.root.v, ctx: doc.root.ctx, bases: readings(this.fileBase(doc.root.ctx.file)) }];
     while (stack.length > 0) {
       const { v, ctx: above, bases: from } = stack.pop();
       if (Array.isArray(v)) {
@@ -8991,7 +9059,7 @@ var Side = class _Side {
       const at = this.place(n);
       const known = doc.known.has(at);
       const ids = [own(v, "$id"), isModern(n.ctx.draft) ? void 0 : own(v, "id")].filter((x) => typeof x === "string").map(split);
-      const moved = ids.flatMap(([path]) => path === "" ? [] : from.map((b) => urlOf(path, b)));
+      const moved = ids.flatMap(([path]) => path === "" ? [] : from.flatMap((b) => readings(addressOf(path, b))));
       const sure = known && isModern(n.ctx.draft) && !(isLegacy(n.ctx.draft) && typeof own(v, "$ref") === "string");
       const seen = out.bases.get(at);
       const bases = moved.length === 0 && !seen ? from : [.../* @__PURE__ */ new Set([...seen ?? [], ...sure && moved.length > 0 ? [] : from, ...moved])];
@@ -9009,7 +9077,7 @@ var Side = class _Side {
         put(out.names, key, { node: n, hidden: !found || this.place(found) !== at });
         put(out.rough, roughUrl(uri), n);
       };
-      for (const [path, fragment] of ids) for (const b of from) if (path !== "" || fragment !== "") name(path === "" ? b : urlOf(path, b), fragment);
+      for (const [path, fragment] of ids) for (const b of from) if (path !== "" || fragment !== "") for (const uri of path === "" ? [b] : readings(addressOf(path, b))) name(uri, fragment);
       for (const k of ["$anchor", "$dynamicAnchor"]) if (typeof v[k] === "string" && Object.hasOwn(v, k)) for (const b of bases) name(b, v[k]);
       if (typeof own(v, "$dynamicAnchor") === "string") put(out.dynamic, v.$dynamicAnchor, n);
       if (own(v, "$recursiveAnchor") === true) put(out.dynamic, "", n);
@@ -9059,6 +9127,11 @@ var Side = class _Side {
     for (let size = -1; size !== seen.size + this.files.length; ) {
       size = seen.size + this.files.length;
       for (const { k, ref, n } of refs) {
+        const [path] = split(ref);
+        if (path !== "" && !this.address(path, n.ctx).sure) {
+          this.stray = true;
+          this.doubt ??= `${k} ${show(ref)} in ${this.fileName(n.ctx)} has no single address: what it stands for depends on who reads it, so the tool cannot say that this is safe.`;
+        }
         const { missing, others } = this.elsewhere(k, ref, n, seen);
         if (!missing && others.length === 0) continue;
         this.doubt ??= `${k} ${show(ref)} in ${this.fileName(n.ctx)} ${missing ? "leads into a file that the tool read, to a place that it cannot find there" : "can lead to a place that the tool does not follow"}, so it cannot say that this is safe.`;
@@ -9079,8 +9152,8 @@ var Side = class _Side {
     const doc = this.docs.get(keyOf(n.ctx.file));
     const lost = !to && path !== "" && this.resolve(path, n.ctx) === void 0;
     const { bases, anywhere } = this.survey(doc);
-    for (const base of bases.get(this.place(n)) ?? anywhere.get(n.v) ?? [n.ctx.base]) {
-      const uri = path === "" ? base : urlOf(path, base);
+    const from = bases.get(this.place(n)) ?? anywhere.get(n.v) ?? [n.ctx.base];
+    for (const uri of new Set(path === "" ? from : from.flatMap((base) => readings(addressOf(path, base))))) {
       const at = [];
       if (path !== "") {
         const file = this.finder.find?.(uri) ?? fileOf(uri);
@@ -9190,11 +9263,12 @@ var Side = class _Side {
     return doc;
   }
   /** Where the target of a `$ref` may be: the file with that `$id`, the path next to this file, or the path from the top of the repository. */
-  places(path, uri, ctx) {
+  places(path, to, ctx) {
+    const [uri] = readings(to);
     const out = [this.finder.find?.(uri), this.relative(path, ctx)];
     const file = fileOf(uri);
     if (file !== void 0) out.push(file);
-    else if (!this.finder.find && isUrl(uri)) out.push(uri, URL.canParse(path, ctx.base) ? new URL(path, ctx.base).href : path);
+    else if (!this.finder.find) out.push(uri, to.raw);
     return [...new Set(out.filter((p) => p !== void 0 && p !== ""))];
   }
   relative(path, ctx) {
@@ -9206,7 +9280,7 @@ var Side = class _Side {
   stamp(ref, ctx) {
     const path = ref.replace(/#.*$/s, "");
     if (path === "") return "";
-    const uri = urlOf(path, ctx.base);
+    const [uri] = readings(this.address(path, ctx));
     return this.finder.stamp?.(uri, this.relative(path, ctx) ?? fileOf(uri)) ?? "";
   }
   resolve(ref, ctx) {
@@ -9214,10 +9288,11 @@ var Side = class _Side {
     let doc = this.docs.get(keyOf(ctx.file));
     let at = { v: ctx.root, ctx };
     if (path !== "") {
-      const uri = urlOf(path, ctx.base);
+      const to = this.address(path, ctx);
+      const [uri] = readings(to);
       at = doc?.ids.get(uri);
       if (!at) {
-        for (const file of this.places(path, uri, ctx)) {
+        for (const file of this.places(path, to, ctx)) {
           doc = this.load(file, ctx.file);
           const named = doc && !doc.ids.has(uri) && this.finder.find?.(uri) === file ? this.survey(doc).names.get(uri) : void 0;
           const top = doc && this.place(doc.root);
@@ -9245,6 +9320,7 @@ var Side = class _Side {
     return at;
   }
 };
+var sameNamed = (x, y) => !(x.stray || y.stray) || x.finder.named?.() === y.finder.named?.();
 function sameFiles(x, y) {
   return x.files.length === y.files.length && x.files.every((d, i) => deepEqual(d.root.v, y.files[i]?.root.v));
 }
@@ -9921,9 +9997,10 @@ function idsOf(schema, file) {
   const side = new Side(schema, file, {});
   const ids = [...side.rootDoc.ids.keys()].filter((id) => id !== fileUrl(file));
   const legacy = own(schema, "id");
+  const known = typeof legacy === "string" && isUrl(legacy) ? readings(addressOf(legacy)) : [];
   return {
-    ids: typeof legacy === "string" && isUrl(legacy) ? [...ids, urlOf(legacy)] : ids,
-    hidden: side.hiddenNames(),
+    ids: known.length === 1 ? [...ids, ...known] : ids,
+    hidden: [...side.hiddenNames(), ...known],
     top: [own(schema, "$id"), legacy].filter((id) => typeof id === "string" && !isUrl(id) && split(id)[0] !== ""),
     crowded: side.crowded
   };
@@ -9956,7 +10033,7 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
     }
     if (differ.redrafted && !found.some((f) => ["breaking", "unknown"].includes(classOf(f)))) found.push({ rule: "JS900", pointer: "", message: "A file is read by another draft than before, and the tool does not know what that changes." });
     const doubt = old.ctx.side.doubt ?? now.ctx.side.doubt;
-    if (doubt !== void 0) found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side));
+    if (doubt !== void 0) found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side) && sameNamed(old.ctx.side, now.ctx.side));
     return found.map((f) => change(f.rule, label, f.pointer, f.message, f.proof, f.cls));
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
@@ -10034,6 +10111,8 @@ var Targets = class {
   /** Files with more names than the tool looks at. */
   crowded = [];
   used = /* @__PURE__ */ new Set();
+  /** What `named` answers. */
+  all;
   get(path) {
     if (!this.parsed.has(path)) {
       const text = this.read(path);
@@ -10062,7 +10141,7 @@ var Targets = class {
       put(this.ids, ids, path);
       put(this.hidden, hidden, path);
       put(this.rough, [...ids, ...hidden].map(roughUrl), path);
-      put(this.written, top.map((id) => roughUrl(urlOf(id))), path);
+      put(this.written, top.flatMap((id) => readings(addressOf(id)).map(roughUrl)), path);
       if (crowded) this.crowded.push(path);
     }
     return this.ids;
@@ -10084,7 +10163,7 @@ var Targets = class {
   maybe = (ref, uri, path) => {
     this.index();
     const rough = [uri, ...path === void 0 ? [] : [fileUrl(path)]].flatMap((u) => this.rough.get(roughUrl(u)) ?? []);
-    const written = isUrl(ref) ? [] : this.written.get(roughUrl(urlOf(ref))) ?? [];
+    const written = isUrl(ref) ? [] : readings(addressOf(ref)).flatMap((u) => this.written.get(roughUrl(u)) ?? []);
     return [.../* @__PURE__ */ new Set([...shown([...rough, ...written]), ...this.crowded])];
   };
   stamp = (uri, path) => {
@@ -10093,6 +10172,15 @@ var Targets = class {
     if (path === void 0) return "";
     const p = this.get(path);
     return p ? p.ok ? "" : this.read(path) ?? "" : this.mark(path);
+  };
+  named = () => {
+    if (this.all === void 0) {
+      const files = new Set([...this.index().values(), ...this.hidden.values(), this.crowded].flat());
+      const hash = createHash("sha256");
+      for (const path of [...files].sort()) hash.update(`${path}\0${this.read(path) ?? ""}\0`);
+      this.all = hash.digest("hex");
+    }
+    return this.all;
   };
   /** Numbers JavaScript would round, in the files read since the last call. */
   takeBigNumbers() {
@@ -10360,12 +10448,12 @@ function code(s, max = 400) {
 function headline(r) {
   if (r.found === 0 && r.changes.length === 0) return "No JSON Schema or dbt property files were found. Nothing was checked.";
   const n = (c) => r.counts[c] ?? 0;
-  const parts = `${n("breaking")} breaking, ${n("unknown")} unknown, ${n("warning")} warning, ${n("safe")} safe`;
-  if (n("breaking") > 0) return `Breaking changes found: ${parts}.`;
-  if (n("unknown") > 0) return `Some changes could not be judged: ${parts}.`;
+  const parts2 = `${n("breaking")} breaking, ${n("unknown")} unknown, ${n("warning")} warning, ${n("safe")} safe`;
+  if (n("breaking") > 0) return `Breaking changes found: ${parts2}.`;
+  if (n("unknown") > 0) return `Some changes could not be judged: ${parts2}.`;
   if (r.checked === 0) return "Files were found, but none could be checked.";
   const scope = r.skipped.length > 0 ? " in the files that could be checked" : "";
-  return r.changes.length === 0 ? `No schema changes${scope}.` : `No breaking changes${scope}: ${parts}.`;
+  return r.changes.length === 0 ? `No schema changes${scope}.` : `No breaking changes${scope}: ${parts2}.`;
 }
 var tally = (r) => `checked ${r.checked} of ${r.found} files`;
 function toText(r) {

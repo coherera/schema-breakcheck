@@ -5,6 +5,8 @@ interface Ctx {
     file: string;
     /** Base URI: `repo:///<file>`, or the nearest enclosing `$id`. */
     base: string;
+    /** The base has no single address, so nothing that starts from it has one. */
+    vague: boolean;
     /** The schema that `#/...` points into. */
     root: unknown;
     /** The draft that this part is read by: see draftOf. Empty when no file says so. */
@@ -33,11 +35,13 @@ export interface Finder {
     copies?: ((uri: string) => string[]) | undefined;
     /** For a target that is there but cannot be read: something that changes when it changes. */
     stamp?: ((uri: string, path: string | undefined) => string) | undefined;
+    /** Differs when anything changed in a file that a reference can lead to by a name. */
+    named?: (() => string) | undefined;
     /** The files that a reference may mean, for one that leads to none: its text, its URL, and the path it stands for. */
     maybe?: ((ref: string, uri: string, path: string | undefined) => string[]) | undefined;
 }
 declare class Side {
-    private finder;
+    readonly finder: Finder;
     private docs;
     /** All that was read, in the order of explore. */
     readonly files: Doc[];
@@ -48,6 +52,8 @@ declare class Side {
     doubt: string | undefined;
     /** Some object has more names or places than the tool looks at. */
     crowded: boolean;
+    /** Some reference has no single address, so it can lead to any file with a name. */
+    stray: boolean;
     private surveys;
     private readonly nr;
     private numbers;
@@ -72,6 +78,8 @@ declare class Side {
     private placeOf;
     /** The context that applies inside `v`: an `$id` starts a new base. */
     enter(v: unknown, ctx: Ctx): Node;
+    /** What a reference or an `$id` in this place stands for. */
+    private address;
     private fileBase;
     /** `inherited`: the draft for a file that names none itself. */
     private index;

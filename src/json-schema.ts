@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { change, CLASS_ORDER, classFor, type Change, type ChangeClass, type RefResolver } from './types.js';
 import { disjoint, matches } from './pattern.js';
 import { evaluatesKnown, isAnnotation, Prover, type Proof } from './proof.js';
-import { canon, decode, deepEqual, fileOf, fileUrl, isObj, isUrl, own, ptr, roughUrl, show, showList, urlOf, type Obj } from './util.js';
+import { addressOf, canon, decode, deepEqual, fileOf, fileUrl, isObj, isUrl, isVague, own, ptr, readings, roughUrl, show, showList, type Address, type Obj } from './util.js';
 
 /** Where a schema lives: needed to resolve the `$ref`s inside it, in its own revision. */
 interface Ctx {
@@ -10,6 +10,8 @@ interface Ctx {
   file: string;
   /** Base URI: `repo:///<file>`, or the nearest enclosing `$id`. */
   base: string;
+  /** The base has no single address, so nothing that starts from it has one. */
+  vague: boolean;
   /** The schema that `#/...` points into. */
   root: unknown;
   /** The draft that this part is read by: see draftOf. Empty when no file says so. */
@@ -111,6 +113,8 @@ export interface Finder {
   copies?: ((uri: string) => string[]) | undefined;
   /** For a target that is there but cannot be read: something that changes when it changes. */
   stamp?: ((uri: string, path: string | undefined) => string) | undefined;
+  /** Differs when anything changed in a file that a reference can lead to by a name. */
+  named?: (() => string) | undefined;
   /** The files that a reference may mean, for one that leads to none: its text, its URL, and the path it stands for. */
   maybe?: ((ref: string, uri: string, path: string | undefined) => string[]) | undefined;
 }
@@ -165,6 +169,8 @@ class Side {
   doubt: string | undefined;
   /** Some object has more names or places than the tool looks at. */
   crowded = false;
+  /** Some reference has no single address, so it can lead to any file with a name. */
+  stray = false;
   private surveys = new Map<Doc, Survey>();
   private readonly nr = sides++;
   private numbers = new Map<unknown, number>();
@@ -180,7 +186,7 @@ class Side {
   private copied = new Map<string, boolean>();
 
   /** `inherited`: the draft for a file that names none itself. */
-  constructor(schema: unknown, file: string, private finder: Finder, inherited = '') {
+  constructor(schema: unknown, file: string, readonly finder: Finder, inherited = '') {
     this.rootDoc = this.index(schema, file, inherited);
     this.docs.set(keyOf(file), this.rootDoc);
   }
@@ -209,7 +215,7 @@ class Side {
     if (typeof v !== 'object' || v === null) return `${this.nr}.${nr}`;
     let context = this.numbered.get(ctx);
     if (context === undefined) {
-      const key = JSON.stringify([ctx.file, ctx.base, this.number(ctx.root), ctx.draft]);
+      const key = JSON.stringify([ctx.file, ctx.base, ctx.vague, this.number(ctx.root), ctx.draft]);
       context = this.contexts.get(key) ?? this.contexts.size;
       this.contexts.set(key, context);
       this.numbered.set(ctx, context);
@@ -236,20 +242,28 @@ class Side {
     if (typeof dialect === 'string') next = { ...next, draft: draftOf(dialect) };
     const id = own(v, '$id');
     if (typeof id === 'string' && id !== '' && !id.startsWith('#') && !(isLegacy(next.draft) && typeof own(v, '$ref') === 'string')) {
-      next = { ...next, base: urlOf(id, ctx.base), root: v };
+      const to = this.address(id, ctx);
+      next = { ...next, base: readings(to)[0], vague: isVague(id, to), root: v };
     }
     return { v, ctx: next };
   }
 
-  private fileBase(file: string): string {
-    return isUrl(file) ? urlOf(file) : fileUrl(file);
+  /** What a reference or an `$id` in this place stands for. */
+  private address(ref: string, ctx: Ctx): Address {
+    const to = addressOf(ref, ctx.base);
+    return to.sure && ctx.vague && !isUrl(ref) ? { sure: false, readings: [to.url], raw: to.raw } : to;
+  }
+
+  private fileBase(file: string): Address {
+    return isUrl(file) ? addressOf(file) : { sure: true, url: fileUrl(file), raw: fileUrl(file) };
   }
 
   /** `inherited`: the draft for a file that names none itself. */
   private index(schema: unknown, file: string, inherited: string): Doc {
-    const base = this.fileBase(file);
+    const from = this.fileBase(file);
+    const [base] = readings(from);
     const $schema = own(schema, '$schema');
-    const root = this.enter(schema, { side: this, file, base, root: undefined, draft: $schema === undefined ? inherited : draftOf($schema) });
+    const root = this.enter(schema, { side: this, file, base, vague: !from.sure, root: undefined, draft: $schema === undefined ? inherited : draftOf($schema) });
     if (root.ctx.root === undefined) root.ctx = { ...root.ctx, root: schema };
     const doc: Doc = { root, ids: new Map([[base, root]]), anchors: new Map(), known: new Set(), dated: $schema !== undefined };
     this.files.push(doc);
@@ -282,7 +296,7 @@ class Side {
     const out: Survey = { names: new Map(), rough: new Map(), dynamic: new Map(), bases: new Map(), anywhere: new Map() };
     this.surveys.set(doc, out);
     const put = <T>(into: Map<string, T[]>, key: string, x: T): void => void (into.get(key)?.push(x) ?? into.set(key, [x]));
-    const stack: { v: unknown; ctx: Ctx; bases: string[] }[] = [{ v: doc.root.v, ctx: doc.root.ctx, bases: [this.fileBase(doc.root.ctx.file)] }];
+    const stack: { v: unknown; ctx: Ctx; bases: string[] }[] = [{ v: doc.root.v, ctx: doc.root.ctx, bases: readings(this.fileBase(doc.root.ctx.file)) }];
     while (stack.length > 0) {
       const { v, ctx: above, bases: from } = stack.pop() as (typeof stack)[number];
       if (Array.isArray(v)) {
@@ -294,7 +308,7 @@ class Side {
       const at = this.place(n);
       const known = doc.known.has(at);
       const ids = [own(v, '$id'), isModern(n.ctx.draft) ? undefined : own(v, 'id')].filter((x) => typeof x === 'string').map(split);
-      const moved = ids.flatMap(([path]) => (path === '' ? [] : from.map((b) => urlOf(path, b))));
+      const moved = ids.flatMap(([path]) => (path === '' ? [] : from.flatMap((b) => readings(addressOf(path, b)))));
       const sure = known && isModern(n.ctx.draft) && !(isLegacy(n.ctx.draft) && typeof own(v, '$ref') === 'string');
       const seen = out.bases.get(at);
       const bases = moved.length === 0 && !seen ? from : [...new Set([...(seen ?? []), ...(sure && moved.length > 0 ? [] : from), ...moved])];
@@ -313,7 +327,7 @@ class Side {
         put(out.names, key, { node: n, hidden: !found || this.place(found) !== at });
         put(out.rough, roughUrl(uri), n);
       };
-      for (const [path, fragment] of ids) for (const b of from) if (path !== '' || fragment !== '') name(path === '' ? b : urlOf(path, b), fragment);
+      for (const [path, fragment] of ids) for (const b of from) if (path !== '' || fragment !== '') for (const uri of path === '' ? [b] : readings(addressOf(path, b))) name(uri, fragment);
       for (const k of ['$anchor', '$dynamicAnchor']) if (typeof v[k] === 'string' && Object.hasOwn(v, k)) for (const b of bases) name(b, v[k]);
       if (typeof own(v, '$dynamicAnchor') === 'string') put(out.dynamic, v.$dynamicAnchor as string, n);
       if (own(v, '$recursiveAnchor') === true) put(out.dynamic, '', n);
@@ -368,6 +382,11 @@ class Side {
     for (let size = -1; size !== seen.size + this.files.length; ) {
       size = seen.size + this.files.length;
       for (const { k, ref, n } of refs) {
+        const [path] = split(ref);
+        if (path !== '' && !this.address(path, n.ctx).sure) {
+          this.stray = true;
+          this.doubt ??= `${k} ${show(ref)} in ${this.fileName(n.ctx)} has no single address: what it stands for depends on who reads it, so the tool cannot say that this is safe.`;
+        }
         const { missing, others } = this.elsewhere(k, ref, n, seen);
         if (!missing && others.length === 0) continue;
         this.doubt ??= `${k} ${show(ref)} in ${this.fileName(n.ctx)} ${missing ? 'leads into a file that the tool read, to a place that it cannot find there' : 'can lead to a place that the tool does not follow'}, so it cannot say that this is safe.`;
@@ -391,8 +410,8 @@ class Side {
     /** No file and no schema has the address. */
     const lost = !to && path !== '' && this.resolve(path, n.ctx) === undefined;
     const { bases, anywhere } = this.survey(doc);
-    for (const base of bases.get(this.place(n)) ?? anywhere.get(n.v) ?? [n.ctx.base]) {
-      const uri = path === '' ? base : urlOf(path, base);
+    const from = bases.get(this.place(n)) ?? anywhere.get(n.v) ?? [n.ctx.base];
+    for (const uri of new Set(path === '' ? from : from.flatMap((base) => readings(addressOf(path, base))))) {
       const at: Node[] = [];
       if (path !== '') {
         // `resolve` takes the file next to this one before the one that the base URI leads to.
@@ -515,12 +534,13 @@ class Side {
   }
 
   /** Where the target of a `$ref` may be: the file with that `$id`, the path next to this file, or the path from the top of the repository. */
-  private places(path: string, uri: string, ctx: Ctx): string[] {
+  private places(path: string, to: Address, ctx: Ctx): string[] {
+    const [uri] = readings(to);
     const out: (string | undefined)[] = [this.finder.find?.(uri), this.relative(path, ctx)];
     const file = fileOf(uri);
     if (file !== undefined) out.push(file);
     // Whoever looks the address up may know it in another form.
-    else if (!this.finder.find && isUrl(uri)) out.push(uri, URL.canParse(path, ctx.base) ? new URL(path, ctx.base).href : path);
+    else if (!this.finder.find) out.push(uri, to.raw);
     return [...new Set(out.filter((p) => p !== undefined && p !== ''))] as string[];
   }
 
@@ -534,7 +554,7 @@ class Side {
   stamp(ref: string, ctx: Ctx): string {
     const path = ref.replace(/#.*$/s, '');
     if (path === '') return '';
-    const uri = urlOf(path, ctx.base);
+    const [uri] = readings(this.address(path, ctx));
     return this.finder.stamp?.(uri, this.relative(path, ctx) ?? fileOf(uri)) ?? '';
   }
 
@@ -543,10 +563,11 @@ class Side {
     let doc = this.docs.get(keyOf(ctx.file));
     let at: Node | undefined = { v: ctx.root, ctx };
     if (path !== '') {
-      const uri = urlOf(path, ctx.base);
+      const to = this.address(path, ctx);
+      const [uri] = readings(to);
       at = doc?.ids.get(uri);
       if (!at) {
-        for (const file of this.places(path, uri, ctx)) {
+        for (const file of this.places(path, to, ctx)) {
           doc = this.load(file, ctx.file);
           // A file that was found by a name which something else in it has is not what is meant.
           const named = doc && !doc.ids.has(uri) && this.finder.find?.(uri) === file ? this.survey(doc).names.get(uri) : undefined;
@@ -576,6 +597,9 @@ class Side {
     return at;
   }
 }
+
+/** A reference that has no single address can lead to any file with a name. */
+const sameNamed = (x: Side, y: Side): boolean => !(x.stray || y.stray) || x.finder.named?.() === y.finder.named?.();
 
 /** True when both revisions read the same content, whatever the files are called now. */
 function sameFiles(x: Side, y: Side): boolean {
@@ -1359,9 +1383,10 @@ export function idsOf(schema: unknown, file: string): { ids: string[]; hidden: s
   const side = new Side(schema, file, {});
   const ids = [...side.rootDoc.ids.keys()].filter((id) => id !== fileUrl(file));
   const legacy = own(schema, 'id');
+  const known = typeof legacy === 'string' && isUrl(legacy) ? readings(addressOf(legacy)) : [];
   return {
-    ids: typeof legacy === 'string' && isUrl(legacy) ? [...ids, urlOf(legacy)] : ids,
-    hidden: side.hiddenNames(),
+    ids: known.length === 1 ? [...ids, ...known] : ids,
+    hidden: [...side.hiddenNames(), ...known],
     top: [own(schema, '$id'), legacy].filter((id) => typeof id === 'string' && !isUrl(id) && split(id)[0] !== '') as string[],
     crowded: side.crowded,
   };
@@ -1397,7 +1422,7 @@ export function diffSchemas(oldSchema: unknown, newSchema: unknown, opts: Schema
     }
     if (differ.redrafted && !found.some((f) => ['breaking', 'unknown'].includes(classOf(f)))) found.push({ rule: 'JS900', pointer: '', message: 'A file is read by another draft than before, and the tool does not know what that changes.' });
     const doubt = old.ctx.side.doubt ?? now.ctx.side.doubt;
-    if (doubt !== undefined) found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side));
+    if (doubt !== undefined) found = onlyWhatBreaks(found, doubt, sameFiles(old.ctx.side, now.ctx.side) && sameNamed(old.ctx.side, now.ctx.side));
     return found.map((f) => change(f.rule, label, f.pointer, f.message, f.proof, f.cls));
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;

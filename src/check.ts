@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, posix, resolve, sep } from 'node:path';
 import { parseDocument, visit, type Document } from 'yaml';
@@ -6,7 +7,7 @@ import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './db
 import { Git, UserError, type Entry } from './git.js';
 import { diffSchemas, idsOf, type Finder, type SchemaDiffOptions } from './json-schema.js';
 import { change, CLASS_ORDER, summarize, type Change, type Summary } from './types.js';
-import { fileUrl, globToRegExp, inSkippedDir, isUrl, own, roughUrl, urlOf } from './util.js';
+import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl } from './util.js';
 
 export interface Report extends Summary {
   /** The most serious class, or `no-files` when there was nothing to check. */
@@ -102,6 +103,8 @@ export class Targets implements Finder {
   /** Files with more names than the tool looks at. */
   private crowded: string[] = [];
   private used = new Set<string>();
+  /** What `named` answers. */
+  private all: string | undefined;
 
   /**
    * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
@@ -143,7 +146,7 @@ export class Targets implements Finder {
       put(this.ids, ids, path);
       put(this.hidden, hidden, path);
       put(this.rough, [...ids, ...hidden].map(roughUrl), path);
-      put(this.written, top.map((id) => roughUrl(urlOf(id))), path);
+      put(this.written, top.flatMap((id) => readings(addressOf(id)).map(roughUrl)), path);
       if (crowded) this.crowded.push(path);
     }
     return this.ids;
@@ -170,7 +173,7 @@ export class Targets implements Finder {
   maybe = (ref: string, uri: string, path: string | undefined): string[] => {
     this.index();
     const rough = [uri, ...(path === undefined ? [] : [fileUrl(path)])].flatMap((u) => this.rough.get(roughUrl(u)) ?? []);
-    const written = isUrl(ref) ? [] : (this.written.get(roughUrl(urlOf(ref))) ?? []);
+    const written = isUrl(ref) ? [] : readings(addressOf(ref)).flatMap((u) => this.written.get(roughUrl(u)) ?? []);
     return [...new Set([...shown([...rough, ...written]), ...this.crowded])];
   };
 
@@ -180,6 +183,16 @@ export class Targets implements Finder {
     if (path === undefined) return '';
     const p = this.get(path);
     return p ? (p.ok ? '' : (this.read(path) ?? '')) : this.mark(path);
+  };
+
+  named = (): string => {
+    if (this.all === undefined) {
+      const files = new Set([...this.index().values(), ...this.hidden.values(), this.crowded].flat());
+      const hash = createHash('sha256');
+      for (const path of [...files].sort()) hash.update(`${path}\0${this.read(path) ?? ''}\0`);
+      this.all = hash.digest('hex');
+    }
+    return this.all;
   };
 
   /** Numbers JavaScript would round, in the files read since the last call. */

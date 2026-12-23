@@ -19,9 +19,31 @@ export declare function decode(s: string): string;
 export declare const fileUrl: (path: string) => string;
 export declare const fileOf: (url: string) => string | undefined;
 /**
- * The address that a reference, an `$id` or a file name stands for, in one normal form and without a fragment. Two of
- * them are the same when these are equal, and every comparison in this tool is one of these. See also `roughUrl`.
+ * What a reference stands for, without its fragment. `raw`: before it is put into its normal form. When it has no single
+ * address, `readings` holds what it may stand for, and nobody may take it for a reference that leaves the repository.
  */
-export declare function urlOf(ref: string, base?: string): string;
-/** Two addresses that are not the same may still be meant to be: then these are equal. It takes what `urlOf` returns. */
+export type Address = {
+    sure: true;
+    url: string;
+    raw: string;
+} | {
+    sure: false;
+    readings: [string, ...string[]];
+    raw: string;
+};
+/**
+ * The address of a reference, an `$id` or a file name, resolved by RFC 3986, section 5.2, for every scheme: also for
+ * those that the URL class cannot start from, such as `urn:`, `tag:` and `classpath:`. Two of them are the same when
+ * these are equal, and every comparison in this tool is one of these. See also `roughUrl`.
+ *
+ * There is no single address when the text is not well-formed; when the URL class, which many readers use, gets to
+ * another one, as for `http:b` or `urn:a/../b`; when the result would read as something else, as `x:` and `//b` do; and
+ * when it ends in an empty name, or has one and also dots to remove, as in `a//` and `a//b/../c`: ajv drops the empty name.
+ */
+export declare function addressOf(ref: string, base?: string): Address;
+/** Everything that an address may be. The first is what the RFC makes of it. */
+export declare const readings: (a: Address) => [string, ...string[]];
+/** Does a reference that starts from here depend on who reads it? `a/..` is `/`, and not every reader makes that of it first. */
+export declare const isVague: (id: string, to: Address) => boolean;
+/** Two addresses that are not the same may still be meant to be: then these are equal. It takes what `readings` returns. */
 export declare function roughUrl(url: string): string;

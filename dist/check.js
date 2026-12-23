@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, posix, resolve, sep } from 'node:path';
 import { parseDocument, visit } from 'yaml';
@@ -6,7 +7,7 @@ import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './db
 import { Git, UserError } from './git.js';
 import { diffSchemas, idsOf } from './json-schema.js';
 import { change, CLASS_ORDER, summarize } from './types.js';
-import { fileUrl, globToRegExp, inSkippedDir, isUrl, own, roughUrl, urlOf } from './util.js';
+import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl } from './util.js';
 const MAX_JSON = 20 * 1024 * 1024;
 export function parseJson(text) {
     try {
@@ -85,6 +86,8 @@ export class Targets {
     /** Files with more names than the tool looks at. */
     crowded = [];
     used = new Set();
+    /** What `named` answers. */
+    all;
     /**
      * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
      * with a target that `read` cannot return, such as a submodule.
@@ -127,7 +130,7 @@ export class Targets {
             put(this.ids, ids, path);
             put(this.hidden, hidden, path);
             put(this.rough, [...ids, ...hidden].map(roughUrl), path);
-            put(this.written, top.map((id) => roughUrl(urlOf(id))), path);
+            put(this.written, top.flatMap((id) => readings(addressOf(id)).map(roughUrl)), path);
             if (crowded)
                 this.crowded.push(path);
         }
@@ -150,7 +153,7 @@ export class Targets {
     maybe = (ref, uri, path) => {
         this.index();
         const rough = [uri, ...(path === undefined ? [] : [fileUrl(path)])].flatMap((u) => this.rough.get(roughUrl(u)) ?? []);
-        const written = isUrl(ref) ? [] : (this.written.get(roughUrl(urlOf(ref))) ?? []);
+        const written = isUrl(ref) ? [] : readings(addressOf(ref)).flatMap((u) => this.written.get(roughUrl(u)) ?? []);
         return [...new Set([...shown([...rough, ...written]), ...this.crowded])];
     };
     stamp = (uri, path) => {
@@ -161,6 +164,16 @@ export class Targets {
             return '';
         const p = this.get(path);
         return p ? (p.ok ? '' : (this.read(path) ?? '')) : this.mark(path);
+    };
+    named = () => {
+        if (this.all === undefined) {
+            const files = new Set([...this.index().values(), ...this.hidden.values(), this.crowded].flat());
+            const hash = createHash('sha256');
+            for (const path of [...files].sort())
+                hash.update(`${path}\0${this.read(path) ?? ''}\0`);
+            this.all = hash.digest('hex');
+        }
+        return this.all;
     };
     /** Numbers JavaScript would round, in the files read since the last call. */
     takeBigNumbers() {
