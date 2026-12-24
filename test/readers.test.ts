@@ -79,6 +79,11 @@ describe('several files that differ have the address, and there is a file next t
     const plain = at('b.json', 'b.json', 'in/b.json');
     expect(verdict('in/a.json', plain(any), plain(int))).toBe('safe');
   });
+  it('but below a full URL a slash in front leads to one URL, and the schema in the same file is the one', () => {
+    const url = 'https://ex.com/';
+    const at = (t?: S): Files => ({ 'a.json': { ...link('/b.json', `${url}s/a.json`), definitions: { x: { $id: `${url}b.json`, ...p(any) } } }, ...(t ? { 'c.json': { definitions: { x: { $id: `${url}b.json`, ...p(t) } } } } : {}) });
+    for (const [before, after] of [[any, int], [undefined, int], [int, undefined]]) expect(verdict('a.json', at(before), at(after))).toBe('safe');
+  });
   it('a schema in the start file has the path of a file as its $id', () => {
     for (const id of ['b.json', '/in/b.json']) for (const top of [undefined, 'a.json']) {
       const at = (t: S): Files => ({ 'in/a.json': { ...link('b.json', top), definitions: { x: { $id: id, ...p(any) } } }, 'in/b.json': p(t) });
