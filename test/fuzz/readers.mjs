@@ -19,7 +19,7 @@ const PATHS = ['b.json', 'in/b.json', 'lib/b.json', 'in/lib/b.json', 'in/deep/b.
 const BUNDLES = ['shared/defs.json', 'defs.json', 'in/defs.json'];
 /** ajv finds names under every keyword. */
 const HOLDERS = ['definitions', '$defs', 'x-parts'];
-const REFS = ['b.json', 'b.json', 'lib/b.json', './b.json', '../b.json', 'in/b.json'];
+const REFS = ['b.json', 'b.json', 'lib/b.json', './b.json', '../b.json', 'in/b.json', '/in/b.json', '/b.json'];
 const URLS = ['https://ex.com/s/', 'urn:ex:s/', 'res:'];
 const LEAVES = [{}, { type: 'string' }, { type: 'integer' }, { maxLength: 3 }, { minimum: 2 }];
 const DATA = ['x', 'a long text', 1, 5, true].map((v) => ({ k: { p: v } }));
@@ -41,9 +41,10 @@ function make(r) {
       : r.weighted([[5, undefined], [2, 'b.json'], [1, 'lib/b.json'], [1, 'in/b.json'], [1, './b.json']]);
     files[path] = { ...(own ? { $id: own } : {}), properties: { p: r.pick(LEAVES) } };
   }
-  if (r.chance(0.5)) for (const path of r.some([...BUNDLES, root], 1 + r.int(2))) {
+  if (r.chance(0.6)) for (const path of r.some([...BUNDLES, root, root], 1 + r.int(2))) {
+    if (holds(files[path] ?? {})) continue;
     const target = url && resolveUri(id, ref);
-    const own = url ? r.pick([target, target.replace('b.json', '%62.json')]) : r.pick(['b.json', 'b.json', '../b.json', 'lib/b.json', '../lib/b.json', 'in/b.json', '/in/b.json']);
+    const own = url ? r.pick([target, target.replace('b.json', '%62.json')]) : r.pick(['b.json', 'b.json', '../b.json', 'lib/b.json', '../lib/b.json', 'in/b.json', '/in/b.json', `/${posix.join(posix.dirname(root), ref)}`, `/${posix.join(posix.dirname(id ?? root), ref)}`]);
     const parts = { [r.pick(HOLDERS)]: { x: { $id: own, properties: { p: r.pick(LEAVES) } } } };
     files[path] = path === root ? { ...files[root], ...parts } : { ...(!url && r.chance(0.4) ? { $id: r.pick(['defs.json', 'x/defs.json']) } : {}), ...parts };
   }
@@ -84,33 +85,51 @@ function judge(root, files, naming) {
   }
 }
 
+/** The names in a file for a reader, and `own`: those of a schema inside. */
+function namesOf(files, path, naming) {
+  const plain = (uri) => resolveUri(uri, '').replace(/%62/g, 'b');
+  const top = naming(path, files[path].$id);
+  return { top: plain(top), own: holds(files[path]) && inside(files[path]).$id ? plain(resolveUri(top, inside(files[path]).$id)) : undefined };
+}
+
 /**
- * Every reader. One that has two files with one address refuses them, so it is given one of the two. Which one is open,
- * unless one is the file next to the schema and the name is a relative one, or a schema in the start file has the name:
- * see docs/RULES.md.
+ * Some readers. Each has the start file and as many of the others as go together: one that has two files with one name
+ * refuses them. It has the same files in both revisions. Which of two it has is open, unless one is the file next to the
+ * schema and the name is a relative one, or a schema in the start file has the name as its `$id`: see docs/RULES.md.
  */
-function readers(root, old, now) {
+function readers(r, root, old, now) {
   const out = [];
+  const seen = new Set();
+  const all = [...new Set([...Object.keys(old), ...Object.keys(now)])].filter((path) => path !== root);
   for (const naming of NAMINGS) {
-    const plain = (uri) => resolveUri(uri, '').replace(/%62/g, 'b').replace(/^\//, '');
-    const groups = new Map();
-    for (const path of Object.keys(old)) {
-      const top = naming(path, old[path].$id);
-      const name = plain(holds(old[path]) && path !== root ? resolveUri(top, inside(old[path]).$id) : top);
-      groups.set(name, [...(groups.get(name) ?? []), path]);
-    }
-    const hop = Object.keys(old).find((path) => old[path].allOf);
-    const next = posix.join(posix.dirname(root), (hop === undefined ? old[root].properties.k : old[hop].allOf[0]).$ref);
-    const own = hop === undefined && holds(old[root]) && plain(resolveUri(naming(root, old[root].$id), inside(old[root]).$id));
-    let sets = [[]];
-    for (const [name, paths] of groups) {
-      const others = name === own ? paths.filter((path) => path === root || path === name) : paths;
-      if (others.length === 0) continue;
-      const some = paths.includes(root) ? [root] : !isAbsolute(name) && others.includes(next) ? [next] : others;
-      sets = sets.flatMap((s) => some.map((p) => [...s, p]));
-    }
-    for (const set of sets) {
-      const only = (files) => Object.fromEntries(set.map((p) => [p, files[p]]));
+    const revisions = [old, now].map((files) => {
+      const hop = Object.keys(files).find((path) => files[path].allOf);
+      const next = posix.join(posix.dirname(root), (hop === undefined ? files[root].properties.k : files[hop].allOf[0]).$ref);
+      const names = Object.fromEntries(Object.keys(files).map((path) => [path, namesOf(files, path, naming)]));
+      const first = names[next] && !isAbsolute(names[next].top) ? names[next].top : undefined;
+      return { files, next, names, first, inside: hop === undefined ? names[root].own : undefined };
+    });
+    /** Does the convention say that this file does not count here? */
+    const silent = (path, { files, names, next, first, inside }) => {
+      if (!files[path]) return false;
+      const { top, own } = names[path];
+      if (inside !== undefined && (own === inside || (top === inside && top !== path))) return true;
+      return first !== undefined && path !== next && (top === first || own === first);
+    };
+    for (let n = 0; n < 8; n++) {
+      const set = [root];
+      const taken = revisions.map(({ names }) => new Set(Object.values(names[root]).filter((name) => name !== undefined)));
+      for (const path of r.some(all, all.length)) {
+        if (revisions.some((x) => silent(path, x))) continue;
+        const mine = revisions.map(({ names }) => Object.values(names[path] ?? {}).filter((name) => name !== undefined));
+        if (mine.some((names, i) => names.some((name) => taken[i].has(name)))) continue;
+        mine.forEach((names, i) => names.forEach((name) => taken[i].add(name)));
+        set.push(path);
+      }
+      const key = `${NAMINGS.indexOf(naming)} ${[...set].sort().join()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const only = (files) => Object.fromEntries(set.filter((p) => files[p]).map((p) => [p, files[p]]));
       const [before, after] = [judge(root, only(old), naming), judge(root, only(now), naming)];
       if (before && after) out.push([before, after, set]);
     }
@@ -118,23 +137,41 @@ function readers(root, old, now) {
   return out;
 }
 
+/** One change of one file. */
+function edit(r, root, files) {
+  const now = copy(files);
+  const others = Object.keys(now).filter((p) => p !== root && !now[p].allOf);
+  const at = r.pick(others);
+  const kind = r.int(8);
+  if (kind === 0) delete now[at];
+  else if (kind === 1) now[r.pick([...PATHS, ...BUNDLES])] = copy(now[at]);
+  else if (kind === 2) {
+    const other = inside(now[r.pick(others)]).$id;
+    if (other === undefined) delete inside(now[at]).$id;
+    else inside(now[at]).$id = other;
+  } else {
+    const it = r.pick([...others, ...(holds(now[root]) ? [root] : [])]);
+    inside(now[it]).properties.p = r.pick(LEAVES);
+    return { now, at: it };
+  }
+  return { now, at };
+}
+
 export function fuzzReaders({ diffSchemas, Targets, summarize }, { pairs, seed, show = 3 }) {
   const stats = { pairs: 0, verdicts: {}, judged: 0, broke: 0, wrong: 0, hits: [] };
   for (let n = 0; stats.pairs < pairs; n++) {
     const r = random((seed + Math.imul(n, 0x9e3779b1)) | 0);
     const { root, files: old } = make(r);
-    const now = copy(old);
-    const at = r.pick(Object.keys(old).filter((p) => !old[p].allOf && (p !== root || holds(old[p]))));
-    inside(now[at]).properties.p = r.pick(LEAVES);
+    const { now, at } = edit(r, root, old);
     if (JSON.stringify(now) === JSON.stringify(old)) continue;
     stats.pairs++;
-    const finder = (files) => new Targets((p) => (files[p] === undefined ? undefined : JSON.stringify(files[p])), () => Object.keys(files));
+    const finder = (files) => new Targets((p) => (files[p] === undefined ? undefined : JSON.stringify(files[p])), () => Object.keys(files).sort());
     const says = summarize(diffSchemas(old[root], now[root], { file: root, old: finder(old), now: finder(now) })).class;
     stats.verdicts[says] = (stats.verdicts[says] ?? 0) + 1;
     // `breaking` and `unknown` are never wrong here. Some of them are judged too, to see that the pairs are worth a look.
     const quiet = says === 'safe' || says === 'warning';
     if (!quiet && n % 8 > 0) continue;
-    const all = readers(root, old, now);
+    const all = readers(r, root, old, now);
     if (all.length > 0) stats.judged++;
     const hit = all.map(([b, a, set]) => [set, DATA.find((_, i) => b[i] === true && a[i] === false)]).find(([, d]) => d !== undefined);
     if (!hit) continue;

@@ -73,6 +73,12 @@ describe('several files that differ have the address, and there is a file next t
     const at = (t: S): Files => ({ 'a.json': { ...link('b.json', `${url}a.json`), definitions: { x: { $id: `${url}b.json`, ...p(any) } } }, 'b.json': { $id: `${url}b.json`, ...p(t) }, 'c.json': { $id: `${url}b.json`, ...p(any) }, 'd.json': { 'x-parts': { x: { $id: `${url}b.json`, ...p(t) } } } });
     expect(verdict('a.json', at(any), at(int))).toBe('safe');
   });
+  it('a schema in the same file has the name only with a slash in front, which is another name for some', () => {
+    const at = (own: string, ref: string, id: string) => (t: S): Files => ({ 'in/a.json': { ...link(ref), definitions: { x: { $id: own, ...p(any) } } }, 'c.json': { $id: id, ...p(t) } });
+    for (const files of [at('/in/b.json', 'b.json', 'in/b.json'), at('b.json', '/in/b.json', '/in/b.json')]) expect(verdict('in/a.json', files(any), files(int))).toBe('unknown');
+    const plain = at('b.json', 'b.json', 'in/b.json');
+    expect(verdict('in/a.json', plain(any), plain(int))).toBe('safe');
+  });
   it('a schema in the start file has the path of a file as its $id', () => {
     for (const id of ['b.json', '/in/b.json']) for (const top of [undefined, 'a.json']) {
       const at = (t: S): Files => ({ 'in/a.json': { ...link('b.json', top), definitions: { x: { $id: id, ...p(any) } } }, 'in/b.json': p(t) });

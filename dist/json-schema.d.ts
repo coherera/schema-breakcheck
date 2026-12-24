@@ -27,6 +27,8 @@ interface Doc {
     known: Set<string>;
     /** The file has a `$schema` of its own. */
     dated: boolean;
+    /** An `$id` in it starts from the top of the repository, as in `/b.json`. */
+    slashed?: boolean;
 }
 /** How to find files of one revision. */
 export interface Finder {

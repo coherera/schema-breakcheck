@@ -9245,12 +9245,14 @@ var Side = class _Side {
     const mine = to && keyOf(to.ctx.file);
     const files = /* @__PURE__ */ new Set();
     const [uri] = readings(this.address(path, ctx));
-    const here = this.docs.get(keyOf(ctx.file))?.ids.has(uri);
+    const there = fileOf(uri);
+    const doc = this.docs.get(keyOf(ctx.file));
+    const has = doc?.ids.has(uri) === true;
+    const here = has && (there === void 0 || !path.startsWith("/") && !slashed(doc));
     const claims = here ? [] : this.finder.claims?.(uri) ?? [];
     if (claims.length > 1 && this.finder.find?.(uri) === void 0) for (const file of claims) files.add(file);
     if (!here) for (const file of this.finder.tucked?.(uri) ?? []) files.add(file);
-    const there = fileOf(uri);
-    if ((here || claims.length > 0) && there !== void 0) files.add(there);
+    if ((has || claims.length > 0) && there !== void 0) files.add(there);
     if (!isUrl(path)) {
       const [asked] = readings(addressOf(path, ctx.whole ?? ctx.base));
       const name = topOf(asked);
@@ -10074,6 +10076,7 @@ function onlyWhatBreaks(found, why, same) {
   if (found.length === 0 && !same) return [{ rule: "JS900", pointer: "", message: `The schema changed, or a file that it refers to. ${why}` }];
   return found.map((f) => ["safe", "warning"].includes(classOf(f)) ? { rule: "JS900", pointer: f.pointer, message: `${f.message} ${why}` } : f);
 }
+var slashed = (doc) => doc.slashed ??= [...doc.ids.values()].some((n) => String(own(n.v, "$id") ?? "").startsWith("/"));
 function idsOf(schema, file) {
   const side = new Side(schema, file, {});
   const top = [own(schema, "$id"), own(schema, "id")].filter((id) => typeof id === "string" && !isUrl(id) && split(id)[0] !== "");

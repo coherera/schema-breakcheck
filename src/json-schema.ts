@@ -32,6 +32,8 @@ interface Doc {
   known: Set<string>;
   /** The file has a `$schema` of its own. */
   dated: boolean;
+  /** An `$id` in it starts from the top of the repository, as in `/b.json`. */
+  slashed?: boolean;
 }
 /** Everything in a file that has a name, wherever it stands: also in an annotation, in an example, or by `id`. */
 interface Survey {
@@ -475,14 +477,17 @@ class Side {
     const files = new Set<string>();
     // Several files that differ have the address. Which one a validator has under it depends on what it is given.
     const [uri] = readings(this.address(path, ctx));
+    const there = fileOf(uri);
     // An `$id` in the same file comes before the same one in another file: see docs/RULES.md. Not before a path.
-    const here = this.docs.get(keyOf(ctx.file))?.ids.has(uri);
+    const doc = this.docs.get(keyOf(ctx.file));
+    const has = doc?.ids.has(uri) === true;
+    // `/b.json` and `b.json` are one address in a repository, and two names for a validator that keeps them as they are.
+    const here = has && (there === undefined || (!path.startsWith('/') && !slashed(doc)));
     const claims = here ? [] : (this.finder.claims?.(uri) ?? []);
     if (claims.length > 1 && this.finder.find?.(uri) === undefined) for (const file of claims) files.add(file);
     if (!here) for (const file of this.finder.tucked?.(uri) ?? []) files.add(file);
     // One schema has it by its `$id`, and a file by its path.
-    const there = fileOf(uri);
-    if ((here || claims.length > 0) && there !== undefined) files.add(there);
+    if ((has || claims.length > 0) && there !== undefined) files.add(there);
     // The reader who takes a relative $id for the whole name. It knows a file by that, or by its path.
     if (!isUrl(path)) {
       const [asked] = readings(addressOf(path, ctx.whole ?? ctx.base));
@@ -1425,6 +1430,8 @@ function onlyWhatBreaks(found: Found[], why: string, same: boolean): Found[] {
   if (found.length === 0 && !same) return [{ rule: 'JS900', pointer: '', message: `The schema changed, or a file that it refers to. ${why}` }];
   return found.map((f) => (['safe', 'warning'].includes(classOf(f)) ? { rule: 'JS900', pointer: f.pointer, message: `${f.message} ${why}` } : f));
 }
+
+const slashed = (doc: Doc): boolean => (doc.slashed ??= [...doc.ids.values()].some((n) => String(own(n.v, '$id') ?? '').startsWith('/')));
 
 /**
  * Every URL a document is known by. `hidden`: those of schemas in it that the tool does not find there by name. `top`:
