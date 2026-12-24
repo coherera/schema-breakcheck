@@ -2,7 +2,8 @@
  * node test/fuzz/readers.mjs [--tool dist] [--pairs 40000] [--seed 1] [--workers 1] [--show 3]
  *
  * Random pairs of small repositories in which one reference can lead to several files: a file next to the schema, a file
- * with the same path from the top, and files elsewhere that have the address as their `$id`, relative or not. Readers do
+ * with the same path from the top, and files elsewhere that have the address as their `$id`, relative or not, at the top or
+ * on a schema inside. Readers do
  * not agree on which one is meant. ajv is the judge, once for each reader. A pair is wrong when the tool calls it safe or a
  * warning, or says nothing about it, and one of the readers rejects data that it took before.
  */
@@ -14,6 +15,10 @@ import { random } from './generate.mjs';
 
 const ROOTS = ['in/a.json', 'a.json', 'in/deep/a.json'];
 const PATHS = ['b.json', 'in/b.json', 'lib/b.json', 'in/lib/b.json', 'in/deep/b.json', 'other/t1.json', 'other/t2.json', 'more/b.json'];
+/** Files with one schema in their definitions, which has an `$id` of its own. */
+const BUNDLES = ['shared/defs.json', 'defs.json', 'in/defs.json'];
+/** ajv finds names under every keyword. */
+const HOLDERS = ['definitions', '$defs', 'x-parts'];
 const REFS = ['b.json', 'b.json', 'lib/b.json', './b.json', '../b.json', 'in/b.json'];
 const URLS = ['https://ex.com/s/', 'urn:ex:s/', 'res:'];
 const LEAVES = [{}, { type: 'string' }, { type: 'integer' }, { maxLength: 3 }, { minimum: 2 }];
@@ -36,10 +41,28 @@ function make(r) {
       : r.weighted([[5, undefined], [2, 'b.json'], [1, 'lib/b.json'], [1, 'in/b.json'], [1, './b.json']]);
     files[path] = { ...(own ? { $id: own } : {}), properties: { p: r.pick(LEAVES) } };
   }
+  if (r.chance(0.5)) for (const path of r.some([...BUNDLES, root], 1 + r.int(2))) {
+    const target = url && resolveUri(id, ref);
+    const own = url ? r.pick([target, target.replace('b.json', '%62.json')]) : r.pick(['b.json', 'b.json', '../b.json', 'lib/b.json', '../lib/b.json', 'in/b.json', '/in/b.json']);
+    const parts = { [r.pick(HOLDERS)]: { x: { $id: own, properties: { p: r.pick(LEAVES) } } } };
+    files[path] = path === root ? { ...files[root], ...parts } : { ...(!url && r.chance(0.4) ? { $id: r.pick(['defs.json', 'x/defs.json']) } : {}), ...parts };
+  }
+  // The reference can also be in a second file, next to the first one.
+  if (r.chance(0.3)) {
+    const { k } = files[root].properties;
+    const hop = posix.join(posix.dirname(root), 'm.json');
+    const own = url ? resolveUri(id, 'm.json') : r.pick([undefined, undefined, 'm.json', './m.json', 'sub/m.json', '/in/m.json']);
+    files[hop] = { ...(own ? { $id: own } : {}), allOf: [k] };
+    files[root] = { ...files[root], properties: { k: { $ref: 'm.json' } } };
+  }
   // Without a $schema the tool is not sure that `$id` names a schema.
   if (r.chance(0.7)) for (const path of Object.keys(files)) files[path] = { $schema: 'http://json-schema.org/draft-07/schema#', ...files[path] };
   return { root, files };
 }
+
+/** The schema in a file that has the leaf. */
+const inside = (schema) => HOLDERS.map((k) => schema[k]?.x).find(Boolean) ?? schema;
+const holds = (schema) => inside(schema) !== schema;
 
 /** The address of a file for a reader that takes a relative `$id` for the whole name, and for one that starts it from the path. */
 const NAMINGS = [(path, id) => id ?? path, (path, id) => (id === undefined ? path : resolveUri(path, id))];
@@ -63,21 +86,27 @@ function judge(root, files, naming) {
 
 /**
  * Every reader. One that has two files with one address refuses them, so it is given one of the two. Which one is open,
- * unless one is the file next to the schema and the name is a relative one: see docs/RULES.md.
+ * unless one is the file next to the schema and the name is a relative one, or a schema in the start file has the name:
+ * see docs/RULES.md.
  */
 function readers(root, old, now) {
   const out = [];
   for (const naming of NAMINGS) {
-    const plain = (uri) => resolveUri(uri, '').replace(/%62/g, 'b');
+    const plain = (uri) => resolveUri(uri, '').replace(/%62/g, 'b').replace(/^\//, '');
     const groups = new Map();
     for (const path of Object.keys(old)) {
-      const name = plain(naming(path, old[path].$id));
+      const top = naming(path, old[path].$id);
+      const name = plain(holds(old[path]) && path !== root ? resolveUri(top, inside(old[path]).$id) : top);
       groups.set(name, [...(groups.get(name) ?? []), path]);
     }
-    const next = posix.join(posix.dirname(root), old[root].properties.k.$ref);
+    const hop = Object.keys(old).find((path) => old[path].allOf);
+    const next = posix.join(posix.dirname(root), (hop === undefined ? old[root].properties.k : old[hop].allOf[0]).$ref);
+    const own = hop === undefined && holds(old[root]) && plain(resolveUri(naming(root, old[root].$id), inside(old[root]).$id));
     let sets = [[]];
     for (const [name, paths] of groups) {
-      const some = paths.includes(root) ? [root] : !isAbsolute(name) && paths.includes(next) ? [next] : paths;
+      const others = name === own ? paths.filter((path) => path === root || path === name) : paths;
+      if (others.length === 0) continue;
+      const some = paths.includes(root) ? [root] : !isAbsolute(name) && others.includes(next) ? [next] : others;
       sets = sets.flatMap((s) => some.map((p) => [...s, p]));
     }
     for (const set of sets) {
@@ -95,8 +124,8 @@ export function fuzzReaders({ diffSchemas, Targets, summarize }, { pairs, seed, 
     const r = random((seed + Math.imul(n, 0x9e3779b1)) | 0);
     const { root, files: old } = make(r);
     const now = copy(old);
-    const at = r.pick(Object.keys(old).filter((p) => p !== root));
-    now[at].properties.p = r.pick(LEAVES);
+    const at = r.pick(Object.keys(old).filter((p) => !old[p].allOf && (p !== root || holds(old[p]))));
+    inside(now[at]).properties.p = r.pick(LEAVES);
     if (JSON.stringify(now) === JSON.stringify(old)) continue;
     stats.pairs++;
     const finder = (files) => new Targets((p) => (files[p] === undefined ? undefined : JSON.stringify(files[p])), () => Object.keys(files));

@@ -421,7 +421,7 @@ class Side {
                     if (!seen.has(this.place(x)))
                         others.add(x);
         }
-        if (path !== '' && !doc.ids.has(readings(this.address(path, n.ctx))[0]))
+        if (path !== '')
             for (const x of this.otherFiles(path, n.ctx, this.resolve(path, n.ctx)))
                 others.add(x);
         return { missing: !to && this.resolve(path, n.ctx) !== undefined, others: [...others] };
@@ -432,24 +432,34 @@ class Side {
         const files = new Set();
         // Several files that differ have the address. Which one a validator has under it depends on what it is given.
         const [uri] = readings(this.address(path, ctx));
-        const claims = this.finder.claims?.(uri) ?? [];
+        // An `$id` in the same file comes before the same one in another file: see docs/RULES.md. Not before a path.
+        const here = this.docs.get(keyOf(ctx.file))?.ids.has(uri);
+        const claims = here ? [] : (this.finder.claims?.(uri) ?? []);
         if (claims.length > 1 && this.finder.find?.(uri) === undefined)
             for (const file of claims)
                 files.add(file);
-        // One file has it by its `$id`, and another by its path.
+        if (!here)
+            for (const file of this.finder.tucked?.(uri) ?? [])
+                files.add(file);
+        // One schema has it by its `$id`, and a file by its path.
         const there = fileOf(uri);
-        if (claims.length > 0 && there !== undefined)
+        if ((here || claims.length > 0) && there !== undefined)
             files.add(there);
         // The reader who takes a relative $id for the whole name. It knows a file by that, or by its path.
         if (!isUrl(path)) {
-            const name = topOf(readings(addressOf(path, ctx.whole ?? ctx.base))[0]);
+            const [asked] = readings(addressOf(path, ctx.whole ?? ctx.base));
+            const name = topOf(asked);
             const named = this.finder.whole?.(name) ?? [];
             const file = fileOf(name);
             // It cannot have two files with one name. When the file next to this one is followed here and has it, as in a folder for each version, that is the one.
             const next = mine !== undefined && mine === this.relative(path, ctx) ? own(this.docs.get(mine)?.root.v, '$id') : undefined;
-            if (typeof next !== 'string' || TOP + split(next)[0] !== name)
-                for (const f of file === undefined ? named : [...named, file])
-                    files.add(f);
+            if (typeof next !== 'string' || TOP + split(next)[0] !== asked) {
+                if (!(here && named.includes(ctx.file)))
+                    for (const f of named)
+                        files.add(f);
+                if (file !== undefined)
+                    files.add(file);
+            }
         }
         return [...files].flatMap((file) => {
             const root = keyOf(file) === mine ? undefined : this.load(file, ctx.file)?.root;
@@ -1497,14 +1507,18 @@ function onlyWhatBreaks(found, why, same) {
  */
 export function idsOf(schema, file) {
     const side = new Side(schema, file, {});
+    const top = [own(schema, '$id'), own(schema, 'id')].filter((id) => typeof id === 'string' && !isUrl(id) && split(id)[0] !== '');
+    // Without a relative one at the top, the names start from the path of the file for every reader.
+    const from = top.length > 0 ? new Side(schema, '', {}) : side;
     const ids = [...side.rootDoc.ids.keys()].filter((id) => id !== fileUrl(file));
     const legacy = own(schema, 'id');
     const known = typeof legacy === 'string' && isUrl(legacy) ? readings(addressOf(legacy)) : [];
     return {
         ids: known.length === 1 ? [...ids, ...known] : ids,
         hidden: [...side.hiddenNames(), ...known],
-        top: [own(schema, '$id'), legacy].filter((id) => typeof id === 'string' && !isUrl(id) && split(id)[0] !== ''),
-        crowded: side.crowded,
+        top,
+        whole: [...from.rootDoc.ids.keys(), ...from.hiddenNames()].filter((id) => fileOf(id)).map(topOf),
+        crowded: side.crowded || from.crowded,
     };
 }
 export function diffSchemas(oldSchema, newSchema, opts = {}) {

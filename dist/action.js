@@ -9237,7 +9237,7 @@ var Side = class _Side {
     if (k !== "$ref" && (!to || (k === "$dynamicRef" ? own(to.v, "$dynamicAnchor") === fragment : own(to.v, "$recursiveAnchor") === true))) {
       for (const d of this.files) for (const x of this.survey(d).dynamic.get(k === "$dynamicRef" ? fragment : "") ?? []) if (!seen.has(this.place(x))) others.add(x);
     }
-    if (path !== "" && !doc.ids.has(readings(this.address(path, n.ctx))[0])) for (const x of this.otherFiles(path, n.ctx, this.resolve(path, n.ctx))) others.add(x);
+    if (path !== "") for (const x of this.otherFiles(path, n.ctx, this.resolve(path, n.ctx))) others.add(x);
     return { missing: !to && this.resolve(path, n.ctx) !== void 0, others: [...others] };
   }
   /** The files that a reference leads to for another reader, when `to` is where it leads here. */
@@ -9245,16 +9245,22 @@ var Side = class _Side {
     const mine = to && keyOf(to.ctx.file);
     const files = /* @__PURE__ */ new Set();
     const [uri] = readings(this.address(path, ctx));
-    const claims = this.finder.claims?.(uri) ?? [];
+    const here = this.docs.get(keyOf(ctx.file))?.ids.has(uri);
+    const claims = here ? [] : this.finder.claims?.(uri) ?? [];
     if (claims.length > 1 && this.finder.find?.(uri) === void 0) for (const file of claims) files.add(file);
+    if (!here) for (const file of this.finder.tucked?.(uri) ?? []) files.add(file);
     const there = fileOf(uri);
-    if (claims.length > 0 && there !== void 0) files.add(there);
+    if ((here || claims.length > 0) && there !== void 0) files.add(there);
     if (!isUrl(path)) {
-      const name = topOf(readings(addressOf(path, ctx.whole ?? ctx.base))[0]);
+      const [asked] = readings(addressOf(path, ctx.whole ?? ctx.base));
+      const name = topOf(asked);
       const named = this.finder.whole?.(name) ?? [];
       const file = fileOf(name);
       const next = mine !== void 0 && mine === this.relative(path, ctx) ? own(this.docs.get(mine)?.root.v, "$id") : void 0;
-      if (typeof next !== "string" || TOP + split(next)[0] !== name) for (const f of file === void 0 ? named : [...named, file]) files.add(f);
+      if (typeof next !== "string" || TOP + split(next)[0] !== asked) {
+        if (!(here && named.includes(ctx.file))) for (const f of named) files.add(f);
+        if (file !== void 0) files.add(file);
+      }
     }
     return [...files].flatMap((file) => {
       const root = keyOf(file) === mine ? void 0 : this.load(file, ctx.file)?.root;
@@ -10070,14 +10076,17 @@ function onlyWhatBreaks(found, why, same) {
 }
 function idsOf(schema, file) {
   const side = new Side(schema, file, {});
+  const top = [own(schema, "$id"), own(schema, "id")].filter((id) => typeof id === "string" && !isUrl(id) && split(id)[0] !== "");
+  const from = top.length > 0 ? new Side(schema, "", {}) : side;
   const ids = [...side.rootDoc.ids.keys()].filter((id) => id !== fileUrl(file));
   const legacy = own(schema, "id");
   const known = typeof legacy === "string" && isUrl(legacy) ? readings(addressOf(legacy)) : [];
   return {
     ids: known.length === 1 ? [...ids, ...known] : ids,
     hidden: [...side.hiddenNames(), ...known],
-    top: [own(schema, "$id"), legacy].filter((id) => typeof id === "string" && !isUrl(id) && split(id)[0] !== ""),
-    crowded: side.crowded
+    top,
+    whole: [...from.rootDoc.ids.keys(), ...from.hiddenNames()].filter((id) => fileOf(id)).map(topOf),
+    crowded: side.crowded || from.crowded
   };
 }
 function diffSchemas(oldSchema, newSchema, opts = {}) {
@@ -10183,7 +10192,7 @@ var Targets = class {
   rough = /* @__PURE__ */ new Map();
   /** The same for a relative `$id` of a whole file, as it is written. */
   written = /* @__PURE__ */ new Map();
-  /** By its address when that starts from the top of the repository: the files that have such an `$id`. */
+  /** By name: the files that have it for a reader who takes a relative `$id` at the top of a file for the whole name. */
   wholes = /* @__PURE__ */ new Map();
   /** Files with more names than the tool looks at. */
   crowded = [];
@@ -10214,17 +10223,21 @@ var Targets = class {
       if (!mayHaveId(this.read(path) ?? "")) continue;
       const p = this.get(path);
       if (!p?.ok) continue;
-      const { ids, hidden, top, crowded } = idsOf(p.value, path);
+      const { ids, hidden, top, whole, crowded } = idsOf(p.value, path);
       put(this.ids, ids, path);
       put(this.hidden, hidden, path);
       put(this.rough, [...ids, ...hidden].map(roughUrl), path);
       put(this.written, top.flatMap((id) => readings(addressOf(id)).map(roughUrl)), path);
-      put(this.wholes, top.map((id) => topOf(readings(addressOf(id))[0])), path);
+      put(this.wholes, whole.filter((id) => id !== fileUrl(path)), path);
       if (crowded) this.crowded.push(path);
     }
     return this.ids;
   }
   claims = (uri) => shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
+  tucked = (uri) => {
+    const claims = this.claims(uri);
+    return shown(this.hidden.get(uri) ?? []).filter((path) => !claims.includes(path));
+  };
   contents(paths) {
     return [...new Set(paths.map((p) => this.read(p) ?? ""))].sort();
   }

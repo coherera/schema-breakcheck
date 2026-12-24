@@ -46,7 +46,7 @@ export declare class Targets implements Finder {
     private rough;
     /** The same for a relative `$id` of a whole file, as it is written. */
     private written;
-    /** By its address when that starts from the top of the repository: the files that have such an `$id`. */
+    /** By name: the files that have it for a reader who takes a relative `$id` at the top of a file for the whole name. */
     private wholes;
     /** Files with more names than the tool looks at. */
     private crowded;
@@ -62,6 +62,7 @@ export declare class Targets implements Finder {
     resolve: (path: string) => unknown;
     private index;
     claims: (uri: string) => string[];
+    tucked: (uri: string) => string[];
     private contents;
     find: (uri: string) => string | undefined;
     whole: (uri: string) => string[];

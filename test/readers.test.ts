@@ -59,6 +59,26 @@ describe('several files that differ have the address, and there is a file next t
     const at = (t: S): Files => ({ 'in/a.json': link('b.json', './a.json'), 'in/b.json': p(t), 'b.json': { $id: 'in/b.json', ...p(any) } });
     expect(verdict('in/a.json', at(any), at(int))).toBe('unknown');
   });
+  it('in a file with the name under a keyword that no draft has', () => {
+    const url = 'https://ex.com/s/';
+    const at = (t: S): Files => ({ 'a.json': link('b.json', `${url}a.json`), 'b.json': { $id: `${url}b.json`, ...p(any) }, 'parts.json': { 'x-parts': { x: { $id: `${url}b.json`, ...p(t) } } } });
+    expect(verdict('a.json', at(any), at(int))).toBe('unknown');
+  });
+  it('a name that climbs out of the repository is not the one without the climb', () => {
+    const at = (t: S): Files => ({ 'in/deep/a.json': link('../b.json', 'a.json'), 'in/b.json': { $id: 'b.json', ...p(any) }, 'defs.json': { definitions: { x: { $id: '../b.json', ...p(t) } } } });
+    expect(verdict('in/deep/a.json', at(any), at(int))).toBe('unknown');
+  });
+  it('but not when a schema in the same file has the name, and another file has it as its $id', () => {
+    const url = 'https://ex.com/s/';
+    const at = (t: S): Files => ({ 'a.json': { ...link('b.json', `${url}a.json`), definitions: { x: { $id: `${url}b.json`, ...p(any) } } }, 'b.json': { $id: `${url}b.json`, ...p(t) }, 'c.json': { $id: `${url}b.json`, ...p(any) }, 'd.json': { 'x-parts': { x: { $id: `${url}b.json`, ...p(t) } } } });
+    expect(verdict('a.json', at(any), at(int))).toBe('safe');
+  });
+  it('a schema in the start file has the path of a file as its $id', () => {
+    for (const id of ['b.json', '/in/b.json']) for (const top of [undefined, 'a.json']) {
+      const at = (t: S): Files => ({ 'in/a.json': { ...link('b.json', top), definitions: { x: { $id: id, ...p(any) } } }, 'in/b.json': p(t) });
+      expect(verdict('in/a.json', at(any), at(int))).toBe('unknown');
+    }
+  });
   it('files with one text and one address stay one', () => {
     const id = { $id: 'https://ex.com/s/b.json' };
     const at = (more: S): Files => ({ 's/a.json': { ...link('b.json', 'https://ex.com/s/a.json'), ...more }, 'v/b.json': { ...id, ...p(str) }, 'w/b.json': { ...id, ...p(str) }, 's/b.json': p(any) });
@@ -80,6 +100,20 @@ describe('a relative $id at the top of a file, which some validators take for th
     expect(verdict('in/a.json', deep(any), deep(int))).toBe('unknown');
     const behind = (t: S): Files => ({ 'a.json': link('in/c.json'), 'in/c.json': link('lib/b.json', 'c.json'), 'lib/b.json': p(t) });
     expect(verdict('a.json', behind(any), behind(int))).toBe('unknown');
+  });
+  it('in a file with a schema inside that has the name', () => {
+    const inside = (id: string, t: S): S => ({ definitions: { x: { $id: id, ...p(t) } } });
+    const at = (path: string, file: (t: S) => S, ref = 'b.json') => (t: S): Files => ({ 'in/a.json': link(ref, 'a.json'), 'in/b.json': p(any), 'in/lib/b.json': p(any), [path]: file(t) });
+    for (const files of [
+      at('shared/defs.json', (t) => inside('../b.json', t)),
+      at('shared/defs.json', (t) => ({ $id: 'defs.json', ...inside('b.json', t) })),
+      at('shared/defs.json', (t) => ({ $id: 'defs.json', readOnly: { $id: 'b.json', ...p(t) } })),
+      at('t.json', (t) => inside('lib/b.json', t), 'lib/b.json'),
+    ]) expect(verdict('in/a.json', files(any), files(int))).toBe('unknown');
+  });
+  it('in the start file itself, where a schema inside has the name for one reader only', () => {
+    const at = (t: S): Files => ({ 'in/a.json': { ...link('b.json', 'sub/a.json'), definitions: { x: { $id: '/in/sub/b.json', ...p(any) } } }, 'sub/b.json': p(t) });
+    expect(verdict('in/a.json', at(any), at(int))).toBe('unknown');
   });
   it('both readings find a file', () => {
     const at = (near: S, top: S): Files => ({ 'in/a.json': link('b.json', 'a.json'), 'in/b.json': p(near), 'b.json': p(top) });
@@ -105,7 +139,7 @@ describe('a relative $id at the top of a file, which some validators take for th
 describe('random repositories, with ajv as each of the readers', () => {
   const tool = { diffSchemas, Targets, summarize };
   it.each([1, 2, 3])('nothing that a reader rejects is safe: seed %i', (seed) => {
-    const got = fuzzReaders(tool, { pairs: 3000, seed, show: 1 });
+    const got = fuzzReaders(tool, { pairs: 4_500, seed, show: 1 });
     expect(got.hits).toEqual([]);
     expect(got.broke).toBeGreaterThan(50);
     expect(got.verdicts.breaking).toBeGreaterThan(200);

@@ -7,7 +7,7 @@ import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './db
 import { Git, UserError, type Entry } from './git.js';
 import { diffSchemas, idsOf, type Finder, type SchemaDiffOptions } from './json-schema.js';
 import { change, CLASS_ORDER, summarize, type Change, type Summary } from './types.js';
-import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl, topOf } from './util.js';
+import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl } from './util.js';
 
 export interface Report extends Summary {
   /** The most serious class, or `no-files` when there was nothing to check. */
@@ -100,7 +100,7 @@ export class Targets implements Finder {
   private rough = new Map<string, string[]>();
   /** The same for a relative `$id` of a whole file, as it is written. */
   private written = new Map<string, string[]>();
-  /** By its address when that starts from the top of the repository: the files that have such an `$id`. */
+  /** By name: the files that have it for a reader who takes a relative `$id` at the top of a file for the whole name. */
   private wholes = new Map<string, string[]>();
   /** Files with more names than the tool looks at. */
   private crowded: string[] = [];
@@ -144,18 +144,23 @@ export class Targets implements Finder {
       if (!mayHaveId(this.read(path) ?? '')) continue;
       const p = this.get(path);
       if (!p?.ok) continue;
-      const { ids, hidden, top, crowded } = idsOf(p.value, path);
+      const { ids, hidden, top, whole, crowded } = idsOf(p.value, path);
       put(this.ids, ids, path);
       put(this.hidden, hidden, path);
       put(this.rough, [...ids, ...hidden].map(roughUrl), path);
       put(this.written, top.flatMap((id) => readings(addressOf(id)).map(roughUrl)), path);
-      put(this.wholes, top.map((id) => topOf(readings(addressOf(id))[0])), path);
+      put(this.wholes, whole.filter((id) => id !== fileUrl(path)), path);
       if (crowded) this.crowded.push(path);
     }
     return this.ids;
   }
 
   claims = (uri: string): string[] => shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
+
+  tucked = (uri: string): string[] => {
+    const claims = this.claims(uri);
+    return shown(this.hidden.get(uri) ?? []).filter((path) => !claims.includes(path));
+  };
 
   private contents(paths: string[]): string[] {
     return [...new Set(paths.map((p) => this.read(p) ?? ''))].sort();

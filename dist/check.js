@@ -7,7 +7,7 @@ import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './db
 import { Git, UserError } from './git.js';
 import { diffSchemas, idsOf } from './json-schema.js';
 import { change, CLASS_ORDER, summarize } from './types.js';
-import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl, topOf } from './util.js';
+import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl } from './util.js';
 const MAX_JSON = 20 * 1024 * 1024;
 export function parseJson(text) {
     try {
@@ -83,7 +83,7 @@ export class Targets {
     rough = new Map();
     /** The same for a relative `$id` of a whole file, as it is written. */
     written = new Map();
-    /** By its address when that starts from the top of the repository: the files that have such an `$id`. */
+    /** By name: the files that have it for a reader who takes a relative `$id` at the top of a file for the whole name. */
     wholes = new Map();
     /** Files with more names than the tool looks at. */
     crowded = [];
@@ -128,18 +128,22 @@ export class Targets {
             const p = this.get(path);
             if (!p?.ok)
                 continue;
-            const { ids, hidden, top, crowded } = idsOf(p.value, path);
+            const { ids, hidden, top, whole, crowded } = idsOf(p.value, path);
             put(this.ids, ids, path);
             put(this.hidden, hidden, path);
             put(this.rough, [...ids, ...hidden].map(roughUrl), path);
             put(this.written, top.flatMap((id) => readings(addressOf(id)).map(roughUrl)), path);
-            put(this.wholes, top.map((id) => topOf(readings(addressOf(id))[0])), path);
+            put(this.wholes, whole.filter((id) => id !== fileUrl(path)), path);
             if (crowded)
                 this.crowded.push(path);
         }
         return this.ids;
     }
     claims = (uri) => shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
+    tucked = (uri) => {
+        const claims = this.claims(uri);
+        return shown(this.hidden.get(uri) ?? []).filter((path) => !claims.includes(path));
+    };
     contents(paths) {
         return [...new Set(paths.map((p) => this.read(p) ?? ''))].sort();
     }

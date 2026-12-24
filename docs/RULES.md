@@ -167,9 +167,9 @@ The tool finds a schema by a JSON pointer, by the path or the URL of its file, a
 
 The tool follows one file, and what breaks there is `breaking`. When one of these is another file that says something else, every change that does not break is `unknown`, also a change in that other file:
 
-- each of several files that have the address as their `$id` and differ, also when one of them, or a file without an `$id`, is next to the schema
-- the file whose path is the address, when another file has that address as its `$id`
-- the file that is meant when a relative `$id` at the top of a file is taken for its whole name, and does not start from the folder of the file. Some validators do that. With `"$id": "a.json"` in `in/a.json`, the reference `lib/b.json` is `in/lib/b.json` for one reader, and for the other it is `lib/b.json` or a file with `"$id": "lib/b.json"`
+- each of several files that have the address as their `$id`, at the top or on a schema inside, and differ, also when one of them, or a file without an `$id`, is next to the schema
+- the file whose path is the address, when another file, or a schema in the same file, has that address as its `$id`
+- the file that is meant when a relative `$id` at the top of a file is taken for its whole name, and does not start from the folder of the file. Some validators do that. With `"$id": "a.json"` in `in/a.json`, the reference `lib/b.json` is `in/lib/b.json` for one reader, and for the other it is the file `lib/b.json`, or whatever has `"$id": "lib/b.json"`, a whole file or a schema inside one
 
 A reader of the last kind cannot have two files with one name. So when the file next to the schema is the one that is followed, and its `$id` is the very name that is looked for, no other file counts for that reader. Folders for versions, such as `v1/` and `v2/` that both have a `b.json` with `"$id": "b.json"`, are no reason for doubt.
 

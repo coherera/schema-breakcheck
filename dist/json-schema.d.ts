@@ -35,7 +35,9 @@ export interface Finder {
     find?: ((uri: string) => string | undefined) | undefined;
     /** Every file that has this URL as its `$id`. */
     claims?: ((uri: string) => string[]) | undefined;
-    /** Every file with a relative `$id` at the top that is this URL for a reader who takes it for the whole name. */
+    /** Every other file in which something has this URL as its `$id`, where the tool does not find a schema by name. */
+    tucked?: ((uri: string) => string[]) | undefined;
+    /** Every file in which something has this URL as its name for a reader who takes a relative `$id` at the top of a file for the whole name. */
     whole?: ((uri: string) => string[]) | undefined;
     /** Every file that has this URL as its `$id`, when all of them have the same text. */
     copies?: ((uri: string) => string[]) | undefined;
@@ -144,6 +146,7 @@ export declare function idsOf(schema: unknown, file: string): {
     ids: string[];
     hidden: string[];
     top: string[];
+    whole: string[];
     crowded: boolean;
 };
 export declare function diffSchemas(oldSchema: unknown, newSchema: unknown, opts?: SchemaDiffOptions): Change[];
