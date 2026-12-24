@@ -18,6 +18,10 @@ export declare const isUrl: (s: string) => boolean;
 export declare function decode(s: string): string;
 export declare const fileUrl: (path: string) => string;
 export declare const fileOf: (url: string) => string | undefined;
+/** The top of the repository, as a base. */
+export declare const TOP = "repo:///";
+/** The same without what climbs out of the repository, as for a reader who knows of nothing above the top. */
+export declare const topOf: (url: string) => string;
 /**
  * What a reference stands for, without its fragment. `forms`: before it is put into its normal form, for whoever knows it by one of these. When it has no single
  * address, `readings` holds what it may stand for, and nobody may take it for a reference that leaves the repository.

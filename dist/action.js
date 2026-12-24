@@ -7653,6 +7653,8 @@ function decode(s) {
 var REPO = "repo:///";
 var fileUrl = (path) => REPO + path.split("/").map(encodeURIComponent).join("/");
 var fileOf = (url) => url.startsWith(REPO) ? decode(url.slice(REPO.length)) : void 0;
+var TOP = REPO;
+var topOf = (url) => url.replace(/^(repo:\/\/\/)(?:\.\.(?:\/|$))+/, "$1");
 function encoded(url) {
   return url.replace(new RegExp("\\p{Surrogate}", "gu"), "�").replace(/%[0-9a-f]{2}/gi, (x) => {
     const c = String.fromCharCode(parseInt(x.slice(1), 16));
@@ -9017,7 +9019,7 @@ var Side = class _Side {
     if (typeof v !== "object" || v === null) return `${this.nr}.${nr}`;
     let context = this.numbered.get(ctx);
     if (context === void 0) {
-      const key = JSON.stringify([ctx.file, ctx.base, ctx.vague, this.number(ctx.root), ctx.draft]);
+      const key = JSON.stringify([ctx.file, ctx.base, ctx.whole, ctx.vague, this.number(ctx.root), ctx.draft]);
       context = this.contexts.get(key) ?? this.contexts.size;
       this.contexts.set(key, context);
       this.numbered.set(ctx, context);
@@ -9042,9 +9044,17 @@ var Side = class _Side {
     const id = own(v, "$id");
     if (typeof id === "string" && id !== "" && !id.startsWith("#") && !(isLegacy(next.draft) && typeof own(v, "$ref") === "string")) {
       const to = this.address(id, ctx);
-      next = { ...next, base: readings(to)[0], vague: isVague(id, to), root: v };
+      next = { ...next, base: readings(to)[0], whole: this.wholeName(id, ctx), vague: isVague(id, to), root: v };
     }
     return { v, ctx: next };
+  }
+  /**
+   * The base inside a schema with this `$id`, for a reader who takes a relative `$id` at the top of a file for the whole
+   * name and does not start it from where the file is. Undefined when that is no other base.
+   */
+  wholeName(id, ctx) {
+    const from = ctx.root === void 0 ? isUrl(id) ? void 0 : TOP : ctx.whole;
+    return from === void 0 ? void 0 : topOf(readings(addressOf(id, from))[0]);
   }
   /** What a reference or an `$id` in this place stands for. */
   address(ref, ctx) {
@@ -9227,7 +9237,29 @@ var Side = class _Side {
     if (k !== "$ref" && (!to || (k === "$dynamicRef" ? own(to.v, "$dynamicAnchor") === fragment : own(to.v, "$recursiveAnchor") === true))) {
       for (const d of this.files) for (const x of this.survey(d).dynamic.get(k === "$dynamicRef" ? fragment : "") ?? []) if (!seen.has(this.place(x))) others.add(x);
     }
+    if (path !== "" && !doc.ids.has(readings(this.address(path, n.ctx))[0])) for (const x of this.otherFiles(path, n.ctx, this.resolve(path, n.ctx))) others.add(x);
     return { missing: !to && this.resolve(path, n.ctx) !== void 0, others: [...others] };
+  }
+  /** The files that a reference leads to for another reader, when `to` is where it leads here. */
+  otherFiles(path, ctx, to) {
+    const mine = to && keyOf(to.ctx.file);
+    const files = /* @__PURE__ */ new Set();
+    const [uri] = readings(this.address(path, ctx));
+    const claims = this.finder.claims?.(uri) ?? [];
+    if (claims.length > 1 && this.finder.find?.(uri) === void 0) for (const file of claims) files.add(file);
+    const there = fileOf(uri);
+    if (claims.length > 0 && there !== void 0) files.add(there);
+    if (!isUrl(path)) {
+      const name = topOf(readings(addressOf(path, ctx.whole ?? ctx.base))[0]);
+      const named = this.finder.whole?.(name) ?? [];
+      const file = fileOf(name);
+      const next = mine !== void 0 && mine === this.relative(path, ctx) ? own(this.docs.get(mine)?.root.v, "$id") : void 0;
+      if (typeof next !== "string" || TOP + split(next)[0] !== name) for (const f of file === void 0 ? named : [...named, file]) files.add(f);
+    }
+    return [...files].flatMap((file) => {
+      const root = keyOf(file) === mine ? void 0 : this.load(file, ctx.file)?.root;
+      return !root || to && this.place(to) === this.place(this.docOf(to).root) && this.alike(this.apart(root), this.apart(to)) ? [] : [root];
+    });
   }
   docOf(n) {
     return this.docs.get(keyOf(n.ctx.file));
@@ -10151,6 +10183,8 @@ var Targets = class {
   rough = /* @__PURE__ */ new Map();
   /** The same for a relative `$id` of a whole file, as it is written. */
   written = /* @__PURE__ */ new Map();
+  /** By its address when that starts from the top of the repository: the files that have such an `$id`. */
+  wholes = /* @__PURE__ */ new Map();
   /** Files with more names than the tool looks at. */
   crowded = [];
   used = /* @__PURE__ */ new Set();
@@ -10185,19 +10219,22 @@ var Targets = class {
       put(this.hidden, hidden, path);
       put(this.rough, [...ids, ...hidden].map(roughUrl), path);
       put(this.written, top.flatMap((id) => readings(addressOf(id)).map(roughUrl)), path);
+      put(this.wholes, top.map((id) => topOf(readings(addressOf(id))[0])), path);
       if (crowded) this.crowded.push(path);
     }
     return this.ids;
   }
-  claims(uri) {
-    return shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
-  }
+  claims = (uri) => shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
   contents(paths) {
     return [...new Set(paths.map((p) => this.read(p) ?? ""))].sort();
   }
   find = (uri) => {
     const paths = this.claims(uri);
     return this.contents(paths).length === 1 ? paths[0] : void 0;
+  };
+  whole = (uri) => {
+    this.index();
+    return shown(this.wholes.get(uri) ?? []);
   };
   copies = (uri) => {
     const paths = this.claims(uri);

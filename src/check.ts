@@ -7,7 +7,7 @@ import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './db
 import { Git, UserError, type Entry } from './git.js';
 import { diffSchemas, idsOf, type Finder, type SchemaDiffOptions } from './json-schema.js';
 import { change, CLASS_ORDER, summarize, type Change, type Summary } from './types.js';
-import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl } from './util.js';
+import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl, topOf } from './util.js';
 
 export interface Report extends Summary {
   /** The most serious class, or `no-files` when there was nothing to check. */
@@ -100,6 +100,8 @@ export class Targets implements Finder {
   private rough = new Map<string, string[]>();
   /** The same for a relative `$id` of a whole file, as it is written. */
   private written = new Map<string, string[]>();
+  /** By its address when that starts from the top of the repository: the files that have such an `$id`. */
+  private wholes = new Map<string, string[]>();
   /** Files with more names than the tool looks at. */
   private crowded: string[] = [];
   private used = new Set<string>();
@@ -147,14 +149,13 @@ export class Targets implements Finder {
       put(this.hidden, hidden, path);
       put(this.rough, [...ids, ...hidden].map(roughUrl), path);
       put(this.written, top.flatMap((id) => readings(addressOf(id)).map(roughUrl)), path);
+      put(this.wholes, top.map((id) => topOf(readings(addressOf(id))[0])), path);
       if (crowded) this.crowded.push(path);
     }
     return this.ids;
   }
 
-  private claims(uri: string): string[] {
-    return shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
-  }
+  claims = (uri: string): string[] => shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
 
   private contents(paths: string[]): string[] {
     return [...new Set(paths.map((p) => this.read(p) ?? ''))].sort();
@@ -163,6 +164,11 @@ export class Targets implements Finder {
   find = (uri: string): string | undefined => {
     const paths = this.claims(uri);
     return this.contents(paths).length === 1 ? paths[0] : undefined;
+  };
+
+  whole = (uri: string): string[] => {
+    this.index();
+    return shown(this.wholes.get(uri) ?? []);
   };
 
   copies = (uri: string): string[] => {

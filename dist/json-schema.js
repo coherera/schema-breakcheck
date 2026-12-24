@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { change, CLASS_ORDER, classFor } from './types.js';
 import { disjoint, matches } from './pattern.js';
 import { evaluatesKnown, isAnnotation, Prover } from './proof.js';
-import { addressOf, canon, decode, deepEqual, fileOf, fileUrl, isObj, isUrl, isVague, own, ptr, readings, roughUrl, show, showList } from './util.js';
+import { addressOf, canon, decode, deepEqual, fileOf, fileUrl, isObj, isUrl, isVague, own, ptr, readings, roughUrl, show, showList, TOP, topOf } from './util.js';
 const classOf = (f) => classFor(f.rule, f.proof, f.cls);
 /** After these, everything the old schema accepted is still accepted. Not JS013: a format that is added or changed can reject. */
 const WIDER = new Set(['JS002', 'JS004', 'JS006', 'JS008', 'JS010', 'JS012', 'JS015', 'JS017', 'JS018', 'JS019']);
@@ -140,7 +140,7 @@ class Side {
             return `${this.nr}.${nr}`;
         let context = this.numbered.get(ctx);
         if (context === undefined) {
-            const key = JSON.stringify([ctx.file, ctx.base, ctx.vague, this.number(ctx.root), ctx.draft]);
+            const key = JSON.stringify([ctx.file, ctx.base, ctx.whole, ctx.vague, this.number(ctx.root), ctx.draft]);
             context = this.contexts.get(key) ?? this.contexts.size;
             this.contexts.set(key, context);
             this.numbered.set(ctx, context);
@@ -172,9 +172,17 @@ class Side {
         const id = own(v, '$id');
         if (typeof id === 'string' && id !== '' && !id.startsWith('#') && !(isLegacy(next.draft) && typeof own(v, '$ref') === 'string')) {
             const to = this.address(id, ctx);
-            next = { ...next, base: readings(to)[0], vague: isVague(id, to), root: v };
+            next = { ...next, base: readings(to)[0], whole: this.wholeName(id, ctx), vague: isVague(id, to), root: v };
         }
         return { v, ctx: next };
+    }
+    /**
+     * The base inside a schema with this `$id`, for a reader who takes a relative `$id` at the top of a file for the whole
+     * name and does not start it from where the file is. Undefined when that is no other base.
+     */
+    wholeName(id, ctx) {
+        const from = ctx.root === undefined ? (isUrl(id) ? undefined : TOP) : ctx.whole;
+        return from === undefined ? undefined : topOf(readings(addressOf(id, from))[0]);
     }
     /** What a reference or an `$id` in this place stands for. */
     address(ref, ctx) {
@@ -413,7 +421,40 @@ class Side {
                     if (!seen.has(this.place(x)))
                         others.add(x);
         }
+        if (path !== '' && !doc.ids.has(readings(this.address(path, n.ctx))[0]))
+            for (const x of this.otherFiles(path, n.ctx, this.resolve(path, n.ctx)))
+                others.add(x);
         return { missing: !to && this.resolve(path, n.ctx) !== undefined, others: [...others] };
+    }
+    /** The files that a reference leads to for another reader, when `to` is where it leads here. */
+    otherFiles(path, ctx, to) {
+        const mine = to && keyOf(to.ctx.file);
+        const files = new Set();
+        // Several files that differ have the address. Which one a validator has under it depends on what it is given.
+        const [uri] = readings(this.address(path, ctx));
+        const claims = this.finder.claims?.(uri) ?? [];
+        if (claims.length > 1 && this.finder.find?.(uri) === undefined)
+            for (const file of claims)
+                files.add(file);
+        // One file has it by its `$id`, and another by its path.
+        const there = fileOf(uri);
+        if (claims.length > 0 && there !== undefined)
+            files.add(there);
+        // The reader who takes a relative $id for the whole name. It knows a file by that, or by its path.
+        if (!isUrl(path)) {
+            const name = topOf(readings(addressOf(path, ctx.whole ?? ctx.base))[0]);
+            const named = this.finder.whole?.(name) ?? [];
+            const file = fileOf(name);
+            // It cannot have two files with one name. When the file next to this one is followed here and has it, as in a folder for each version, that is the one.
+            const next = mine !== undefined && mine === this.relative(path, ctx) ? own(this.docs.get(mine)?.root.v, '$id') : undefined;
+            if (typeof next !== 'string' || TOP + split(next)[0] !== name)
+                for (const f of file === undefined ? named : [...named, file])
+                    files.add(f);
+        }
+        return [...files].flatMap((file) => {
+            const root = keyOf(file) === mine ? undefined : this.load(file, ctx.file)?.root;
+            return !root || (to && this.place(to) === this.place(this.docOf(to).root) && this.alike(this.apart(root), this.apart(to))) ? [] : [root];
+        });
     }
     docOf(n) {
         return this.docs.get(keyOf(n.ctx.file));

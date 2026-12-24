@@ -5,6 +5,8 @@ interface Ctx {
     file: string;
     /** Base URI: `repo:///<file>`, or the nearest enclosing `$id`. */
     base: string;
+    /** The base for a reader who takes a relative `$id` at the top of a file for the whole name, when there is one: see wholeName. */
+    whole?: string | undefined;
     /** The base has no single address, so nothing that starts from it has one. */
     vague: boolean;
     /** The schema that `#/...` points into. */
@@ -31,6 +33,10 @@ export interface Finder {
     resolve?: RefResolver | undefined;
     /** The path of the file that has this URL as its `$id`. */
     find?: ((uri: string) => string | undefined) | undefined;
+    /** Every file that has this URL as its `$id`. */
+    claims?: ((uri: string) => string[]) | undefined;
+    /** Every file with a relative `$id` at the top that is this URL for a reader who takes it for the whole name. */
+    whole?: ((uri: string) => string[]) | undefined;
     /** Every file that has this URL as its `$id`, when all of them have the same text. */
     copies?: ((uri: string) => string[]) | undefined;
     /** For a target that is there but cannot be read: something that changes when it changes. */
@@ -78,6 +84,11 @@ declare class Side {
     private placeOf;
     /** The context that applies inside `v`: an `$id` starts a new base. */
     enter(v: unknown, ctx: Ctx): Node;
+    /**
+     * The base inside a schema with this `$id`, for a reader who takes a relative `$id` at the top of a file for the whole
+     * name and does not start it from where the file is. Undefined when that is no other base.
+     */
+    private wholeName;
     /** What a reference or an `$id` in this place stands for. */
     private address;
     private fileBase;
@@ -98,6 +109,8 @@ declare class Side {
     explore(): void;
     /** Where a reference may lead to, other than to what `resolve` answers. `missing`: it leads into a file that was read, and `resolve` finds nothing there. */
     private elsewhere;
+    /** The files that a reference leads to for another reader, when `to` is where it leads here. */
+    private otherFiles;
     private docOf;
     /** The same schema, read apart from the others, so that a look at what it leads to does not count as reading that. */
     private apart;

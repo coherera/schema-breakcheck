@@ -7,7 +7,7 @@ import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './db
 import { Git, UserError } from './git.js';
 import { diffSchemas, idsOf } from './json-schema.js';
 import { change, CLASS_ORDER, summarize } from './types.js';
-import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl } from './util.js';
+import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl, topOf } from './util.js';
 const MAX_JSON = 20 * 1024 * 1024;
 export function parseJson(text) {
     try {
@@ -83,6 +83,8 @@ export class Targets {
     rough = new Map();
     /** The same for a relative `$id` of a whole file, as it is written. */
     written = new Map();
+    /** By its address when that starts from the top of the repository: the files that have such an `$id`. */
+    wholes = new Map();
     /** Files with more names than the tool looks at. */
     crowded = [];
     used = new Set();
@@ -131,20 +133,23 @@ export class Targets {
             put(this.hidden, hidden, path);
             put(this.rough, [...ids, ...hidden].map(roughUrl), path);
             put(this.written, top.flatMap((id) => readings(addressOf(id)).map(roughUrl)), path);
+            put(this.wholes, top.map((id) => topOf(readings(addressOf(id))[0])), path);
             if (crowded)
                 this.crowded.push(path);
         }
         return this.ids;
     }
-    claims(uri) {
-        return shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
-    }
+    claims = (uri) => shown(this.index().get(uri) ?? this.hidden.get(uri) ?? []);
     contents(paths) {
         return [...new Set(paths.map((p) => this.read(p) ?? ''))].sort();
     }
     find = (uri) => {
         const paths = this.claims(uri);
         return this.contents(paths).length === 1 ? paths[0] : undefined;
+    };
+    whole = (uri) => {
+        this.index();
+        return shown(this.wholes.get(uri) ?? []);
     };
     copies = (uri) => {
         const paths = this.claims(uri);

@@ -1,0 +1,116 @@
+import { Ajv } from 'ajv';
+import { describe, expect, it } from 'vitest';
+import { Targets } from '../src/check.js';
+import { diffSchemas } from '../src/json-schema.js';
+import { summarize } from '../src/index.js';
+import { fuzzReaders } from './fuzz/readers.mjs';
+import { check, Repo } from './helpers.js';
+
+/* One reference, and several files that it can mean. Which one it is depends on who reads it. */
+type S = Record<string, unknown>;
+type Files = Record<string, S>;
+const p = (t: S): S => ({ properties: { p: t } });
+const [any, str, int] = [{}, { type: 'string' }, { type: 'integer' }];
+const link = ($ref: string, id?: string): S => ({ $schema: 'http://json-schema.org/draft-07/schema#', ...(id ? { $id: id } : {}), properties: { k: { $ref } } });
+
+const verdict = (root: string, old: Files, now: Files): string => {
+  const finder = (f: Files): Targets => new Targets((x) => (f[x] === undefined ? undefined : JSON.stringify(f[x])), () => Object.keys(f));
+  return summarize(diffSchemas(old[root], now[root], { file: root, old: finder(old), now: finder(now) })).class;
+};
+
+describe('several files that differ have the address, and there is a file next to the schema', () => {
+  const cases: [string, S, string, string, string][] = [
+    ['https', link('b.json', 'https://ex.com/s/a.json'), 'https://ex.com/s/b.json', 'https://ex.com/s/%62.json', 's/b.json'],
+    ['res:', link('../b.json', 'res:a'), 'res:b.json', 'res:../b.json', 'b.json'],
+    ['urn:', link('b.json', 'urn:ex:s/a.json'), 'urn:ex:s/b.json', 'urn:ex:s/%62.json', 's/b.json'],
+  ];
+  const files = (root: S, one: string, other: string, next: string, t: S): Files => ({
+    's/a.schema.json': root, 'lib/t7.json': { $id: one, ...p(t) }, 'lib/t9.json': { $id: other, ...p({ maxLength: 3 }) }, [next]: p(any),
+  });
+  it.each(cases)('%s: a change in one of them is unknown on the command line', async (_, root, one, other, next) => {
+    const repo = new Repo();
+    for (const [path, v] of Object.entries(files(root, one, other, next, any))) repo.write(path, v);
+    const base = repo.commit();
+    for (const [path, v] of Object.entries(files(root, one, other, next, int))) repo.write(path, v);
+    repo.commit();
+    const { result, code } = await check(repo.dir, '--base', base);
+    expect([result, code]).toEqual(['unknown', 2]);
+  });
+  it('ajv takes the one in lib', () => {
+    const judge = (t: S): unknown => {
+      const ajv = new Ajv({ strict: false, logger: false });
+      ajv.addSchema({ $id: 'https://ex.com/s/b.json', ...p(t) });
+      ajv.addSchema({ $id: 'https://ex.com/s/%62.json', ...p({ maxLength: 3 }) });
+      return ajv.compile(link('b.json', 'https://ex.com/s/a.json'))({ k: { p: 'x' } });
+    };
+    expect([judge(any), judge(int)]).toEqual([true, false]);
+  });
+  it('the file next to the schema can be one of them', () => {
+    const id = { $id: 'https://ex.com/s/b.json' };
+    const at = (t: S): Files => ({ 's/a.json': link('b.json', 'https://ex.com/s/a.json'), 's/b.json': { ...id, ...p(str) }, 'other/b.json': { ...id, ...p(t) } });
+    expect(verdict('s/a.json', at(any), at(int))).toBe('unknown');
+  });
+  it('what gets narrower in the file next to the schema stays breaking', () => {
+    const [, root, one, other] = cases[0] as [string, S, string, string, string];
+    const at = (t: S): Files => ({ ...files(root, one, other, 's/b.json', any), 's/b.json': p(t) });
+    expect(verdict('s/a.schema.json', at(any), at(int))).toBe('breaking');
+  });
+  it('one file has the address by its path, and another as its $id', () => {
+    const at = (t: S): Files => ({ 'in/a.json': link('b.json', './a.json'), 'in/b.json': p(t), 'b.json': { $id: 'in/b.json', ...p(any) } });
+    expect(verdict('in/a.json', at(any), at(int))).toBe('unknown');
+  });
+  it('files with one text and one address stay one', () => {
+    const id = { $id: 'https://ex.com/s/b.json' };
+    const at = (more: S): Files => ({ 's/a.json': { ...link('b.json', 'https://ex.com/s/a.json'), ...more }, 'v/b.json': { ...id, ...p(str) }, 'w/b.json': { ...id, ...p(str) }, 's/b.json': p(any) });
+    expect(verdict('s/a.json', at({}), at({ title: 'x' }))).toBe('safe');
+  });
+});
+
+describe('a relative $id at the top of a file, which some validators take for the whole name', () => {
+  it('in the start file: the reference can start from the top of the repository, on the command line', async () => {
+    const repo = new Repo();
+    repo.write('in/a.schema.json', link('lib/b.json', 'a.json')).write('lib/b.json', p(any));
+    const base = repo.commit();
+    repo.write('lib/b.json', p(int)).commit();
+    const { result, code } = await check(repo.dir, '--base', base);
+    expect([result, code]).toEqual(['unknown', 2]);
+  });
+  it('in a schema further down, and behind another file', () => {
+    const deep = (t: S): Files => ({ 'in/a.json': { $id: 'a.json', properties: { k: { $id: 'sub/k.json', properties: { v: { $ref: 'b.json' } } } } }, 'sub/b.json': p(t) });
+    expect(verdict('in/a.json', deep(any), deep(int))).toBe('unknown');
+    const behind = (t: S): Files => ({ 'a.json': link('in/c.json'), 'in/c.json': link('lib/b.json', 'c.json'), 'lib/b.json': p(t) });
+    expect(verdict('a.json', behind(any), behind(int))).toBe('unknown');
+  });
+  it('both readings find a file', () => {
+    const at = (near: S, top: S): Files => ({ 'in/a.json': link('b.json', 'a.json'), 'in/b.json': p(near), 'b.json': p(top) });
+    expect(verdict('in/a.json', at(str, any), at(str, int))).toBe('unknown');
+    expect(verdict('in/a.json', at(any, str), at(int, str))).toBe('breaking');
+  });
+  it('in another file, which then has the name of the file next to the schema', () => {
+    const at = (t: S): Files => ({ 'in/a.json': link('b.json'), 'in/b.json': p(str), 'other/t.json': { $id: 'in/b.json', ...p(t) } });
+    expect(verdict('in/a.json', at(any), at(int))).toBe('unknown');
+  });
+  it.each<[string, Files]>([
+    ['folders with versions, each file named by its file name', { 'v1/a.json': link('b.json', 'a.json'), 'v1/b.json': { $id: 'b.json', ...p(str) }, 'v2/a.json': link('b.json', 'a.json'), 'v2/b.json': { $id: 'b.json', ...p(int) } }],
+    ['named by the path from the top', { 'v1/a.json': link('b.json', 'v1/a.json'), 'v1/b.json': { $id: 'v1/b.json', ...p(str) } }],
+    ['named by the path from the top, without a name in the other', { 'v1/a.json': link('b.json', 'v1/a.json'), 'v1/b.json': p(str) }],
+    ['no other file with that name', { 'v1/a.json': link('b.json', 'a.json'), 'v1/b.json': p(str), 'c.json': p(int) }],
+    ['no $id at all', { 'v1/a.json': link('b.json'), 'v1/b.json': p(str), 'b.json': p(int) }],
+  ])('leaves a safe change safe: %s', (_, files) => {
+    expect(verdict('v1/a.json', files, { ...files, 'v1/a.json': { ...(files['v1/a.json'] as S), title: 'x' } })).toBe('safe');
+    expect(verdict('v1/a.json', files, { ...files, 'v1/b.json': { ...(files['v1/b.json'] as S), ...p({ type: 'boolean' }) } })).toBe('breaking');
+  });
+});
+
+describe('random repositories, with ajv as each of the readers', () => {
+  const tool = { diffSchemas, Targets, summarize };
+  it.each([1, 2, 3])('nothing that a reader rejects is safe: seed %i', (seed) => {
+    const got = fuzzReaders(tool, { pairs: 3000, seed, show: 1 });
+    expect(got.hits).toEqual([]);
+    expect(got.broke).toBeGreaterThan(50);
+    expect(got.verdicts.breaking).toBeGreaterThan(200);
+  });
+  it('finds a tool that says nothing', () => {
+    expect(fuzzReaders({ ...tool, diffSchemas: () => [] }, { pairs: 500, seed: 1, show: 0 }).wrong).toBeGreaterThan(40);
+  });
+});

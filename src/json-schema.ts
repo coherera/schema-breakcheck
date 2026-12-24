@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { change, CLASS_ORDER, classFor, type Change, type ChangeClass, type RefResolver } from './types.js';
 import { disjoint, matches } from './pattern.js';
 import { evaluatesKnown, isAnnotation, Prover, type Proof } from './proof.js';
-import { addressOf, canon, decode, deepEqual, fileOf, fileUrl, isObj, isUrl, isVague, own, ptr, readings, roughUrl, show, showList, type Address, type Obj } from './util.js';
+import { addressOf, canon, decode, deepEqual, fileOf, fileUrl, isObj, isUrl, isVague, own, ptr, readings, roughUrl, show, showList, TOP, topOf, type Address, type Obj } from './util.js';
 
 /** Where a schema lives: needed to resolve the `$ref`s inside it, in its own revision. */
 interface Ctx {
@@ -10,6 +10,8 @@ interface Ctx {
   file: string;
   /** Base URI: `repo:///<file>`, or the nearest enclosing `$id`. */
   base: string;
+  /** The base for a reader who takes a relative `$id` at the top of a file for the whole name, when there is one: see wholeName. */
+  whole?: string | undefined;
   /** The base has no single address, so nothing that starts from it has one. */
   vague: boolean;
   /** The schema that `#/...` points into. */
@@ -109,6 +111,10 @@ export interface Finder {
   resolve?: RefResolver | undefined;
   /** The path of the file that has this URL as its `$id`. */
   find?: ((uri: string) => string | undefined) | undefined;
+  /** Every file that has this URL as its `$id`. */
+  claims?: ((uri: string) => string[]) | undefined;
+  /** Every file with a relative `$id` at the top that is this URL for a reader who takes it for the whole name. */
+  whole?: ((uri: string) => string[]) | undefined;
   /** Every file that has this URL as its `$id`, when all of them have the same text. */
   copies?: ((uri: string) => string[]) | undefined;
   /** For a target that is there but cannot be read: something that changes when it changes. */
@@ -215,7 +221,7 @@ class Side {
     if (typeof v !== 'object' || v === null) return `${this.nr}.${nr}`;
     let context = this.numbered.get(ctx);
     if (context === undefined) {
-      const key = JSON.stringify([ctx.file, ctx.base, ctx.vague, this.number(ctx.root), ctx.draft]);
+      const key = JSON.stringify([ctx.file, ctx.base, ctx.whole, ctx.vague, this.number(ctx.root), ctx.draft]);
       context = this.contexts.get(key) ?? this.contexts.size;
       this.contexts.set(key, context);
       this.numbered.set(ctx, context);
@@ -243,9 +249,18 @@ class Side {
     const id = own(v, '$id');
     if (typeof id === 'string' && id !== '' && !id.startsWith('#') && !(isLegacy(next.draft) && typeof own(v, '$ref') === 'string')) {
       const to = this.address(id, ctx);
-      next = { ...next, base: readings(to)[0], vague: isVague(id, to), root: v };
+      next = { ...next, base: readings(to)[0], whole: this.wholeName(id, ctx), vague: isVague(id, to), root: v };
     }
     return { v, ctx: next };
+  }
+
+  /**
+   * The base inside a schema with this `$id`, for a reader who takes a relative `$id` at the top of a file for the whole
+   * name and does not start it from where the file is. Undefined when that is no other base.
+   */
+  private wholeName(id: string, ctx: Ctx): string | undefined {
+    const from = ctx.root === undefined ? (isUrl(id) ? undefined : TOP) : ctx.whole;
+    return from === undefined ? undefined : topOf(readings(addressOf(id, from))[0]);
   }
 
   /** What a reference or an `$id` in this place stands for. */
@@ -448,7 +463,34 @@ class Side {
     if (k !== '$ref' && (!to || (k === '$dynamicRef' ? own(to.v, '$dynamicAnchor') === fragment : own(to.v, '$recursiveAnchor') === true))) {
       for (const d of this.files) for (const x of this.survey(d).dynamic.get(k === '$dynamicRef' ? fragment : '') ?? []) if (!seen.has(this.place(x))) others.add(x);
     }
+    if (path !== '' && !doc.ids.has(readings(this.address(path, n.ctx))[0])) for (const x of this.otherFiles(path, n.ctx, this.resolve(path, n.ctx))) others.add(x);
     return { missing: !to && this.resolve(path, n.ctx) !== undefined, others: [...others] };
+  }
+
+  /** The files that a reference leads to for another reader, when `to` is where it leads here. */
+  private otherFiles(path: string, ctx: Ctx, to: Node | undefined): Node[] {
+    const mine = to && keyOf(to.ctx.file);
+    const files = new Set<string>();
+    // Several files that differ have the address. Which one a validator has under it depends on what it is given.
+    const [uri] = readings(this.address(path, ctx));
+    const claims = this.finder.claims?.(uri) ?? [];
+    if (claims.length > 1 && this.finder.find?.(uri) === undefined) for (const file of claims) files.add(file);
+    // One file has it by its `$id`, and another by its path.
+    const there = fileOf(uri);
+    if (claims.length > 0 && there !== undefined) files.add(there);
+    // The reader who takes a relative $id for the whole name. It knows a file by that, or by its path.
+    if (!isUrl(path)) {
+      const name = topOf(readings(addressOf(path, ctx.whole ?? ctx.base))[0]);
+      const named = this.finder.whole?.(name) ?? [];
+      const file = fileOf(name);
+      // It cannot have two files with one name. When the file next to this one is followed here and has it, as in a folder for each version, that is the one.
+      const next = mine !== undefined && mine === this.relative(path, ctx) ? own(this.docs.get(mine)?.root.v, '$id') : undefined;
+      if (typeof next !== 'string' || TOP + split(next)[0] !== name) for (const f of file === undefined ? named : [...named, file]) files.add(f);
+    }
+    return [...files].flatMap((file) => {
+      const root = keyOf(file) === mine ? undefined : this.load(file, ctx.file)?.root;
+      return !root || (to && this.place(to) === this.place(this.docOf(to).root) && this.alike(this.apart(root), this.apart(to))) ? [] : [root];
+    });
   }
 
   private docOf(n: Node): Doc {

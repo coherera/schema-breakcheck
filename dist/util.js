@@ -107,6 +107,10 @@ export function decode(s) {
 const REPO = 'repo:///';
 export const fileUrl = (path) => REPO + path.split('/').map(encodeURIComponent).join('/');
 export const fileOf = (url) => (url.startsWith(REPO) ? decode(url.slice(REPO.length)) : undefined);
+/** The top of the repository, as a base. */
+export const TOP = REPO;
+/** The same without what climbs out of the repository, as for a reader who knows of nothing above the top. */
+export const topOf = (url) => url.replace(/^(repo:\/\/\/)(?:\.\.(?:\/|$))+/, '$1');
 /** Letters, digits and `-._~` are never encoded, everything that a URL cannot have always is, and the digits are in upper case. */
 function encoded(url) {
     return url
