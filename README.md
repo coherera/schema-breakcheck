@@ -134,7 +134,7 @@ It always writes the result to the job summary. It posts one comment on the pull
 
 Outputs: `result` (`breaking`, `unknown`, `warning`, `safe`, `no-files` or `error`), `breaking`, `warnings` and `unknown` (counts).
 
-When something is breaking, the comment ends with one line that links to a free JSON Schema visualizer and names CoreModels. Both are made by the company that makes this tool. The link carries `utm` tags, so that we can count visits that come from it; nothing else is counted. `coremodels-link: false` turns the line off.
+When something is breaking, the comment ends with one line that links to CoreModels, a product of the company that makes this tool. The link carries `utm` tags, so that we can count visits that come from it; nothing else is counted. `coremodels-link: false` turns the line off.
 
 ## What it does not do
 
