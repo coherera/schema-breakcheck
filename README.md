@@ -57,15 +57,24 @@ Only a contract stated on the model itself counts. One that is inherited from `d
 
 Needs Node 20 or newer, and git.
 
+**It is not on npm yet.** Do not run `npx schema-breakcheck` or install that name from npm: until we publish it, a package with that name is not ours. Use a clone. The built files are in the repository, so there is nothing to build:
+
+```sh
+git clone https://github.com/coherera/schema-breakcheck.git
+cd schema-breakcheck && npm ci --omit=dev --ignore-scripts && npm link
+```
+
+`npm link` puts the `schema-breakcheck` command on your path. Then, in your own repository:
+
 ```sh
 # the working tree against the merge base with origin/HEAD, origin/main or origin/master
-npx schema-breakcheck check
+schema-breakcheck check
 
 # two revisions, and fail on warnings too
-npx schema-breakcheck check --base v1.4.0 --head HEAD --strict
+schema-breakcheck check --base v1.4.0 --head HEAD --strict
 
 # two files, without git
-npx schema-breakcheck diff old.json new.json --format json
+schema-breakcheck diff old.json new.json --format json
 ```
 
 | Exit code | Meaning |
@@ -106,7 +115,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the base commit has to be there
-      - uses: coherera/schema-breakcheck@v0.1.0
+      - uses: coherera/schema-breakcheck@main # no release yet: replace main with a full commit SHA
 ```
 
 The job fails when something is breaking. When nothing is breaking but a change is `unknown`, the job passes with a warning annotation, and the comment says what could not be judged. The command line tool exits with 2 there.
