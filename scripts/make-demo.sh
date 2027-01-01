@@ -60,7 +60,7 @@ git commit -q -a -m topic
   git diff --unified=0 main | grep -v '^index '
   echo '```'
   echo
-  echo '**With it**, the reviewer sees who is affected:'
+  echo '**With it**, the reviewer sees what breaks. Nobody edited the invoice and refund schemas; they take the currency from `common.json` through a `$ref`:'
   echo
   echo '```console'
   echo '$ schema-breakcheck check --base main'
