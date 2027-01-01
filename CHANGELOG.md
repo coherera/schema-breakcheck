@@ -2,6 +2,11 @@
 
 A change to what a rule means, or to its class, is a major version. [MAINTAINERS.md](MAINTAINERS.md) says what the other numbers mean.
 
+## 0.2.0 (not released)
+
+- JSON Schema files written in YAML are checked: `*.schema.yaml`, `*.schema.yml` and YAML files that `--schemas` matches. They get the same rules, classes and exit codes as their JSON twin. 0.1.0 passed over them.
+- New rule JS904: `unknown` for YAML with something that JSON cannot hold, or that YAML readers take in different ways. This holds for a YAML file that a `$ref` leads to as well, so a repository that had an answer there may now get `unknown`.
+
 ## 0.1.0
 
 The first release.

@@ -26,5 +26,7 @@ dist/types.d.ts
 dist/types.js
 dist/util.d.ts
 dist/util.js
+dist/yaml-schema.d.ts
+dist/yaml-schema.js
 docs/RULES.md
 package.json

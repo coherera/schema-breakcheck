@@ -2,7 +2,7 @@
 
 A pull request changes two lines of a schema. Who does it break?
 
-**schema-breakcheck** compares JSON Schema files and dbt model YAML between two git revisions, and calls each change `breaking`, `warning`, `safe` or `unknown`. It runs as a command line tool or as a GitHub Action. There is no account, no key and no telemetry.
+**schema-breakcheck** compares JSON Schema files (JSON or YAML) and dbt model YAML between two git revisions, and calls each change `breaking`, `warning`, `safe` or `unknown`. It runs as a command line tool or as a GitHub Action. There is no account, no key and no telemetry.
 
 It calls a change `safe` only when it has a proof. When it cannot decide, it says `unknown` and does not guess.
 
@@ -57,7 +57,7 @@ That compares your working tree with the merge base of `origin/HEAD`, `origin/ma
 
 ```sh
 npx schema-breakcheck check --base v1.4.0 --head HEAD --strict   # fail on warnings too
-npx schema-breakcheck diff old.json new.json --format json
+npx schema-breakcheck diff old.json new.json --format json     # .yaml files too
 ```
 
 | Exit code | Meaning |
@@ -105,6 +105,8 @@ Only a contract stated on the model itself counts. One that is inherited from `d
 
 ## What it does not do
 
+- A YAML schema file with another name is checked only when `--schemas` matches it, or where a `$ref` leads to it. A `$schema` inside it does not change that.
+- It does not judge what YAML readers take in different ways, such as `yes`, `no`, a date without quotes, a key that is not text or a merge key `<<`. There it says `unknown`. See [docs/RULES.md](docs/RULES.md#schema-files-written-in-yaml).
 - It does not compare data, and it does not connect to a warehouse.
 - It does not read Avro, SQL or OpenAPI.
 - It does not work out what a dbt model inherits from `dbt_project.yml`.
@@ -123,13 +125,13 @@ Only a contract stated on the model itself counts. One that is inherited from `d
 
 `check` reads both revisions from git, and takes the new one from your working tree unless you name a commit. `diff` reads two files from disk. Files it looks at, under the current folder:
 
-- `*.schema.json`, and any `.json` file whose top-level `$schema` names json-schema.org
+- `*.schema.json`, `*.schema.yaml` and `*.schema.yml`, and any `.json` file whose top-level `$schema` names json-schema.org
 - `.yml` and `.yaml` files with a top-level `models:`, in or below a folder that has a `dbt_project.yml`
 - the `dbt_project.yml` that applies to them
 - any file in the repository that a `$ref` in those schemas leads to, wherever it is
 - otherwise nothing inside `node_modules`, `target`, `dbt_packages` or `dist`
 
-`--schemas '<glob>'` and `--dbt '<glob>'` replace the first and second line. Both can be repeated. Run `schema-breakcheck --help` for the rest.
+`--schemas '<glob>'` and `--dbt '<glob>'` replace the first and second line. Both can be repeated. A YAML file that `--schemas` matches is read as a schema. A file with a top-level `models:` in a dbt project stays a dbt file. Run `schema-breakcheck --help` for the rest.
 
 ## The Action in detail
 

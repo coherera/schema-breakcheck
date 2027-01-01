@@ -23,11 +23,15 @@ type Parsed = {
     ok: true;
     value: unknown;
     bigNumbers: string[];
+    odd: string[];
+    short?: Map<string, boolean>;
 } | {
     ok: false;
     reason: string;
 };
 export declare function parseJson(text: string): Parsed;
+/** A schema file, by its name: YAML, or else JSON. */
+export declare function parseSchema(text: string, path: string): Parsed;
 /**
  * Can some key in this JSON or YAML be `$id` or `id`? It only saves the time to parse a file, and the parser decides. A key
  * has its letters in the text next to each other and as a word of their own, wherever that is, or there is a backslash.
@@ -70,8 +74,11 @@ export declare class Targets implements Finder {
     maybe: (ref: string, uri: string, path: string | undefined) => string[];
     stamp: (uri: string, path: string | undefined) => string;
     content: () => string;
-    /** Numbers JavaScript would round, in the files read since the last call. */
-    takeBigNumbers(): string[];
+    /** Numbers JavaScript would round, and what is odd, in the files read since the last call. */
+    take(): {
+        bigNumbers: string[];
+        odd: string[];
+    };
 }
 export declare function runCheck(opts: CheckOptions): Report;
 /** Two files on disk, outside git. */

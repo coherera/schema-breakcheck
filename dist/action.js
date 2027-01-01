@@ -64,11 +64,11 @@ var require_identity = __commonJS({
     var SCALAR = /* @__PURE__ */ Symbol.for("yaml.scalar");
     var SEQ = /* @__PURE__ */ Symbol.for("yaml.seq");
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
-    var isAlias = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS;
+    var isAlias2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS;
     var isDocument = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC;
-    var isMap = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP;
+    var isMap2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP;
     var isPair = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR;
-    var isScalar = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR;
+    var isScalar2 = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR;
     var isSeq = (node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ;
     function isCollection(node) {
       if (node && typeof node === "object")
@@ -90,7 +90,7 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    var hasAnchor = (node) => (isScalar(node) || isCollection(node)) && !!node.anchor;
+    var hasAnchor = (node) => (isScalar2(node) || isCollection(node)) && !!node.anchor;
     exports.ALIAS = ALIAS;
     exports.DOC = DOC;
     exports.MAP = MAP;
@@ -99,13 +99,13 @@ var require_identity = __commonJS({
     exports.SCALAR = SCALAR;
     exports.SEQ = SEQ;
     exports.hasAnchor = hasAnchor;
-    exports.isAlias = isAlias;
+    exports.isAlias = isAlias2;
     exports.isCollection = isCollection;
     exports.isDocument = isDocument;
-    exports.isMap = isMap;
+    exports.isMap = isMap2;
     exports.isNode = isNode;
     exports.isPair = isPair;
-    exports.isScalar = isScalar;
+    exports.isScalar = isScalar2;
     exports.isSeq = isSeq;
   }
 });
@@ -118,7 +118,7 @@ var require_visit = __commonJS({
     var BREAK = /* @__PURE__ */ Symbol("break visit");
     var SKIP = /* @__PURE__ */ Symbol("skip children");
     var REMOVE = /* @__PURE__ */ Symbol("remove node");
-    function visit2(node, visitor) {
+    function visit3(node, visitor) {
       const visitor_ = initVisitor(visitor);
       if (identity.isDocument(node)) {
         const cd = visit_(null, node.contents, visitor_, Object.freeze([node]));
@@ -127,9 +127,9 @@ var require_visit = __commonJS({
       } else
         visit_(null, node, visitor_, Object.freeze([]));
     }
-    visit2.BREAK = BREAK;
-    visit2.SKIP = SKIP;
-    visit2.REMOVE = REMOVE;
+    visit3.BREAK = BREAK;
+    visit3.SKIP = SKIP;
+    visit3.REMOVE = REMOVE;
     function visit_(key, node, visitor, path) {
       const ctrl = callVisitor(key, node, visitor, path);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
@@ -263,7 +263,7 @@ var require_visit = __commonJS({
         throw new Error(`Cannot replace node with ${pt} parent`);
       }
     }
-    exports.visit = visit2;
+    exports.visit = visit3;
     exports.visitAsync = visitAsync;
   }
 });
@@ -273,7 +273,7 @@ var require_directives = __commonJS({
   "node_modules/yaml/dist/doc/directives.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var visit2 = require_visit();
+    var visit3 = require_visit();
     var escapeChars = {
       "!": "%21",
       ",": "%2C",
@@ -417,7 +417,7 @@ var require_directives = __commonJS({
         let tagNames;
         if (doc && tagEntries.length > 0 && identity.isNode(doc.contents)) {
           const tags = {};
-          visit2.visit(doc.contents, (_key, node) => {
+          visit3.visit(doc.contents, (_key, node) => {
             if (identity.isNode(node) && node.tag)
               tags[node.tag] = true;
           });
@@ -444,7 +444,7 @@ var require_anchors = __commonJS({
   "node_modules/yaml/dist/doc/anchors.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var visit2 = require_visit();
+    var visit3 = require_visit();
     function anchorIsValid(anchor) {
       if (/[\x00-\x19\s,[\]{}]/.test(anchor)) {
         const sa = JSON.stringify(anchor);
@@ -455,7 +455,7 @@ var require_anchors = __commonJS({
     }
     function anchorNames(root) {
       const anchors = /* @__PURE__ */ new Set();
-      visit2.visit(root, {
+      visit3.visit(root, {
         Value(_key, node) {
           if (node.anchor)
             anchors.add(node.anchor);
@@ -635,7 +635,7 @@ var require_Alias = __commonJS({
   "node_modules/yaml/dist/nodes/Alias.js"(exports) {
     "use strict";
     var anchors = require_anchors();
-    var visit2 = require_visit();
+    var visit3 = require_visit();
     var identity = require_identity();
     var Node = require_Node();
     var toJS = require_toJS();
@@ -661,7 +661,7 @@ var require_Alias = __commonJS({
           nodes = ctx.aliasResolveCache;
         } else {
           nodes = [];
-          visit2.visit(doc, {
+          visit3.visit(doc, {
             Node: (_key, node) => {
               if (identity.isAlias(node) || identity.hasAnchor(node))
                 nodes.push(node);
@@ -4214,9 +4214,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = (token) => token && (token.type === "block-map" || token.type === "block-seq");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap = fc.start.source === "{";
-      const fcName = isMap ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap2 = fc.start.source === "{";
+      const fcName = isMap2 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap2 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4252,7 +4252,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap2 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4292,7 +4292,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap && !sep2 && !props.found) {
+        if (!isMap2 && !sep2 && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep2, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4315,7 +4315,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap && !props.found && ctx.options.strict) {
+            if (!isMap2 && !props.found && ctx.options.strict) {
               if (sep2)
                 for (const st of sep2) {
                   if (st === valueProps.found)
@@ -4347,7 +4347,7 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap) {
+          if (isMap2) {
             const map = coll;
             if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
@@ -4363,7 +4363,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap ? "}" : "]";
+      const expectedEnd = isMap2 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -5583,15 +5583,15 @@ var require_cst_visit = __commonJS({
     var BREAK = /* @__PURE__ */ Symbol("break visit");
     var SKIP = /* @__PURE__ */ Symbol("skip children");
     var REMOVE = /* @__PURE__ */ Symbol("remove item");
-    function visit2(cst, visitor) {
+    function visit3(cst, visitor) {
       if ("type" in cst && cst.type === "document")
         cst = { start: cst.start, value: cst.value };
       _visit(Object.freeze([]), cst, visitor);
     }
-    visit2.BREAK = BREAK;
-    visit2.SKIP = SKIP;
-    visit2.REMOVE = REMOVE;
-    visit2.itemAtPath = (cst, path) => {
+    visit3.BREAK = BREAK;
+    visit3.SKIP = SKIP;
+    visit3.REMOVE = REMOVE;
+    visit3.itemAtPath = (cst, path) => {
       let item = cst;
       for (const [field, index] of path) {
         const tok = item?.[field];
@@ -5602,8 +5602,8 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit2.parentCollection = (cst, path) => {
-      const parent = visit2.itemAtPath(cst, path.slice(0, -1));
+    visit3.parentCollection = (cst, path) => {
+      const parent = visit3.itemAtPath(cst, path.slice(0, -1));
       const field = path[path.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
@@ -5634,7 +5634,7 @@ var require_cst_visit = __commonJS({
       }
       return typeof ctrl === "function" ? ctrl(item, path) : ctrl;
     }
-    exports.visit = visit2;
+    exports.visit = visit3;
   }
 });
 
@@ -5650,7 +5650,7 @@ var require_cst = __commonJS({
     var FLOW_END = "";
     var SCALAR = "";
     var isCollection = (token) => !!token && "items" in token;
-    var isScalar = (token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar");
+    var isScalar2 = (token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar");
     function prettyToken(token) {
       switch (token) {
         case BOM:
@@ -5734,7 +5734,7 @@ var require_cst = __commonJS({
     exports.FLOW_END = FLOW_END;
     exports.SCALAR = SCALAR;
     exports.isCollection = isCollection;
-    exports.isScalar = isScalar;
+    exports.isScalar = isScalar2;
     exports.prettyToken = prettyToken;
     exports.tokenType = tokenType;
   }
@@ -7350,7 +7350,7 @@ var require_dist = __commonJS({
     var lineCounter = require_line_counter();
     var parser = require_parser();
     var publicApi = require_public_api();
-    var visit2 = require_visit();
+    var visit3 = require_visit();
     exports.Composer = composer.Composer;
     exports.Document = Document.Document;
     exports.Schema = Schema.Schema;
@@ -7378,8 +7378,8 @@ var require_dist = __commonJS({
     exports.parseAllDocuments = publicApi.parseAllDocuments;
     exports.parseDocument = publicApi.parseDocument;
     exports.stringify = publicApi.stringify;
-    exports.visit = visit2.visit;
-    exports.visitAsync = visit2.visitAsync;
+    exports.visit = visit3.visit;
+    exports.visitAsync = visit3.visitAsync;
   }
 });
 
@@ -7389,7 +7389,7 @@ import { resolve as resolve3 } from "node:path";
 
 // src/check.ts
 import { createHash } from "node:crypto";
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml3 = __toESM(require_dist(), 1);
 import { isAbsolute, posix as posix4, resolve as resolve2, sep } from "node:path";
 
 // src/links.ts
@@ -7828,8 +7828,74 @@ var Links = class {
   }
 };
 
-// src/dbt.ts
+// src/yaml-schema.ts
 var import_yaml = __toESM(require_dist(), 1);
+var BREAKS_1_1 = /[\u0085\u2028\u2029]/;
+var CORE_TAGS = new Set(["str", "int", "float", "bool", "null", "map", "seq"].map((t) => `tag:yaml.org,2002:${t}`));
+var PLAIN_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+(?:[eE][+-]\d+)?)?$/;
+var PLAIN_WORD = /^(?:|~|null|Null|NULL|true|True|TRUE|false|False|FALSE)$/;
+var OTHER_IN_1_1 = [
+  /^(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|y|Y|n|N)$/,
+  // Numbers with `_`, in base 2, or in base 60.
+  /^[-+]?(?:0b[01_]+|0x[\da-fA-F_]+|\d[\d_]*(?:\.[\d_]*)?)$/,
+  /^[-+]?\d[\d_]*(?::[0-5]?\d)+(?:\.[\d_]*)?$/,
+  /^[-+]?\.\d[\d_]*(?:[eE][-+]\d+)?$/,
+  /^\d{4}-\d\d?-\d\d?(?:$|[Tt\s])/,
+  /^=$/
+];
+var SHORT = /^[yYnN]$/;
+function differs(node, key) {
+  if (node.type !== "PLAIN") return false;
+  const source = node.source ?? "";
+  if (typeof node.value !== "string") return !PLAIN_WORD.test(source) && !PLAIN_NUMBER.test(source);
+  return !(key && SHORT.test(source)) && OTHER_IN_1_1.some((p) => p.test(source));
+}
+function parseSchemaYaml(text) {
+  try {
+    const doc = (0, import_yaml.parseDocument)(text, { merge: true, prettyErrors: false });
+    if (doc.errors.length > 0) return { ok: false, reason: "not valid YAML, or more than one document" };
+    if (doc.contents === null) return { ok: false, reason: "the file is empty" };
+    const odd = [];
+    const short = /* @__PURE__ */ new Map();
+    const at = (path) => path.flatMap((p) => p && typeof p === "object" && "key" in p ? [String(p.key)] : []);
+    const note = (what, path) => {
+      const where = at(path);
+      odd.push(JSON.stringify([...where, what]));
+    };
+    if (doc.warnings.length > 0) odd.push("a warning of the parser");
+    if (doc.directives?.yaml.explicit) odd.push("a %YAML directive");
+    if (BREAKS_1_1.test(text)) odd.push("a line break of YAML 1.1");
+    (0, import_yaml.visit)(doc, {
+      Node: (_, node, path) => {
+        if (!(0, import_yaml.isAlias)(node) && node.tag !== void 0 && !CORE_TAGS.has(node.tag)) note(`tag ${node.tag}`, path);
+      },
+      Pair: (_, pair, path) => {
+        const key = (0, import_yaml.isAlias)(pair.key) ? pair.key.resolve(doc) : pair.key;
+        const name = (0, import_yaml.isScalar)(key) ? key.value : key;
+        if ((0, import_yaml.isScalar)(key) && key.type === "PLAIN" && key.source === "<<") note("merge key", [...path, pair]);
+        else if (typeof name !== "string") note(`key that is not text: ${(0, import_yaml.isScalar)(key) ? String(key.source) : (0, import_yaml.isMap)(key) ? "a map" : "a list"}`, path);
+      },
+      Scalar: (position, node, path) => {
+        const key = position === "key";
+        if (key && SHORT.test(String(node.value))) short.set(JSON.stringify([...at(path), node.value]), node.type === "PLAIN");
+        if (differs(node, key)) note(`${key ? "key " : ""}written ${String(node.source)}`, path);
+      }
+    });
+    return { ok: true, value: doc.toJS({ maxAliasCount: 100 }), odd: odd.sort(), short, doc };
+  } catch {
+    return { ok: false, reason: "not valid YAML, or it has too many aliases" };
+  }
+}
+function asJson(value) {
+  try {
+    return { ok: true, value: JSON.parse(JSON.stringify(value)) };
+  } catch {
+    return { ok: false, reason: "an alias refers to itself, or the file is too large" };
+  }
+}
+
+// src/dbt.ts
+var import_yaml2 = __toESM(require_dist(), 1);
 import { posix as posix2 } from "node:path";
 
 // src/types.ts
@@ -7858,6 +7924,7 @@ var RULES = {
   JS901: "unknown",
   JS902: "unknown",
   JS903: "unknown",
+  JS904: "unknown",
   DBT001: "breaking",
   DBT002: "warning",
   DBT003: "breaking",
@@ -7899,7 +7966,7 @@ function summarize(changes) {
 // src/dbt.ts
 function parseYaml(text) {
   try {
-    const doc = (0, import_yaml.parseDocument)(text, { merge: true, uniqueKeys: false, intAsBigInt: true, prettyErrors: false });
+    const doc = (0, import_yaml2.parseDocument)(text, { merge: true, uniqueKeys: false, intAsBigInt: true, prettyErrors: false });
     const err = doc.errors[0];
     if (err) return { ok: false, reason: err.message };
     return { ok: true, value: doc.toJS({ maxAliasCount: 100 }) };
@@ -9162,7 +9229,7 @@ var Side = class _Side {
     const seen = /* @__PURE__ */ new Set();
     const refs = [];
     const stack = [this.rootDoc.root];
-    const visit2 = () => {
+    const visit3 = () => {
       while (stack.length > 0) {
         const n = stack.pop();
         if (!isObj(n.v) || seen.has(this.place(n))) continue;
@@ -9179,7 +9246,7 @@ var Side = class _Side {
         for (const k of Object.keys(n.v).sort()) if (isOpaque(k)) stack.push(...refsIn({ v: n.v[k], ctx: n.ctx }));
       }
     };
-    visit2();
+    visit3();
     for (let size = -1; size !== seen.size + this.files.length; ) {
       size = seen.size + this.files.length;
       for (const { k, ref, n } of refs) {
@@ -9193,7 +9260,7 @@ var Side = class _Side {
         this.doubt ??= `${k} ${show(ref)} in ${this.fileName(n.ctx)} ${missing ? "leads into a file that the tool read, to a place that it cannot find there" : "can lead to a place that the tool does not follow"}, so it cannot say that this is safe.`;
         stack.push(...others);
       }
-      visit2();
+      visit3();
     }
     const legacy = isLegacy(this.rootDoc.root.ctx.draft);
     const undated = this.files.find((d) => d !== this.rootDoc && !d.dated);
@@ -10136,7 +10203,7 @@ var MAX_JSON = 20 * 1024 * 1024;
 function parseJson(text) {
   try {
     const value = JSON.parse(text.replace(/^\ufeff/, ""));
-    return { ok: true, value, bigNumbers: inexactNumbers(text) };
+    return { ok: true, value, bigNumbers: inexactNumbers(text), odd: [] };
   } catch {
     return { ok: false, reason: text.trim() === "" ? "the file is empty" : "not valid JSON" };
   }
@@ -10152,7 +10219,7 @@ function inexactNumbers(text) {
 }
 function inexactScalars(doc) {
   const out = [];
-  (0, import_yaml2.visit)(doc, {
+  (0, import_yaml3.visit)(doc, {
     Scalar: (_, { value, source }) => {
       if (typeof value !== "number") return;
       const text = source ?? String(value);
@@ -10164,12 +10231,22 @@ function inexactScalars(doc) {
 function parseTarget(text, path) {
   const json = parseJson(text);
   if (json.ok || !isYaml(path)) return json;
+  const y = parseSchemaYaml(text);
+  return y.ok ? { ok: true, value: y.value, bigNumbers: inexactScalars(y.doc), odd: y.odd } : y;
+}
+function parseSchema(text, path) {
+  if (!isYaml(path)) return parseJson(text);
+  const y = parseSchemaYaml(text);
+  if (!y.ok) return y;
+  const json = asJson(y.value);
+  return json.ok ? { ok: true, value: json.value, bigNumbers: inexactScalars(y.doc), odd: y.odd, short: y.short } : json;
+}
+var oddness = (p) => p.ok && p.odd.length > 0 ? [JSON.stringify([p.odd, cycleSafe(p.value)])] : [];
+function cycleSafe(value) {
   try {
-    const doc = (0, import_yaml2.parseDocument)(text, { merge: true, prettyErrors: false });
-    if (doc.errors.length > 0) return { ok: false, reason: "not valid YAML" };
-    return { ok: true, value: doc.toJS({ maxAliasCount: 100 }), bigNumbers: inexactScalars(doc) };
+    return canon(value);
   } catch {
-    return { ok: false, reason: "not valid YAML" };
+    return "goes round in a circle";
   }
 }
 var mayHaveId = (text) => /\bid\b|\\/.test(text);
@@ -10280,14 +10357,11 @@ var Targets = class {
     }
     return this.all;
   };
-  /** Numbers JavaScript would round, in the files read since the last call. */
-  takeBigNumbers() {
-    const out = [...this.used].flatMap((path) => {
-      const p = this.get(path);
-      return p?.ok ? p.bigNumbers : [];
-    });
+  /** Numbers JavaScript would round, and what is odd, in the files read since the last call. */
+  take() {
+    const read2 = [...this.used].map((path) => this.get(path));
     this.used.clear();
-    return out;
+    return { bigNumbers: read2.flatMap((p) => p.ok ? p.bigNumbers : []), odd: read2.flatMap(oddness) };
   }
 };
 function finish(changes, found, skipped, notes) {
@@ -10296,20 +10370,37 @@ function finish(changes, found, skipped, notes) {
   const s = summarize(sorted);
   return { result: found === 0 && sorted.length === 0 ? "no-files" : s.class, ...s, changes: sorted, checked: found - skipped.length, found, skipped, notes };
 }
+var ODD = "This file, or one that its $ref leads to, is YAML with something that JSON cannot hold or that YAML readers take in different ways, such as a date without quotes, yes or no, a key that is not text, a tag or a merge key. The tool cannot judge what the change means to every reader.";
 function compareSchema(oldText, newText, opts) {
-  const o = parseJson(oldText);
   if (newText === void 0) return { changes: diffSchemas({}, void 0, opts) };
-  const n = parseJson(newText);
+  const o = parseSchema(oldText, opts.oldFile);
+  const n = parseSchema(newText, opts.file);
   if (!o.ok || !n.ok) {
     const reason = !n.ok ? `could not be parsed: ${n.reason}` : `the old revision could not be parsed: ${o.ok ? "" : o.reason}`;
-    if (oldText === newText) return { changes: [], skipped: isYaml(opts.label) ? "it is not JSON. The tool reads YAML only where a $ref leads to it, so a change in what this file refers to is not seen" : `${reason} (the same in both revisions)` };
+    if (oldText === newText) return { changes: [], skipped: `${reason} (the same in both revisions)` };
     return { changes: [change("JS902", opts.label, "", `${n.ok ? reason.replace(/^t/, "T") : `This file ${reason}`}.`)], skipped: reason };
   }
   const changes = diffSchemas(o.value, n.value, opts);
-  const big = (p, t) => [...p, ...t.takeBigNumbers()].sort().join(" ");
-  if (big(o.bigNumbers, opts.old) !== big(n.bigNumbers, opts.now)) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));
+  const [before, after] = [opts.old.take(), opts.now.take()];
+  const sorted = (a, b) => JSON.stringify([...a, ...b].sort());
+  if (sorted(o.bigNumbers, before.bigNumbers) !== sorted(n.bigNumbers, after.bigNumbers)) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));
+  const [was, is] = [sorted(oddness(o), before.odd), sorted(oddness(n), after.odd)];
+  const requoted = [...n.short ?? []].some(([key, plain2]) => (o.short?.get(key) ?? plain2) !== plain2);
+  if (requoted || (was !== "[]" || is !== "[]") && (was !== is || changes.length > 0)) {
+    return { changes: [...changes.filter((c) => c.class !== "safe"), change("JS904", opts.label, "", ODD)] };
+  }
   return { changes };
 }
+var DBT_KEYS = /* @__PURE__ */ new Set(["version", "sources", "seeds", "snapshots", "macros", "exposures", "metrics", "semantic_models", "analyses", "groups", "saved_queries", "unit_tests"]);
+function topKeys(text) {
+  const y = parseSchemaYaml(text);
+  return y.ok && isObj(y.value) ? Object.keys(y.value) : [];
+}
+function maySaySomething(text) {
+  const y = parseSchemaYaml(text);
+  return !(y.ok && isObj(y.value) && Object.keys(y.value).every((k) => k === "models" || DBT_KEYS.has(k)));
+}
+var onlyDbtKeys = (keys) => keys.some((k) => k !== "version") && keys.every((k) => DBT_KEYS.has(k));
 function saysSchema(text) {
   const parsed = parseJson(text);
   if (parsed.ok) return /json-schema\.org/i.test(String(own(parsed.value, "$schema") ?? ""));
@@ -10325,6 +10416,7 @@ function runCheck(opts) {
 }
 var MAX_BARE = 2e3;
 var MAX_BARE_SIZE = 2 ** 20;
+var SCHEMA_NAME = /\.schema\.(json|ya?ml)$/;
 var NO_WAY = "it is a symbolic link that does not lead to a file in the repository";
 var STRAYED = "This file is a symbolic link that changed and that cannot be followed inside the repository, so it cannot be compared.";
 function checkRepo(git, opts) {
@@ -10363,8 +10455,8 @@ function checkRepo(git, opts) {
   for (const now of newTree.values()) if (!oldTree.has(now.path) && !arrivals.has(now.path)) pairs.push({ now });
   const isLink = (e) => e?.mode === "120000";
   const isFile = (e) => e.mode.startsWith("100");
-  const namedSchema = (p) => schemaGlobs.length > 0 ? matches2(schemaGlobs, p) : inScope(p) && p.endsWith(".schema.json");
-  const maybeSchema = (e) => e.mode !== "160000" && !inSkippedDir(e.path) && (namedSchema(e.path) || schemaGlobs.length === 0 && inScope(e.path) && e.path.endsWith(".json"));
+  const namedSchema = (p) => schemaGlobs.length > 0 ? matches2(schemaGlobs, p) : inScope(p) && SCHEMA_NAME.test(p);
+  const maybeSchema = (e) => e.mode !== "160000" && !inSkippedDir(e.path) && !isProjectFile(e.path) && (namedSchema(e.path) || schemaGlobs.length === 0 && inScope(e.path) && e.path.endsWith(".json"));
   const sizes = git.sizes([...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && maybeSchema(e)));
   const tooBig = (e) => maybeSchema(e) && !namedSchema(e.path) && (sizes.get(e.oid) ?? 0) > MAX_JSON;
   const maybeDbt = (e) => !inSkippedDir(e.path) && !isProjectFile(e.path) && (dbtGlobs.length > 0 ? matches2(dbtGlobs, e.path) : inScope(e.path) && isYaml(e.path));
@@ -10377,6 +10469,16 @@ function checkRepo(git, opts) {
   const skipped = [];
   const notes = [];
   let found = 0;
+  const projects = /* @__PURE__ */ new Set();
+  for (const e of [...oldTree.values(), ...newTree.values()]) if (isProjectFile(e.path) && !inSkippedDir(e.path)) projects.add(posix4.dirname(e.path));
+  const inProject = (p) => {
+    for (let d = posix4.dirname(p); ; d = posix4.dirname(d)) {
+      if (projects.has(d)) return true;
+      if (d === "." || d === "/") return false;
+    }
+  };
+  const maybeModels = (e) => !!e && maybeDbt(e) && (dbtGlobs.length > 0 || inProject(e.path));
+  const isDbt = (e) => maybeModels(e) && describesModels(text(e));
   const targets = (tree, links) => {
     return new Targets(
       (path) => text(links.file(path)),
@@ -10412,8 +10514,19 @@ function checkRepo(git, opts) {
     const [a, b] = [oldLinks.walk(e.via.link), newLinks.walk(e.via.link)];
     return !!a && !!b && "path" in a && "path" in b && a.path === b.path;
   };
+  const isOtherDbt = (e) => !!e && isFile(e) && isYaml(e.path) && inProject(e.path) && onlyDbtKeys(topKeys(content(e)));
   for (const { old, now } of pairs) {
     const label = (now ?? old)?.path;
+    if (isDbt(old) || isDbt(now)) {
+      const schema = [old, now].find((e) => e && !isDbt(e) && isSchema(e) && isFile(e) && maySaySomething(content(e)));
+      if (schema && old && now) changes.push(change("JS904", label, "", "This file is a JSON Schema in one revision and a dbt file in the other, so it cannot be compared."));
+      continue;
+    }
+    if ([old, now].some((e) => e && maybeSchema(e)) && [old, now].every((e) => !e || isOtherDbt(e))) {
+      found++;
+      skipped.push({ file: label, reason: "it is a dbt property file without models:, which the tool does not read" });
+      continue;
+    }
     if ([old, now].every((e) => !e || seenElsewhere(e)) && (!old || !now || old.real === now.real)) continue;
     if (!isSchema(old) && !isSchema(now)) {
       if ([old, now].some((e) => e && maybeSchema(e)) && strayed(old, now)) {
@@ -10437,7 +10550,7 @@ function checkRepo(git, opts) {
     }
     if (old && now && old.path !== now.path) changes.push(change("JS021", label, "", `The schema file moved here from ${old.path}. Anyone who reads it by its path has to follow.`));
     if (!old) {
-      const parsed = parseJson(text(now) ?? "");
+      const parsed = parseSchema(text(now) ?? "", now?.path);
       if (!parsed.ok) {
         skipped.push({ file: label, reason: `could not be parsed: ${parsed.reason}` });
         changes.push(change("JS902", label, "", `This file could not be parsed: ${parsed.reason}.`));
@@ -10453,16 +10566,6 @@ function checkRepo(git, opts) {
     }
     if (r.skipped) skipped.push({ file: label, reason: r.skipped });
   }
-  const projects = /* @__PURE__ */ new Set();
-  for (const e of [...oldTree.values(), ...newTree.values()]) if (isProjectFile(e.path) && !inSkippedDir(e.path)) projects.add(posix4.dirname(e.path));
-  const inProject = (p) => {
-    for (let d = posix4.dirname(p); ; d = posix4.dirname(d)) {
-      if (projects.has(d)) return true;
-      if (d === "." || d === "/") return false;
-    }
-  };
-  const maybeModels = (e) => !!e && maybeDbt(e) && (dbtGlobs.length > 0 || inProject(e.path));
-  const isDbt = (e) => maybeModels(e) && describesModels(text(e));
   const governs = (p) => inScope(p) || git.prefix.startsWith(posix4.dirname(p) === "." ? "" : `${posix4.dirname(p)}/`);
   const oldFiles = [];
   const newFiles = [];
@@ -10514,8 +10617,8 @@ function checkRepo(git, opts) {
     if ([old, now].some((e) => e && !parseYaml(text(e) ?? "").ok)) skipped.push({ file: label, reason: "could not be parsed as YAML" });
   }
   changes.push(...diffDbt(Object.fromEntries(oldFiles), Object.fromEntries(newFiles)).filter((c) => !isProjectFile(c.file) || governs(c.file)));
-  const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && p.endsWith(".schema.json")).length;
-  if (ignored > 0) notes.push(`Not looked at: ${ignored} *.schema.json file(s) inside node_modules, target, dbt_packages or dist.`);
+  const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && SCHEMA_NAME.test(p)).length;
+  if (ignored > 0) notes.push(`Not looked at: ${ignored} schema file(s) (*.schema.json, *.schema.yaml, *.schema.yml) inside node_modules, target, dbt_packages or dist.`);
   if (described > 0 && described === found) notes.push("No JSON Schema or dbt model files were found, only dbt_project.yml.");
   if (git.treeId(mergeBase) === git.treeId(headTree)) notes.push("The base and the head have the same content, so there was nothing to compare.");
   return finish(changes, found, skipped, notes);
