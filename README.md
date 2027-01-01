@@ -107,7 +107,7 @@ Only a contract stated on the model itself counts. One that is inherited from `d
 
 ## Content models
 
-`check` also compares the content models of three systems: Strapi 4 and 5 (`schema.json` and `src/components`), WordPress Advanced Custom Fields (`acf-json`) and Drupal configuration exports (content types, vocabularies, fields). They are found by their place and content; there is nothing to set up. A removed or renamed field, another type or a new required field is `breaking`; a setting the tool cannot judge is `unknown`. [docs/RULES.md](docs/RULES.md#content-models) has every rule.
+`check` also compares the content models of three systems: Strapi 4 and 5 (`schema.json` and `src/components`), WordPress Advanced Custom Fields (`acf-json`) and Drupal configuration exports (content types, vocabularies, fields). They are found by their place and content; there is nothing to set up. A removed or renamed field or a new required field is `breaking`, and so is another type, unless the new one takes all that the old one took; a setting the tool cannot judge is `unknown`. Expect `unknown` often, above all with ACF clone fields, plugins and a type that the tool does not know. [docs/RULES.md](docs/RULES.md#content-models) has every rule.
 
 It sees only what is in these files. It does not read content types, fields or field groups made in code (Strapi plugins, ACF in PHP, Drupal modules), ACF post types and taxonomies, other Drupal configuration such as views, displays, translations and overrides of base fields, Strapi 3, or ACF JSON kept in a folder with another name.
 

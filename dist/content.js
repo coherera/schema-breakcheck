@@ -42,6 +42,9 @@ function readFile(path, text) {
         parsed.set(key, parseFile(path, text));
     return parsed.get(key);
 }
+/** Real models stay below 30. Everything here walks down step by step, and has to come back. */
+const MAX_DEPTH = 200;
+const deeper = (v, than) => typeof v === 'object' && v !== null && (than === 0 || Object.values(v).some((x) => deeper(x, than - 1)));
 function parseFile(path, text) {
     const system = contentPlace(path);
     if (!system)
@@ -65,9 +68,11 @@ function parseFile(path, text) {
             return { broken: text.trim() === '' ? 'the file is empty' : 'it is not valid JSON', sure };
         }
     }
-    // A JSON Schema is never a content model.
-    if (isObj(v) && v.$schema !== undefined)
+    // A JSON Schema is never a content model. Another `$schema` only helps an editor.
+    if (isObj(v) && /json-schema\.org/i.test(String(own(v, '$schema') ?? '')))
         return undefined;
+    if (deeper(v, MAX_DEPTH))
+        return { broken: 'it is nested too deeply', sure };
     try {
         if (system === 'strapi') {
             if (isObj(v) && isObj(v.attributes) && (sure || isObj(v.info) || v.collectionName !== undefined))
@@ -117,9 +122,11 @@ function limit(f, key, dir, raw, none = []) {
     const n = dir === 'pattern' ? (typeof raw === 'string' && raw !== '' ? raw : num(raw)) : num(raw);
     f.limits[key] = { dir, value: typeof n === 'number' && none.includes(n) ? undefined : n };
 }
+/** Without a prototype, so that a key `__proto__` is a key like any other. */
+const bare = () => Object.create(null);
 /** The keys of `v` but for some, and those of some objects inside it as `outer.inner`. */
 function flat(v, drop, open, at = '') {
-    const out = {};
+    const out = bare();
     for (const [k, x] of Object.entries(v)) {
         if (drop.includes(at + k))
             continue;
@@ -180,7 +187,7 @@ function readStrapi(path, v) {
 const ACF_EMPTY = new Set(['tab', 'accordion', 'message']);
 const ACF_LISTS_OF = new Set(['repeater', 'gallery', 'relationship', 'checkbox', 'flexible_content']);
 const ACF_CHOICE = new Set(['select', 'radio', 'checkbox', 'button_group']);
-const ACF_BOOL = new Set(['required', 'allow_null', 'multiple', 'show_in_rest']);
+const ACF_BOOL = new Set(['required', 'allow_null', 'multiple', 'show_in_rest', 'pagination']);
 const ACF_LIMITS = [['min', 'min'], ['max', 'max'], ['maxlength', 'max'], ['min_width', 'min'], ['min_height', 'min'], ['min_size', 'min'], ['max_width', 'max'], ['max_height', 'max'], ['max_size', 'max']];
 /** ACF writes these about the file itself or about the place of a field in it. */
 const ACF_DERIVED = new Set(['local', 'local_file', 'parent_repeater']);
@@ -190,7 +197,7 @@ const nothing = (v) => v === null || v === '' || v === false || (Array.isArray(v
  * limit" except on numbers. Only these are made one. `false` counts as empty only for the switches in ACF_BOOL.
  */
 function acfRaw(def, drop, type) {
-    const out = {};
+    const out = bare();
     const zeroIsNone = type !== 'number' && type !== 'range';
     for (const [k, v] of Object.entries(def)) {
         if (drop.includes(k) || ACF_DERIVED.has(k))
@@ -288,8 +295,8 @@ function readAcf(path, g) {
     return { system: 'acf', id: g.key, scope: posix.dirname(path), file: path, label: title, noun: 'field group', rank: 'type', facts: f, raw, fields: acfFields(g.fields, '', ptr('fields')), under: [] };
 }
 // ---- Drupal
-/** Drupal works these out from the rest of the file. */
-const DRUPAL_DERIVED = ['_core', 'dependencies.config', 'dependencies.content'];
+/** Drupal keeps a checksum of the file that it was installed from there. */
+const DRUPAL_DERIVED = ['_core'];
 const BUNDLE_CONFIG = { node: 'node.type.', taxonomy_term: 'taxonomy.vocabulary.', media: 'media.type.', paragraph: 'paragraphs.paragraphs_type.', block_content: 'block_content.type.' };
 const BUNDLE_ID = /^(?:(?:node|media|block_content)\.type|paragraphs\.paragraphs_type|taxonomy\.vocabulary)\./;
 function drupalAllowed(v) {
@@ -301,7 +308,7 @@ function readDrupal(path, id, v) {
     const parts = id.split('.');
     const raw = flat(v, DRUPAL_DERIVED, ['dependencies', 'settings', 'settings.handler_settings']);
     // The order in these lists means nothing.
-    for (const k of ['dependencies.module', 'dependencies.theme'])
+    for (const k of ['dependencies.module', 'dependencies.theme', 'dependencies.config', 'dependencies.content'])
         if (Array.isArray(raw[k]))
             raw[k] = raw[k].map(String).sort();
     const f = blank();
@@ -381,7 +388,7 @@ const COSMETIC = {
     strapi: ['description', 'configurable', 'info.displayName', 'info.description', 'info.icon'],
     acf: [
         'label', 'title', 'instructions', 'description', 'placeholder', 'prepend', 'append', 'wrapper', 'aria-label', 'collapsed', 'ui', 'ui_on_text', 'ui_off_text', 'layout', 'button_label', 'display_format',
-        'first_day', 'toolbar', 'media_upload', 'tabs', 'delay', 'rows', 'preview_size', 'message', 'ajax', 'elements', 'multi_expand', 'open', 'placement', 'toggle',
+        'first_day', 'toolbar', 'media_upload', 'tabs', 'delay', 'rows', 'preview_size', 'message', 'rows_per_page', 'ajax', 'elements', 'multi_expand', 'open', 'placement', 'toggle',
         'custom_choice_button_text', 'menu_order', 'position', 'style', 'label_placement', 'instruction_placement', 'hide_on_screen', 'display_title',
     ],
     drupal: ['description', 'help', 'weight'],
@@ -404,6 +411,7 @@ const HINTS = {
     status: 'it can turn the configuration off',
     pagination: 'it changes how rows are saved',
     'dependencies.module': 'without these modules the configuration cannot be imported',
+    'dependencies.config': 'without these the configuration cannot be imported',
     'dependencies.enforced': 'removing what it names removes this too',
 };
 const changedKeys = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => canon(own(a, k)) !== canon(own(b, k))).sort();
@@ -693,6 +701,11 @@ function diffFields(was, now, of) {
     }
     for (const g of fresh)
         addedField(g, was, of);
+    // Where both sides of a relation are in one type and both say `inversedBy`, the first one owns the table.
+    const pairedUp = (l) => l.filter((f) => f.facts.target?.[1] === item.id && f.raw.inversedBy !== undefined).map((f) => f.name);
+    const [order, after] = [pairedUp(was), pairedUp(now)];
+    if (item.system === 'strapi' && canon([...order].sort()) === canon([...after].sort()) && canon(order) !== canon(after))
+        add('CM900', ptr('attributes', after[0]), `The order of the relations of ${owner} with itself changed. It can decide which of them owns the table.`);
     for (const [f, g] of pairs) {
         const proceed = diffThing(item.system, f, g, `${g.noun} ${show(g.path)} of ${owner}`, g.at, add);
         if (!proceed)

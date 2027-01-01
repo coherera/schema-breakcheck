@@ -117,6 +117,31 @@ describe('Strapi', () => {
     expect(brief(diff({ [API]: '{' }, { [API]: '{' }))).toEqual([]);
   });
 
+  it('a key with the name of something in JavaScript is a key', () => {
+    const a = (n: number): string => `{"__proto__":{"x":${n}},"attributes":{"__proto__":{"type":"string","__proto__":{"x":${n}}},"constructor":{"type":"string"}}}`;
+    expect(brief(diffContent({ [API]: a(1) }, { [API]: a(2) }))).toEqual(['CM900 unknown /__proto__', 'CM900 unknown /attributes/__proto__/__proto__']);
+    const g = (n: number): string => `{"key":"group_1","title":"t","fields":[],"__proto__":{"x":${n}}}`;
+    expect(brief(diffContent({ [ACF]: g(1) }, { [ACF]: g(2) }))).toEqual(['CM900 unknown /__proto__']);
+  });
+
+  it('a file that is nested without end is not read', () => {
+    const deep = (n: number, title: string): string => `{"key":"group_1","title":"${title}","fields":${'[{"key":"field_1","name":"a","type":"group","sub_fields":'.repeat(n)}[]${'}]'.repeat(n)}}`;
+    expect(brief(diffContent({ [ACF]: deep(50, 'a') }, { [ACF]: deep(50, 'b') }))).toEqual(['CM019 safe /title']);
+    expect(brief(diffContent({ [ACF]: deep(1, 'a') }, { [ACF]: deep(20000, 'b') }))).toEqual(['CM902 unknown']);
+  });
+
+  it('a $schema that helps an editor does not hide the model', () => {
+    const a = (required: boolean): object => strapi({ t: { ...title, required } }, { $schema: 'https://example.com/strapi.json' });
+    expect(brief(diff({ [API]: a(false) }, { [API]: a(true) }))).toEqual(['CM011 breaking /attributes/t/required']);
+  });
+
+  it('the order of two relations of a type with itself', () => {
+    const to = (inversedBy: string): object => ({ type: 'relation', relation: 'manyToMany', target: 'api::article.article', inversedBy });
+    const [x, y] = [to('y'), to('x')];
+    expect(brief(st({ x, y }, { y, x }))).toEqual(['CM900 unknown /attributes/y']);
+    expect(brief(st({ x, t: title }, { t: title, x }))).toEqual([]);
+  });
+
   it('numbers that cannot be held exactly', () => {
     const a = `{"attributes":{"t":{"type":"biginteger","max":9007199254740992}}}`;
     expect(brief(diffContent({ [API]: a }, { [API]: a.replace('92}', '93}') }, { numbers: (t) => t.match(/\d{16,}/g) ?? [] }))).toEqual(['CM900 unknown']);
@@ -161,6 +186,8 @@ describe('Advanced Custom Fields', () => {
     expect(field({ type: 'post_object', multiple: 0 }, { type: 'post_object', multiple: 1 })).toEqual(['CM013 breaking /fields/title/multiple']);
     expect(field({ type: 'relationship', post_type: ['a'] }, { type: 'relationship', post_type: ['b'] })).toEqual(['CM009 breaking /fields/title/post_type', 'CM010 warning /fields/title/post_type']);
     expect(field({ type: 'image', return_format: 'array' }, { type: 'image', return_format: 'url' })).toEqual(['CM018 breaking /fields/title/return_format']);
+    // ACF writes these two into every repeater when it is upgraded.
+    expect(field({}, { pagination: 0, rows_per_page: 20 })).toEqual(['CM019 safe /fields/title/rows_per_page']);
     // Without the key, what ACF does is not known.
     expect(field({ type: 'image' }, { type: 'image', return_format: 'url' })).toEqual(['CM900 unknown /fields/title/return_format']);
     expect(field({}, { maxlength: '9' })).toEqual(['CM015 breaking /fields/title/maxlength']);
@@ -291,10 +318,11 @@ describe('Drupal', () => {
     expect(dr(S, list([{ value: 'a', label: 'A' }]), list([{ value: 'a', label: 'X' }]))).toEqual(['CM021 warning /settings/allowed_values']);
     expect(dr(S, storage(), storage({ uuid: 'u9' }))).toEqual(['CM900 unknown /uuid']);
     expect(dr(S, storage(), storage({ translatable: false }))).toEqual(['CM900 unknown /translatable']);
-    // The lists of modules decide whether an import works. Drupal works out the rest from the file.
+    // What they name decides whether an import works, and their order means nothing.
     const needs = (dependencies: object): string => storage({ dependencies });
-    expect(dr(S, needs({ module: ['a', 'b'], config: ['x'] }), needs({ module: ['b', 'a'] }))).toEqual([]);
+    expect(dr(S, needs({ module: ['a', 'b'] }), needs({ module: ['b', 'a'] }))).toEqual([]);
     expect(dr(S, needs({ module: ['a'] }), needs({ module: ['a', 'b'] }))).toEqual(['CM900 unknown /dependencies/module']);
+    expect(dr(S, needs({}), needs({ config: ['x'] }))).toEqual(['CM900 unknown /dependencies/config']);
     expect(dr(S, storage(), needs({ enforced: { module: ['x'] } }))).toEqual(['CM900 unknown /dependencies/enforced']);
   });
 

@@ -214,7 +214,7 @@ Strapi, WordPress Advanced Custom Fields (ACF) and Drupal configuration. Only `c
 
 **Whose point of view.** Editors write content into a model and applications read it, so a change is `breaking` when saved content no longer fits or a reader loses what it had.
 
-**Which files.** A file is taken by its place and then by its content. A file with `$schema` is never taken.
+**Which files.** A file is taken by its place and then by its content. A file with a `$schema` of json-schema.org is never taken. One that is nested more than 200 levels deep is not read (CM902).
 
 | System | Place | Content |
 |---|---|---|
@@ -258,7 +258,7 @@ A type, field group or vocabulary is known by its id, not by its path. When two 
 **Every key has an answer.** A key of a type or field that changed and that no rule above speaks about is CM900, or CM019 when it is on this list:
 
 - Strapi: `description`, `configurable`, `info.displayName`, `info.description`, `info.icon`.
-- ACF: `label`, `title`, `instructions`, `description`, `placeholder`, `prepend`, `append`, `wrapper`, `aria-label`, `collapsed`, `ui`, `ui_on_text`, `ui_off_text`, `layout`, `display` of a layout, `button_label`, `display_format`, `first_day`, `toolbar`, `media_upload`, `tabs`, `delay`, `rows`, `preview_size`, `message`, `ajax`, `elements`, `multi_expand`, `open`, `placement`, `toggle`, `custom_choice_button_text`, `menu_order`, `position`, `style`, `label_placement`, `instruction_placement`, `hide_on_screen`, `display_title`, and the labels of `choices` where readers get the stored value.
+- ACF: `label`, `title`, `instructions`, `description`, `placeholder`, `prepend`, `append`, `wrapper`, `aria-label`, `collapsed`, `ui`, `ui_on_text`, `ui_off_text`, `layout`, `display` of a layout, `button_label`, `display_format`, `first_day`, `toolbar`, `media_upload`, `tabs`, `delay`, `rows`, `preview_size`, `message`, `rows_per_page`, `ajax`, `elements`, `multi_expand`, `open`, `placement`, `toggle`, `custom_choice_button_text`, `menu_order`, `position`, `style`, `label_placement`, `instruction_placement`, `hide_on_screen`, `display_title`, and the labels of `choices` where readers get the stored value.
 - Drupal: `description`, `help`, `weight`.
 
 The `title` of an ACF group is CM900 where WPGraphQL makes a name from it: `show_in_graphql` is on and there is no `graphql_field_name`.
@@ -267,7 +267,7 @@ A label is safe in the sense of the JSON Schema `title`: the tool does not judge
 
 **Drupal YAML** is read as YAML 1.2. When a file has something that other YAML readers take in another way, as listed under [Schema files written in YAML](#schema-files-written-in-yaml), such as a date without quotes, a change to it is also CM900 and nothing in that file is `safe`.
 
-**Not compared.** `modified`, `local`, `local_file` and `parent_repeater` in ACF, `_core` and the `config` and `content` lists of `dependencies` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields. The order of ACF choices counts only for the default, and cannot be seen when the values are whole numbers. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple` and `show_in_rest`, and `0` is "no limit" except on number and range fields.
+**Not compared.** `modified`, `local`, `local_file` and `parent_repeater` in ACF, `_core` and the order of `dependencies` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields, but for two Strapi relations of a type with itself that both have `inversedBy` (CM900). The order of ACF choices counts only for the default, and cannot be seen when the values are whole numbers. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple`, `show_in_rest` and `pagination`, and `0` is "no limit" except on number and range fields.
 
 ### When something added is new
 

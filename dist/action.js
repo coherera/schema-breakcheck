@@ -8021,6 +8021,8 @@ function readFile(path, text) {
   if (!parsed.has(key)) parsed.set(key, parseFile(path, text));
   return parsed.get(key);
 }
+var MAX_DEPTH = 200;
+var deeper = (v, than) => typeof v === "object" && v !== null && (than === 0 || Object.values(v).some((x) => deeper(x, than - 1)));
 function parseFile(path, text) {
   const system = contentPlace(path);
   if (!system) return void 0;
@@ -8039,7 +8041,8 @@ function parseFile(path, text) {
       return { broken: text.trim() === "" ? "the file is empty" : "it is not valid JSON", sure };
     }
   }
-  if (isObj(v) && v.$schema !== void 0) return void 0;
+  if (isObj(v) && /json-schema\.org/i.test(String(own(v, "$schema") ?? ""))) return void 0;
+  if (deeper(v, MAX_DEPTH)) return { broken: "it is nested too deeply", sure };
   try {
     if (system === "strapi") {
       if (isObj(v) && isObj(v.attributes) && (sure || isObj(v.info) || v.collectionName !== void 0)) return { items: [readStrapi(path, v)] };
@@ -8080,8 +8083,9 @@ function limit(f, key, dir, raw, none = []) {
   const n = dir === "pattern" ? typeof raw === "string" && raw !== "" ? raw : num(raw) : num(raw);
   f.limits[key] = { dir, value: typeof n === "number" && none.includes(n) ? void 0 : n };
 }
+var bare = () => /* @__PURE__ */ Object.create(null);
 function flat(v, drop, open, at = "") {
-  const out = {};
+  const out = bare();
   for (const [k, x] of Object.entries(v)) {
     if (drop.includes(at + k)) continue;
     if (open.includes(at + k) && isObj(x)) Object.assign(out, flat(x, drop, open, `${at}${k}.`));
@@ -8123,12 +8127,12 @@ function readStrapi(path, v) {
 var ACF_EMPTY = /* @__PURE__ */ new Set(["tab", "accordion", "message"]);
 var ACF_LISTS_OF = /* @__PURE__ */ new Set(["repeater", "gallery", "relationship", "checkbox", "flexible_content"]);
 var ACF_CHOICE = /* @__PURE__ */ new Set(["select", "radio", "checkbox", "button_group"]);
-var ACF_BOOL = /* @__PURE__ */ new Set(["required", "allow_null", "multiple", "show_in_rest"]);
+var ACF_BOOL = /* @__PURE__ */ new Set(["required", "allow_null", "multiple", "show_in_rest", "pagination"]);
 var ACF_LIMITS = [["min", "min"], ["max", "max"], ["maxlength", "max"], ["min_width", "min"], ["min_height", "min"], ["min_size", "min"], ["max_width", "max"], ["max_height", "max"], ["max_size", "max"]];
 var ACF_DERIVED = /* @__PURE__ */ new Set(["local", "local_file", "parent_repeater"]);
 var nothing = (v) => v === null || v === "" || v === false || Array.isArray(v) && v.length === 0 || isObj(v) && Object.keys(v).length === 0;
 function acfRaw(def, drop, type) {
-  const out = {};
+  const out = bare();
   const zeroIsNone = type !== "number" && type !== "range";
   for (const [k, v] of Object.entries(def)) {
     if (drop.includes(k) || ACF_DERIVED.has(k)) continue;
@@ -8202,7 +8206,7 @@ function readAcf(path, g) {
   const title = typeof g.title === "string" ? g.title : g.key;
   return { system: "acf", id: g.key, scope: posix2.dirname(path), file: path, label: title, noun: "field group", rank: "type", facts: f, raw, fields: acfFields(g.fields, "", ptr("fields")), under: [] };
 }
-var DRUPAL_DERIVED = ["_core", "dependencies.config", "dependencies.content"];
+var DRUPAL_DERIVED = ["_core"];
 var BUNDLE_CONFIG = { node: "node.type.", taxonomy_term: "taxonomy.vocabulary.", media: "media.type.", paragraph: "paragraphs.paragraphs_type.", block_content: "block_content.type." };
 var BUNDLE_ID = /^(?:(?:node|media|block_content)\.type|paragraphs\.paragraphs_type|taxonomy\.vocabulary)\./;
 function drupalAllowed(v) {
@@ -8212,7 +8216,7 @@ function drupalAllowed(v) {
 function readDrupal(path, id, v) {
   const parts2 = id.split(".");
   const raw = flat(v, DRUPAL_DERIVED, ["dependencies", "settings", "settings.handler_settings"]);
-  for (const k of ["dependencies.module", "dependencies.theme"]) if (Array.isArray(raw[k])) raw[k] = raw[k].map(String).sort();
+  for (const k of ["dependencies.module", "dependencies.theme", "dependencies.config", "dependencies.content"]) if (Array.isArray(raw[k])) raw[k] = raw[k].map(String).sort();
   const f = blank();
   const base = { system: "drupal", id, scope: posix2.dirname(path), file: path, label: id, fields: [], facts: f, raw };
   if (id.startsWith("field.storage.")) {
@@ -8326,6 +8330,7 @@ var COSMETIC = {
     "rows",
     "preview_size",
     "message",
+    "rows_per_page",
     "ajax",
     "elements",
     "multi_expand",
@@ -8360,6 +8365,7 @@ var HINTS = {
   status: "it can turn the configuration off",
   pagination: "it changes how rows are saved",
   "dependencies.module": "without these modules the configuration cannot be imported",
+  "dependencies.config": "without these the configuration cannot be imported",
   "dependencies.enforced": "removing what it names removes this too"
 };
 var changedKeys = (a, b) => [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => canon(own(a, k)) !== canon(own(b, k))).sort();
@@ -8574,6 +8580,9 @@ function diffFields(was, now, of) {
     pairs.push([f, g]);
   }
   for (const g of fresh) addedField(g, was, of);
+  const pairedUp = (l) => l.filter((f) => f.facts.target?.[1] === item.id && f.raw.inversedBy !== void 0).map((f) => f.name);
+  const [order, after] = [pairedUp(was), pairedUp(now)];
+  if (item.system === "strapi" && canon([...order].sort()) === canon([...after].sort()) && canon(order) !== canon(after)) add("CM900", ptr("attributes", after[0]), `The order of the relations of ${owner} with itself changed. It can decide which of them owns the table.`);
   for (const [f, g] of pairs) {
     const proceed = diffThing(item.system, f, g, `${g.noun} ${show(g.path)} of ${owner}`, g.at, add);
     if (!proceed) continue;
@@ -11216,9 +11225,9 @@ function checkRepo(git, opts) {
       (path) => text(links.file(path)),
       () => {
         const all = [...tree.values()].filter(isFile);
-        const bare = all.filter((e) => !posix5.basename(e.path).includes("."));
+        const bare2 = all.filter((e) => !posix5.basename(e.path).includes("."));
         const list2 = all.filter((e) => /\.(json|ya?ml|jsonschema|schema)$/i.test(e.path) || matches2(schemaGlobs, e.path));
-        if (bare.length <= MAX_BARE) list2.push(...bare);
+        if (bare2.length <= MAX_BARE) list2.push(...bare2);
         const size = git.sizes(list2);
         const small = list2.filter((e) => (size.get(e.oid) ?? 0) <= (posix5.basename(e.path).includes(".") ? MAX_JSON : MAX_BARE_SIZE));
         for (const [oid, buf] of git.blobs(small.filter((e) => !blobs.has(e.oid)))) blobs.set(oid, buf);
