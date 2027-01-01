@@ -18,9 +18,9 @@ export type System = 'strapi' | 'acf' | 'drupal';
 const STRAPI_TYPE = /^(.*?)(?:^|\/)src\/(api|extensions)\/([^/]+)\/content-types\/([^/]+)\/schema\.json$/;
 const STRAPI_PART = /^(.*?)(?:^|\/)src\/components\/([^/]+)\/([^/]+)\.json$/;
 const ACF_FILE = /(?:^|\/)acf-json\/[^/]+\.json$/;
-const DRUPAL_FILE = /(?:^|\/)(?:field\.storage\.[^./]+\.[^./]+|field\.field\.[^./]+\.[^./]+\.[^./]+|node\.type\.[^./]+|taxonomy\.vocabulary\.[^./]+)\.ya?ml$/;
+const DRUPAL_FILE = /(?:^|\/)(?:field\.storage\.[^./]+\.[^./]+|field\.field\.[^./]+\.[^./]+\.[^./]+|(?:node|media|block_content)\.type\.[^./]+|paragraphs\.paragraphs_type\.[^./]+|taxonomy\.vocabulary\.[^./]+)\.ya?ml$/;
 /** Code of others that is committed along, and the translations of Drupal, which hold only the translated texts. */
-const NOT_OURS = /(?:^|\/)(?:vendor|contrib)\//;
+const NOT_OURS = /(?:^|\/)(?:vendor|contrib|core\/(?:modules|profiles|themes|recipes))\//;
 const TRANSLATION = /(?:^|\/)language\/[^/]+\/[^/]+$/;
 
 /** The system whose files are kept in such a place. */
@@ -41,7 +41,9 @@ const ACF_OTHER = /^(?:post_type|taxonomy|ui_options_page)_/;
 function looksLikeDrupal(id: string, v: Obj): boolean {
   if (id.startsWith('field.storage.')) return typeof v.type === 'string' && (v.field_name !== undefined || v.entity_type !== undefined);
   if (id.startsWith('field.field.')) return v.field_name !== undefined && v.bundle !== undefined;
-  return id.startsWith('node.type.') ? typeof v.type === 'string' : typeof v.vid === 'string';
+  if (id.startsWith('taxonomy.')) return typeof v.vid === 'string';
+  // A node type names itself in `type`, and the other types in `id`.
+  return typeof (id.startsWith('node.') ? v.type : v.id) === 'string';
 }
 
 /** One revision of one file. `undefined` when it is not a content model. */
@@ -226,6 +228,9 @@ const ACF_CHOICE = new Set(['select', 'radio', 'checkbox', 'button_group']);
 const ACF_BOOL = new Set(['required', 'allow_null', 'multiple', 'show_in_rest']);
 const ACF_LIMITS = [['min', 'min'], ['max', 'max'], ['maxlength', 'max'], ['min_width', 'min'], ['min_height', 'min'], ['min_size', 'min'], ['max_width', 'max'], ['max_height', 'max'], ['max_size', 'max']] as const;
 
+/** ACF writes these about the file itself or about the place of a field in it. */
+const ACF_DERIVED = new Set(['local', 'local_file', 'parent_repeater']);
+
 const nothing = (v: unknown): boolean => v === null || v === '' || v === false || (Array.isArray(v) && v.length === 0) || (isObj(v) && Object.keys(v).length === 0);
 
 /**
@@ -236,7 +241,7 @@ function acfRaw(def: Obj, drop: string[], type: string): Obj {
   const out: Obj = {};
   const zeroIsNone = type !== 'number' && type !== 'range';
   for (const [k, v] of Object.entries(def)) {
-    if (drop.includes(k)) continue;
+    if (drop.includes(k) || ACF_DERIVED.has(k)) continue;
     let x = v;
     if (ACF_BOOL.has(k) && (v === 0 || v === '0')) x = false;
     else if (ACF_BOOL.has(k) && (v === 1 || v === '1')) x = true;
@@ -315,7 +320,8 @@ function readAcf(path: string, g: Obj): Item {
 
 /** Drupal works these out from the rest of the file. */
 const DRUPAL_DERIVED = ['_core', 'dependencies'];
-const BUNDLE_CONFIG: Record<string, string> = { node: 'node.type.', taxonomy_term: 'taxonomy.vocabulary.' };
+const BUNDLE_CONFIG: Record<string, string> = { node: 'node.type.', taxonomy_term: 'taxonomy.vocabulary.', media: 'media.type.', paragraph: 'paragraphs.paragraphs_type.', block_content: 'block_content.type.' };
+const BUNDLE_ID = /^(?:(?:node|media|block_content)\.type|paragraphs\.paragraphs_type|taxonomy\.vocabulary)\./;
 
 function drupalAllowed(v: unknown): string[] | undefined {
   if (Array.isArray(v)) return v.map((x) => String(isObj(x) ? (x.value ?? canon(x)) : x));
@@ -357,7 +363,7 @@ function readDrupal(path: string, id: string, v: Obj): Item {
     const under = [`field.storage.${entity}.${String(v.field_name)}`, `${String(own(BUNDLE_CONFIG, entity) ?? '')}${String(v.bundle)}`];
     return { ...base, noun: 'field', rank: 'field', under };
   }
-  return { ...base, noun: id.startsWith('node.') ? 'content type' : 'vocabulary', rank: 'type', under: [] };
+  return { ...base, noun: id.startsWith('taxonomy.') ? 'vocabulary' : id.startsWith('node.') ? 'content type' : `${(parts[0] as string).replace('_content', '')} type`, rank: 'type', under: [] };
 }
 
 // ---- Comparing one type or field
@@ -551,6 +557,8 @@ interface Before {
   meta: Set<string>;
   keys: Set<string>;
   cloned: Set<string>;
+  /** ACF: blocks that a field group was shown for. */
+  blocks: Set<string>;
   /** Strapi: API names and tables. */
   apis: Set<string>;
 }
@@ -567,8 +575,16 @@ function before(old: Side, now: Side): Before {
     meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => n))),
     keys: new Set(acf.flatMap((i) => allFields(i.fields).flatMap((f) => (f.key === undefined ? [] : [f.key])))),
     cloned: new Set(clones),
+    blocks: new Set(acf.flatMap((i) => blocksOf(i) ?? [])),
     apis: new Set(items.filter((i) => i.system === 'strapi').flatMap(apiNames)),
   };
+}
+
+/** The blocks that a field group is for, when it is for blocks only. */
+function blocksOf(i: Item): string[] | undefined {
+  const rules = Array.isArray(i.raw.location) ? (i.raw.location as unknown[]).flat() : [];
+  const blocks = rules.flatMap((r) => (isObj(r) && r.param === 'block' && r.operator === '==' && typeof r.value === 'string' && r.value !== 'all' ? [r.value] : []));
+  return rules.length > 0 && blocks.length === rules.length ? blocks : undefined;
 }
 
 const NEW = 'new name';
@@ -690,6 +706,7 @@ function addedItem(n: Item, known: Before, newBundle: boolean, add: Add): void {
   if (n.facts.required?.[1] && !newBundle) return add('CM011', '', `${Is} was added as required, so content saved before without a value fails on the next save.`);
   // A field group joins content that is there already. A new content type or component has none.
   const needed = n.system === 'acf' ? n.fields.map(demands).find(Boolean) : undefined;
+  if (needed && blocksOf(n)?.every((b) => !known.blocks.has(b))) return add('CM900', needed.at, `${Is} was added with the required field ${show(needed.path)}, for a block that had no field group. The tool cannot tell whether that block is in use.`);
   if (needed) return add('CM011', needed.at, `${Is} was added with the required field ${show(needed.path)}, so content saved before without a value fails on the next save.`);
   const why = ((): string | undefined => {
     if (known.blind) return BLIND;
@@ -738,7 +755,7 @@ export function diffContent(oldFiles: Record<string, string>, newFiles: Record<s
         else add(w.rank === 'type' ? 'CM001' : 'CM003', '', `${cap(what)} was removed.`);
       } else if (n && !w) {
         // A new content type or vocabulary says enough about its new fields.
-        const newBundle = n.under.some((u) => /^(?:node\.type|taxonomy\.vocabulary)\./.test(u) && !old.items.has(u) && now.items.has(u));
+        const newBundle = n.under.some((u) => BUNDLE_ID.test(u) && !old.items.has(u) && now.items.has(u));
         // A new content type or vocabulary says enough about its new fields.
         if (newBundle && n.rank === 'field') continue;
         if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);

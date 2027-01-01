@@ -175,6 +175,19 @@ describe('Advanced Custom Fields', () => {
     expect(brief(diff({ ...clone, [ACF]: group([]) }, { ...clone, [ACF]: group([text]) }))).toEqual(['CM900 unknown /fields/title']);
   });
 
+  it('a new block may be new to content too, and it may not', () => {
+    const on = (value: string): object => ({ location: [[{ param: 'block', operator: '==', value }]] });
+    const added = { 'acf-json/group_2.json': group([{ ...text, required: 1 }], { key: 'group_2', ...on('acf/card') }) };
+    expect(brief(diff({}, added))).toEqual(['CM900 unknown /fields/title']);
+    const old = { [ACF]: group([], on('acf/card')) };
+    expect(brief(diff(old, { ...old, ...added }))).toEqual(['CM011 breaking /fields/title']);
+  });
+
+  it('what ACF writes about its own file is not compared', () => {
+    expect(field({ parent_repeater: 'field_1' }, {})).toEqual([]);
+    expect(brief(diff({ [ACF]: group([], { local: 'json', local_file: '/a' }) }, { [ACF]: group([]) }))).toEqual([]);
+  });
+
   it('fields that share a name', () => {
     const two = (n: number): object[] => [text, { ...text, key: 'field_2', maxlength: n }];
     expect(brief(acf(two(1), two(2)))).toEqual(['CM900 unknown']);
@@ -248,6 +261,21 @@ describe('Drupal', () => {
     const both = { [N]: page, 'modules/custom/x/config/install/node.type.page.yml': page };
     expect(brief(diffContent(both, { [N]: page }))).toEqual(['CM900 unknown']);
     expect(brief(diffContent({ [N]: page }, both))).toEqual(['CM900 unknown']);
+  });
+
+  it('media, block and paragraph types', () => {
+    const para = `${D}/paragraphs.paragraphs_type.card.yml`;
+    const type = JSON.stringify({ id: 'card', label: 'Card' });
+    const on = inst({ required: true, entity_type: 'paragraph', bundle: 'card' });
+    const at = `${D}/field.field.paragraph.card.field_a.yml`;
+    expect(brief(diffContent({}, { [para]: type, [at]: on }))).toEqual(['CM002 safe']);
+    expect(brief(diffContent({ [para]: type }, { [para]: type, [at]: on }))).toEqual(['CM011 breaking']);
+    expect(brief(diffContent({ [para]: type, [at]: on }, {}))).toEqual(['CM001 breaking']);
+    expect(brief(diffContent({}, { [`${D}/media.type.image.yml`]: JSON.stringify({ id: 'image' }) }))).toEqual(['CM002 safe']);
+  });
+
+  it('Drupal core that is committed along is not the model of the site', () => {
+    expect(diffContent({ 'web/core/modules/book/config/optional/node.type.book.yml': 'type: book\n' }, {})).toEqual([]);
   });
 
   it('what is not a content model is left alone', () => {

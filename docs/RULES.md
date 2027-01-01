@@ -221,15 +221,15 @@ Strapi, WordPress Advanced Custom Fields (ACF) and Drupal configuration. Only `c
 | Strapi 4 and 5 | `src/api/*/content-types/*/schema.json`, `src/extensions/*/content-types/*/schema.json` | an `attributes` object |
 | | `src/components/*/*.json` | an `attributes` object, and `info` or `collectionName` |
 | ACF | `acf-json/*.json` | a `key` that begins with `group_` and a list of `fields`, or a list of such groups |
-| Drupal | `field.storage.*.yml`, `field.field.*.yml`, `node.type.*.yml`, `taxonomy.vocabulary.*.yml` | the keys that Drupal writes in such a file |
+| Drupal | `field.storage.*.yml`, `field.field.*.yml`, `node.type.*.yml`, `media.type.*.yml`, `block_content.type.*.yml`, `paragraphs.paragraphs_type.*.yml`, `taxonomy.vocabulary.*.yml` | the keys that Drupal writes in such a file |
 
-Not taken: anything inside `node_modules`, `target`, `dbt_packages` or `dist`; ACF and Drupal files inside `vendor` or `contrib`; Drupal translations (`language/<code>/`).
+Not taken: anything inside `node_modules`, `target`, `dbt_packages` or `dist`; ACF and Drupal files inside `vendor`, `contrib` or `core/modules`, `core/profiles`, `core/themes` and `core/recipes`; Drupal translations (`language/<code>/`).
 
 A type, field group or vocabulary is known by its id, not by its path. When two folders have the same id, they are compared folder by folder.
 
 | Rule | Change | Class |
 |---|---|---|
-| CM001 | content type, component, field group or vocabulary removed | breaking |
+| CM001 | content type, component, field group, vocabulary, or media, block or paragraph type removed | breaking |
 | CM002 | one of those added, with the proof `new name` | safe |
 | CM003 | field, layout or Drupal field storage removed; a Strapi field made `private`; an ACF group no longer in the REST API | breaking |
 | CM004 | field or Drupal storage added, not required, with the proof `new name` | safe |
@@ -239,7 +239,7 @@ A type, field group or vocabulary is known by its id, not by its path. When two 
 | CM008 | ACF `select`, `radio` and `button_group` swapped, with one value. The stored value is the same, and editors and some APIs behave differently | warning |
 | CM009 | allowed value removed, or a list put on a field that took any value | breaking |
 | CM010 | allowed value added, or the list taken away; an ACF layout added | warning |
-| CM011 | optional to required; a new required field; an ACF field or group added to content that is there already, with a required field directly in it or in its groups; ACF `allow_null` turned off | breaking |
+| CM011 | optional to required; a new required field; an ACF field or group added to content that is there already, with a required field directly in it or in its groups (a new field group that is only for blocks that had none is CM900 instead); ACF `allow_null` turned off | breaking |
 | CM012 | required to optional; `allow_null` turned on | warning |
 | CM013 | one value to many, or back: Strapi `repeatable`, `multiple`, the kind of a relation, `kind`; ACF `multiple`, taxonomy `field_type`; Drupal `cardinality` | breaking |
 | CM014 | the target of a relation, component or reference changed | breaking |
@@ -265,7 +265,7 @@ A label is safe in the sense of the JSON Schema `title`: the tool does not judge
 
 **Drupal YAML** is read as YAML 1.2. When a file has something that other YAML readers take in another way, as listed under [Schema files written in YAML](#schema-files-written-in-yaml), such as a date without quotes, a change to it is also CM900 and nothing in that file is `safe`.
 
-**Not compared.** `modified` in ACF, `dependencies` and `_core` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple` and `show_in_rest`, and `0` is "no limit" except on number and range fields.
+**Not compared.** `modified`, `local`, `local_file` and `parent_repeater` in ACF, `dependencies` and `_core` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple` and `show_in_rest`, and `0` is "no limit" except on number and range fields.
 
 ### When something added is new
 

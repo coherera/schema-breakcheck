@@ -7998,8 +7998,8 @@ function summarize(changes) {
 var STRAPI_TYPE = /^(.*?)(?:^|\/)src\/(api|extensions)\/([^/]+)\/content-types\/([^/]+)\/schema\.json$/;
 var STRAPI_PART = /^(.*?)(?:^|\/)src\/components\/([^/]+)\/([^/]+)\.json$/;
 var ACF_FILE = /(?:^|\/)acf-json\/[^/]+\.json$/;
-var DRUPAL_FILE = /(?:^|\/)(?:field\.storage\.[^./]+\.[^./]+|field\.field\.[^./]+\.[^./]+\.[^./]+|node\.type\.[^./]+|taxonomy\.vocabulary\.[^./]+)\.ya?ml$/;
-var NOT_OURS = /(?:^|\/)(?:vendor|contrib)\//;
+var DRUPAL_FILE = /(?:^|\/)(?:field\.storage\.[^./]+\.[^./]+|field\.field\.[^./]+\.[^./]+\.[^./]+|(?:node|media|block_content)\.type\.[^./]+|paragraphs\.paragraphs_type\.[^./]+|taxonomy\.vocabulary\.[^./]+)\.ya?ml$/;
+var NOT_OURS = /(?:^|\/)(?:vendor|contrib|core\/(?:modules|profiles|themes|recipes))\//;
 var TRANSLATION = /(?:^|\/)language\/[^/]+\/[^/]+$/;
 function contentPlace(path) {
   if (STRAPI_TYPE.test(path) || STRAPI_PART.test(path)) return "strapi";
@@ -8012,7 +8012,8 @@ var ACF_OTHER = /^(?:post_type|taxonomy|ui_options_page)_/;
 function looksLikeDrupal(id, v) {
   if (id.startsWith("field.storage.")) return typeof v.type === "string" && (v.field_name !== void 0 || v.entity_type !== void 0);
   if (id.startsWith("field.field.")) return v.field_name !== void 0 && v.bundle !== void 0;
-  return id.startsWith("node.type.") ? typeof v.type === "string" : typeof v.vid === "string";
+  if (id.startsWith("taxonomy.")) return typeof v.vid === "string";
+  return typeof (id.startsWith("node.") ? v.type : v.id) === "string";
 }
 function readFile(path, text) {
   const system = contentPlace(path);
@@ -8118,12 +8119,13 @@ var ACF_LISTS_OF = /* @__PURE__ */ new Set(["repeater", "gallery", "relationship
 var ACF_CHOICE = /* @__PURE__ */ new Set(["select", "radio", "checkbox", "button_group"]);
 var ACF_BOOL = /* @__PURE__ */ new Set(["required", "allow_null", "multiple", "show_in_rest"]);
 var ACF_LIMITS = [["min", "min"], ["max", "max"], ["maxlength", "max"], ["min_width", "min"], ["min_height", "min"], ["min_size", "min"], ["max_width", "max"], ["max_height", "max"], ["max_size", "max"]];
+var ACF_DERIVED = /* @__PURE__ */ new Set(["local", "local_file", "parent_repeater"]);
 var nothing = (v) => v === null || v === "" || v === false || Array.isArray(v) && v.length === 0 || isObj(v) && Object.keys(v).length === 0;
 function acfRaw(def, drop, type) {
   const out = {};
   const zeroIsNone = type !== "number" && type !== "range";
   for (const [k, v] of Object.entries(def)) {
-    if (drop.includes(k)) continue;
+    if (drop.includes(k) || ACF_DERIVED.has(k)) continue;
     let x = v;
     if (ACF_BOOL.has(k) && (v === 0 || v === "0")) x = false;
     else if (ACF_BOOL.has(k) && (v === 1 || v === "1")) x = true;
@@ -8195,7 +8197,8 @@ function readAcf(path, g) {
   return { system: "acf", id: g.key, scope: posix2.dirname(path), file: path, label: title, noun: "field group", rank: "type", facts: f, raw, fields: acfFields(g.fields, "", ptr("fields")), under: [] };
 }
 var DRUPAL_DERIVED = ["_core", "dependencies"];
-var BUNDLE_CONFIG = { node: "node.type.", taxonomy_term: "taxonomy.vocabulary." };
+var BUNDLE_CONFIG = { node: "node.type.", taxonomy_term: "taxonomy.vocabulary.", media: "media.type.", paragraph: "paragraphs.paragraphs_type.", block_content: "block_content.type." };
+var BUNDLE_ID = /^(?:(?:node|media|block_content)\.type|paragraphs\.paragraphs_type|taxonomy\.vocabulary)\./;
 function drupalAllowed(v) {
   if (Array.isArray(v)) return v.map((x) => String(isObj(x) ? x.value ?? canon(x) : x));
   return isObj(v) ? Object.keys(v) : void 0;
@@ -8233,7 +8236,7 @@ function readDrupal(path, id, v) {
     const under = [`field.storage.${entity}.${String(v.field_name)}`, `${String(own(BUNDLE_CONFIG, entity) ?? "")}${String(v.bundle)}`];
     return { ...base, noun: "field", rank: "field", under };
   }
-  return { ...base, noun: id.startsWith("node.") ? "content type" : "vocabulary", rank: "type", under: [] };
+  return { ...base, noun: id.startsWith("taxonomy.") ? "vocabulary" : id.startsWith("node.") ? "content type" : `${parts2[0].replace("_content", "")} type`, rank: "type", under: [] };
 }
 var cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 var fmt = (v) => v === void 0 ? "not set" : v === Infinity ? "unlimited" : String(v);
@@ -8461,8 +8464,14 @@ function before(old, now) {
     meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => n))),
     keys: new Set(acf.flatMap((i) => allFields(i.fields).flatMap((f) => f.key === void 0 ? [] : [f.key]))),
     cloned: new Set(clones),
+    blocks: new Set(acf.flatMap((i) => blocksOf(i) ?? [])),
     apis: new Set(items.filter((i) => i.system === "strapi").flatMap(apiNames))
   };
+}
+function blocksOf(i) {
+  const rules = Array.isArray(i.raw.location) ? i.raw.location.flat() : [];
+  const blocks = rules.flatMap((r) => isObj(r) && r.param === "block" && r.operator === "==" && typeof r.value === "string" && r.value !== "all" ? [r.value] : []);
+  return rules.length > 0 && blocks.length === rules.length ? blocks : void 0;
 }
 var NEW = "new name";
 var BLIND = "A file of the old revision cannot be read, so the name may have been in use";
@@ -8551,6 +8560,7 @@ function addedItem(n, known, newBundle, add) {
   const Is = cap(what);
   if (n.facts.required?.[1] && !newBundle) return add("CM011", "", `${Is} was added as required, so content saved before without a value fails on the next save.`);
   const needed = n.system === "acf" ? n.fields.map(demands).find(Boolean) : void 0;
+  if (needed && blocksOf(n)?.every((b) => !known.blocks.has(b))) return add("CM900", needed.at, `${Is} was added with the required field ${show(needed.path)}, for a block that had no field group. The tool cannot tell whether that block is in use.`);
   if (needed) return add("CM011", needed.at, `${Is} was added with the required field ${show(needed.path)}, so content saved before without a value fails on the next save.`);
   const why = (() => {
     if (known.blind) return BLIND;
@@ -8584,7 +8594,7 @@ function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed = fals
         else if (w.system === "strapi" && w.file.match(STRAPI_TYPE)?.[2] === "extensions") add("CM900", "", `${cap(what)} was removed from src/extensions, so the one of the plugin takes its place. The tool does not have that one.`);
         else add(w.rank === "type" ? "CM001" : "CM003", "", `${cap(what)} was removed.`);
       } else if (n && !w) {
-        const newBundle = n.under.some((u) => /^(?:node\.type|taxonomy\.vocabulary)\./.test(u) && !old.items.has(u) && now.items.has(u));
+        const newBundle = n.under.some((u) => BUNDLE_ID.test(u) && !old.items.has(u) && now.items.has(u));
         if (newBundle && n.rank === "field") continue;
         if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);
       } else if (n && w) {
