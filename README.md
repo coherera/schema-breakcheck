@@ -67,6 +67,8 @@ npx schema-breakcheck diff old.json new.json --format json     # .yaml files too
 | 2 | something is unknown and nothing is breaking |
 | 3 | usage or git error |
 
+To run it before every commit, see [docs/pre-commit.md](docs/pre-commit.md).
+
 ## On every pull request
 
 ```yaml
