@@ -46,6 +46,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "build": "node scripts/build.mjs",
     "test": "npm run build && vitest run",
+    "quick": "node scripts/quick.mjs",
     "demo": "bash scripts/make-demo.sh"
   },
   "dependencies": {

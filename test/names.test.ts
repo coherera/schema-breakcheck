@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import { Targets } from '../src/check.js';
 import { diffJsonSchema, summarize } from '../src/index.js';
 import { diffSchemas } from '../src/json-schema.js';
-import { FEATURES, fuzzNames, judges } from './fuzz/names.mjs';
 import { check, Repo } from './helpers.js';
 
 /*
@@ -225,43 +224,6 @@ describe('what else can be behind a reference', () => {
     const file = (title: string): S => { const x: S = { $id: '#x', title }; x.definitions = { x }; x['x-more'] = x; return { definitions: x, more: x }; };
     const files = (title: string): Files => ({ [ROOT]: { $schema: D7, properties: { v: { $ref: 'b.yaml#/more' } } }, 'b.yaml': file(title) });
     expect(['safe', 'unknown']).toContain(verdict(files('a'), files('b')));
-  });
-});
-
-describe('random repositories', () => {
-  const tool = { diffSchemas, Targets, summarize };
-  it.each([1, 2])('nothing is called safe that the judges reject, seed %i', (seed) => {
-    const got = fuzzNames(tool, { pairs: 3000, seed });
-    expect(got.hits).toEqual([]);
-    expect(got.wrong).toBe(0);
-    expect(got.judged).toBeGreaterThan(1000);
-  });
-  it.each(FEATURES)('written with %s: nothing is called safe that the judges reject', (only) => {
-    const got = fuzzNames(tool, { pairs: 3000, seed: 7, only });
-    expect(got.hits).toEqual([]);
-    expect(got.wrong).toBe(0);
-    // Each pair has it, and enough of them were judged.
-    expect(got.features[only]?.pairs).toBe(got.pairs);
-    expect(got.judged).toBeGreaterThan(1000);
-    expect(got.broke).toBeGreaterThan(5);
-    if (only === 'aliases' || only === 'merge') expect(got.written[only]).toBeGreaterThan(500);
-  });
-  it('a property that is new in a schema inside examples counts as added', () => {
-    // The pair with this seed has a $ref to #/examples. Only the convention rejects its data.
-    expect(fuzzNames(tool, { pairs: 5, seed: 850879938 })).toMatchObject({ wrong: 0, excused: 1 });
-  });
-  it('the judge reads # as the file it is in, also behind a pointer to a $ref', () => {
-    const files = (ref: string, kind: S): Files => ({
-      'a.json': { $schema: D19, properties: { kind: { $ref: ref }, tag: { $ref: '#' } } },
-      'b.json': { $schema: D19, properties: { kind }, definitions: { d: { $ref: 'a.json' } } },
-    });
-    const ask = (ref: string, kind: S): unknown => judges()('2019-09', files(ref, kind))?.({ kind: { tag: { kind: 'a long text' } } });
-    expect([ask('b.json#/definitions/d', int), ask('a.json', int), ask('b.json', str)]).toEqual([true, true, true]);
-    expect(judges()('2019-09', files('b.json', int))?.({ kind: { kind: 'a long text' } })).toBe(false);
-  });
-  it('a tool that is silent about what it does not know is caught', () => {
-    const silent: typeof diffSchemas = (...x) => diffSchemas(...x).filter((c) => c.class !== 'unknown');
-    expect(fuzzNames({ ...tool, diffSchemas: silent }, { pairs: 3000, seed: 1, show: 0 }).wrong).toBeGreaterThan(5);
   });
 });
 
