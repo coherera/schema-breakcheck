@@ -7835,13 +7835,17 @@ var CORE_TAGS = new Set(["str", "int", "float", "bool", "null", "map", "seq"].ma
 var PLAIN_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+(?:[eE][+-]\d+)?)?$/;
 var PLAIN_WORD = /^(?:|~|null|Null|NULL|true|True|TRUE|false|False|FALSE)$/;
 var OTHER_IN_1_1 = [
-  /^(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|y|Y|n|N)$/,
+  // Some readers take these in any mix of capitals, `tRue` too.
+  /^(?:yes|no|on|off|y|n|true|false|null)$/i,
   // Numbers with `_`, in base 2, or in base 60.
-  /^[-+]?(?:0b[01_]+|0x[\da-fA-F_]+|\d[\d_]*(?:\.[\d_]*)?)$/,
+  /^[-+]?(?:0b[01_]+|0x[\da-fA-F_,]+|\d[\d_]*(?:\.[\d_]*)?)$/,
   /^[-+]?\d[\d_]*(?::[0-5]?\d)+(?:\.[\d_]*)?$/,
   /^[-+]?\.\d[\d_]*(?:[eE][-+]\d+)?$/,
   /^\d{4}-\d\d?-\d\d?(?:$|[Tt\s])/,
-  /^=$/
+  /^(?:=|<<)$/,
+  // Ruby: a number with commas, or with `_` in front, and a symbol.
+  /^[-+]?[\d_][\d_,]*(?:\.[\d_,]*)?(?:[eE][-+]?\d+)?$/,
+  /^:./
 ];
 var SHORT = /^[yYnN]$/;
 function differs(node, key) {
@@ -7862,13 +7866,15 @@ function parseSchemaYaml(text) {
       const where = at(path);
       odd.push(JSON.stringify([...where, what]));
     };
+    const tagged = (tag, path) => {
+      if (tag !== void 0 && !CORE_TAGS.has(tag)) note(`tag ${tag}`, path);
+    };
     if (doc.warnings.length > 0) odd.push("a warning of the parser");
     if (doc.directives?.yaml.explicit) odd.push("a %YAML directive");
     if (BREAKS_1_1.test(text)) odd.push("a line break of YAML 1.1");
     (0, import_yaml.visit)(doc, {
-      Node: (_, node, path) => {
-        if (!(0, import_yaml.isAlias)(node) && node.tag !== void 0 && !CORE_TAGS.has(node.tag)) note(`tag ${node.tag}`, path);
-      },
+      // The parser calls one function for each node, the closest one: text and numbers go to "Scalar" below.
+      Collection: (_, node, path) => tagged(node.tag, path),
       Pair: (_, pair2, path) => {
         const key = (0, import_yaml.isAlias)(pair2.key) ? pair2.key.resolve(doc) : pair2.key;
         const name = (0, import_yaml.isScalar)(key) ? key.value : key;
@@ -7877,6 +7883,7 @@ function parseSchemaYaml(text) {
       },
       Scalar: (position, node, path) => {
         const key = position === "key";
+        tagged(node.tag, path);
         if (key && SHORT.test(String(node.value))) short.set(JSON.stringify([...at(path), node.value]), node.type === "PLAIN");
         if (differs(node, key)) note(`${key ? "key " : ""}written ${String(node.source)}`, path);
       }
@@ -10863,7 +10870,7 @@ function parseTarget(text, path) {
   const json = parseJson(text);
   if (json.ok || !isYaml(path)) return json;
   const y = parseSchemaYaml(text);
-  return y.ok ? { ok: true, value: y.value, bigNumbers: inexactScalars(y.doc), odd: y.odd } : y;
+  return y.ok ? { ok: true, value: y.value, bigNumbers: inexactScalars(y.doc), odd: y.odd, short: y.short } : y;
 }
 function parseSchema(text, path) {
   if (!isYaml(path)) return parseJson(text);
@@ -10991,8 +10998,13 @@ var Targets = class {
   /** Numbers JavaScript would round, and what is odd, in the files read since the last call. */
   take() {
     const read3 = [...this.used].map((path) => this.get(path));
+    const short = /* @__PURE__ */ new Map();
+    for (const path of this.used) {
+      const p = this.get(path);
+      if (p?.ok) for (const [key, plain2] of p.short ?? []) short.set(JSON.stringify([path, key]), plain2);
+    }
     this.used.clear();
-    return { bigNumbers: read3.flatMap((p) => p.ok ? p.bigNumbers : []), odd: read3.flatMap(oddness) };
+    return { bigNumbers: read3.flatMap((p) => p.ok ? p.bigNumbers : []), odd: read3.flatMap(oddness), short };
   }
 };
 function finish(changes, found, skipped, notes) {
@@ -11016,7 +11028,8 @@ function compareSchema(oldText, newText, opts) {
   const sorted = (a, b) => JSON.stringify([...a, ...b].sort());
   if (sorted(o.bigNumbers, before2.bigNumbers) !== sorted(n.bigNumbers, after.bigNumbers)) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));
   const [was, is] = [sorted(oddness(o), before2.odd), sorted(oddness(n), after.odd)];
-  const requoted = [...n.short ?? []].some(([key, plain2]) => (o.short?.get(key) ?? plain2) !== plain2);
+  const gained = (was2, is2) => [...is2 ?? []].some(([key, plain2]) => (was2?.get(key) ?? plain2) !== plain2);
+  const requoted = gained(o.short, n.short) || gained(before2.short, after.short);
   if (requoted || (was !== "[]" || is !== "[]") && (was !== is || changes.length > 0)) {
     return { changes: [...changes.filter((c) => c.class !== "safe"), change("JS904", opts.label, "", ODD)] };
   }

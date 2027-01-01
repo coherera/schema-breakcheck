@@ -82,6 +82,12 @@ describe('what JSON cannot hold, or YAML readers take in different ways, is neve
     ['a binary tag', '  a: {const: "aGk="}\n', '  a: {const: !!binary aGk=}\n'],
     ['infinity', '  a: {maximum: 5}\n', '  a: {maximum: .inf}\n'],
     ['a merge key', '  a: {type: string}\n', '  a: {<<: {type: string}}\n'],
+    ['a merge key as a value', '  a: {const: "<<"}\n', '  a: {const: <<}\n'],
+    ['a number with commas', '  a: {const: "1,000"}\n', '  a:\n    const: 1,000\n'],
+    ['a number that starts with _', '  a: {const: "_12"}\n', '  a: {const: _12}\n'],
+    ['a truth value in a mix of capitals', '  a: {const: "tRue"}\n', '  a: {const: tRue}\n'],
+    ['a symbol of Ruby', '  a: {const: ":open"}\n', '  a:\n    const: :open\n'],
+    ['a tag without a name', '  a: {const: ""}\n', '  a:\n    const: !\n'],
   ])('%s', (_name, old, now) => {
     expect(rules(S(old), S(now))).toMatch(/unknown JS904/);
     expect(rules(S(old), S(now))).not.toMatch(/safe/);
@@ -92,6 +98,17 @@ describe('what JSON cannot hold, or YAML readers take in different ways, is neve
   });
   it('a coordinate named y is a name like any other', () => {
     expect(rules(S(A), S(`${A}  y: {type: number}\n`))).toBe('safe JS002');
+  });
+  it('a key y that loses its quotes in the target of a $ref', async () => {
+    const r = new Repo();
+    const defs = (y: string): string => `props:\n  type: object\n  properties:\n    ${y}: {type: string}\n`;
+    const schema = (more: string): string => `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"p":{"$ref":"defs.yaml#/props"}${more}}}`;
+    r.write('a.schema.json', schema('')).write('defs.yaml', defs('"y"'));
+    const base = r.commit();
+    r.write('defs.yaml', defs('y'));
+    expect((await check(r.dir, '--base', base)).rules).toEqual(['JS904 a.schema.json']);
+    r.write('a.schema.json', schema(',"q":{"type":"string"}'));
+    expect((await check(r.dir, '--base', base)).rules).toEqual(['JS904 a.schema.json']);
   });
   it('what breaks is still reported', () => {
     expect(rules(S(`  a: {type: string, default: yes}\n  b: {}\n`), S(`  a: {type: string, default: yes}\n`))).toBe('breaking JS001, unknown JS904');
@@ -181,4 +198,11 @@ describe('check', () => {
     other.write('common.yaml', 'const: yes\n').commit();
     expect((await check(other.dir, '--base', from)).rules).toEqual(['JS904 a.schema.json']);
   });
+});
+
+/* Written by another model that read docs/RULES.md and was asked to fool the tool. PyYAML or the yaml package, with ajv,
+ * found data that each of them breaks. */
+const ATTACKS = (read('attacks.json') as { yaml: { id: string; idea: string; old: string; new: string }[] }).yaml;
+it.each(ATTACKS)('attack $id: $idea', (c) => {
+  expect(['breaking', 'unknown']).toContain(summarize(onDisk(new Repo(), 'schema.yaml', c.old, c.new)).class);
 });

@@ -7,13 +7,17 @@ const PLAIN_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+(?:[eE][+-]\d+)?)?$/;
 const PLAIN_WORD = /^(?:|~|null|Null|NULL|true|True|TRUE|false|False|FALSE)$/;
 /** Text in YAML 1.2, and something else for a reader of YAML 1.1: a truth value, a number, a date or a special key. */
 const OTHER_IN_1_1 = [
-    /^(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|y|Y|n|N)$/,
+    // Some readers take these in any mix of capitals, `tRue` too.
+    /^(?:yes|no|on|off|y|n|true|false|null)$/i,
     // Numbers with `_`, in base 2, or in base 60.
-    /^[-+]?(?:0b[01_]+|0x[\da-fA-F_]+|\d[\d_]*(?:\.[\d_]*)?)$/,
+    /^[-+]?(?:0b[01_]+|0x[\da-fA-F_,]+|\d[\d_]*(?:\.[\d_]*)?)$/,
     /^[-+]?\d[\d_]*(?::[0-5]?\d)+(?:\.[\d_]*)?$/,
     /^[-+]?\.\d[\d_]*(?:[eE][-+]\d+)?$/,
     /^\d{4}-\d\d?-\d\d?(?:$|[Tt\s])/,
-    /^=$/,
+    /^(?:=|<<)$/,
+    // Ruby: a number with commas, or with `_` in front, and a symbol.
+    /^[-+]?[\d_][\d_,]*(?:\.[\d_,]*)?(?:[eE][-+]?\d+)?$/,
+    /^:./,
 ];
 /**
  * `y` and `n` as keys: most readers take them for text, and coordinates are named so. `short` says for each whether it has
@@ -42,6 +46,10 @@ export function parseSchemaYaml(text) {
             const where = at(path);
             odd.push(JSON.stringify([...where, what]));
         };
+        const tagged = (tag, path) => {
+            if (tag !== undefined && !CORE_TAGS.has(tag))
+                note(`tag ${tag}`, path);
+        };
         if (doc.warnings.length > 0)
             odd.push('a warning of the parser');
         if (doc.directives?.yaml.explicit)
@@ -49,10 +57,8 @@ export function parseSchemaYaml(text) {
         if (BREAKS_1_1.test(text))
             odd.push('a line break of YAML 1.1');
         visit(doc, {
-            Node: (_, node, path) => {
-                if (!isAlias(node) && node.tag !== undefined && !CORE_TAGS.has(node.tag))
-                    note(`tag ${node.tag}`, path);
-            },
+            // The parser calls one function for each node, the closest one: text and numbers go to "Scalar" below.
+            Collection: (_, node, path) => tagged(node.tag, path),
             Pair: (_, pair, path) => {
                 const key = isAlias(pair.key) ? pair.key.resolve(doc) : pair.key;
                 const name = isScalar(key) ? key.value : key;
@@ -64,6 +70,7 @@ export function parseSchemaYaml(text) {
             },
             Scalar: (position, node, path) => {
                 const key = position === 'key';
+                tagged(node.tag, path);
                 if (key && SHORT.test(String(node.value)))
                     short.set(JSON.stringify([...at(path), node.value]), node.type === 'PLAIN');
                 if (differs(node, key))
