@@ -1,0 +1,21 @@
+# A test only: the chain of jobs of publish.yml, with nothing built and nothing published.
+name: Test only, the release chain
+on: pull_request
+permissions: {}
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+    with:
+      long: true
+  check:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "check ran"
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "publish would run"
