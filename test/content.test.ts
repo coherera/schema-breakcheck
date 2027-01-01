@@ -81,6 +81,14 @@ describe('Strapi', () => {
     expect(brief(diff({ [API]: strapi({}) }, { [API]: strapi({}), 'src/api/b/content-types/b/schema.json': strapi({}) }))).toEqual(['CM900 unknown']);
   });
 
+  it('a name that Strapi keeps for itself is not new', () => {
+    for (const n of ['id', 'documentId', 'createdAt', 'created_by', 'locale', 'meta', '__component', 'strapi_x', 'status']) expect(brief(st({}, { [n]: title }))).toEqual([`CM900 unknown /attributes/${n}`]);
+    const plain = { options: { draftAndPublish: false } };
+    expect(brief(diff({ [API]: strapi({}, plain) }, { [API]: strapi({ status: title }, plain) }))).toEqual(['CM004 safe /attributes/status']);
+    expect(brief(diff({}, { [API]: strapi({ locale: title }) }))).toEqual(['CM900 unknown']);
+    expect(brief(diff({}, { 'src/api/x/content-types/x/schema.json': strapi({}, { collectionName: 'xs', info: { singularName: 'date-time', pluralName: 'date-times' } }) }))).toEqual(['CM900 unknown']);
+  });
+
   it('content types and components', () => {
     expect(brief(diff({ [API]: strapi({}) }, {}))).toEqual(['CM001 breaking']);
     expect(brief(diff({}, { [API]: strapi({ t: { ...title, required: true } }) }))).toEqual(['CM002 safe']);
@@ -179,6 +187,27 @@ describe('Advanced Custom Fields', () => {
     expect(brief(diff({ ...clone, [ACF]: group([]) }, { ...clone, [ACF]: group([text]) }))).toEqual(['CM900 unknown /fields/title']);
   });
 
+  it('names that ACF or WordPress may have saved already', () => {
+    const rows = { key: 'field_r', name: 'rows', type: 'repeater', sub_fields: [{ key: 'field_s', name: 'sub', type: 'text' }] };
+    for (const name of ['_title', 'Title', 'rows_0_sub', 'ROWS_12_sub']) expect(brief(acf([text, rows], [text, rows, { key: 'field_n', name, type: 'text' }]))).toEqual([`CM900 unknown /fields/${name}`]);
+    expect(brief(diff({}, { [ACF]: group([{ ...text, name: '_thumbnail_id' }]) }))).toEqual(['CM900 unknown']);
+  });
+
+  it('the first choice is the default when there is no other', () => {
+    const pick = (order: string[], over: object = {}): object => ({ type: 'radio', choices: Object.fromEntries(order.map((c) => [c, c])), ...over });
+    expect(field(pick(['a', 'b']), pick(['b', 'a']))).toEqual(['CM020 warning /fields/title/choices']);
+    expect(field(pick(['a']), pick(['b', 'a']))).toEqual(['CM010 warning /fields/title/choices', 'CM020 warning /fields/title/choices']);
+    for (const over of [{ default_value: 'a' }, { allow_null: 1 }, { type: 'checkbox' }, { type: 'select', multiple: 1 }]) expect(field(pick(['a', 'b'], over), pick(['b', 'a'], over))).toEqual([]);
+  });
+
+  it('a title is a name for readers of GraphQL', () => {
+    const g = (title: string, over: object): Files => ({ [ACF]: group([], { title, ...over }) });
+    const both = (over: object): string[] => brief(diff(g('A', over), g('B', over)));
+    expect(both({})).toEqual(['CM019 safe /title']);
+    expect(both({ show_in_graphql: 1 })).toEqual(['CM900 unknown /title']);
+    expect(both({ show_in_graphql: 1, graphql_field_name: 'x' })).toEqual(['CM019 safe /title']);
+  });
+
   it('a new block may be new to content too, and it may not', () => {
     const on = (value: string): object => ({ location: [[{ param: 'block', operator: '==', value }]] });
     const added = { 'acf-json/group_2.json': group([{ ...text, required: 1 }], { key: 'group_2', ...on('acf/card') }) };
@@ -225,7 +254,7 @@ describe('Drupal', () => {
     expect(dr(S, storage(), storage({ settings: { max_length: 100 } }))).toEqual(['CM015 breaking /settings/max_length']);
     const list = (v: unknown): string => storage({ type: 'list_string', settings: { allowed_values: v } });
     expect(dr(S, list([{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]), list([{ value: 'a', label: 'A' }]))).toEqual(['CM009 breaking /settings/allowed_values']);
-    expect(dr(S, list([{ value: 'a', label: 'A' }]), list([{ value: 'a', label: 'X' }]))).toEqual(['CM019 safe /settings/allowed_values']);
+    expect(dr(S, list([{ value: 'a', label: 'A' }]), list([{ value: 'a', label: 'X' }]))).toEqual(['CM021 warning /settings/allowed_values']);
     expect(dr(S, storage(), storage({ uuid: 'u9' }))).toEqual(['CM900 unknown /uuid']);
     expect(dr(S, storage(), storage({ translatable: false }))).toEqual(['CM900 unknown /translatable']);
     expect(dr(S, storage(), storage({ dependencies: { module: ['x'] } }))).toEqual([]);
@@ -265,6 +294,12 @@ describe('Drupal', () => {
     const both = { [N]: page, 'modules/custom/x/config/install/node.type.page.yml': page };
     expect(brief(diffContent(both, { [N]: page }))).toEqual(['CM900 unknown']);
     expect(brief(diffContent({ [N]: page }, both))).toEqual(['CM900 unknown']);
+  });
+
+  it('only a name with the prefix of Drupal is surely free', () => {
+    const at = (name: string): string[] => brief(diffContent({}, { [`${D}/field.storage.node.${name}.yml`]: storage({ id: `node.${name}`, field_name: name }) }));
+    for (const ok of ['field_b', 'body', 'comment']) expect(at(ok)).toEqual(['CM004 safe']);
+    for (const no of ['title', 'status', 'price', `field_${'x'.repeat(27)}`]) expect(at(no)).toEqual(['CM900 unknown']);
   });
 
   it('media, block and paragraph types', () => {
@@ -336,6 +371,24 @@ describe('check', () => {
     repo.commit();
     repo.write(API, { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object' }).commit();
     expect((await check(repo)).changes.map((c) => c.rule)).toContain('CM902');
+  });
+
+  it('the types of a Drupal module are not a JSON Schema, and a JSON Schema beside them is', async () => {
+    const types = (label: string): string => `x.settings:\n  type: config_object\n  label: ${label}\n  mapping:\n    a:\n      type: string\n`;
+    const at = 'modules/x/config/schema/x.schema.yml';
+    const repo = new Repo().write(at, types('A'));
+    repo.commit();
+    repo.write(at, types('B')).commit();
+    expect([(await check(repo)).result, (await check(repo)).changes]).toEqual(['no-files', []]);
+    const other = new Repo().write(at, 'type: object\nproperties:\n  a:\n    type: string\n');
+    other.commit();
+    other.write(at, 'type: object\nproperties:\n  a:\n    type: integer\n').commit();
+    expect((await check(other)).result).toBe('breaking');
+    // No type at the top: every entry looks like one of Drupal's, but for the names of the keywords.
+    const bare = new Repo().write(at, 'items:\n  type: string\n');
+    bare.commit();
+    bare.write(at, 'items:\n  type: integer\n').commit();
+    expect((await check(bare)).result).toBe('breaking');
   });
 
   it('a repository with none of the three is answered as before', async () => {

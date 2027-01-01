@@ -7,7 +7,7 @@ import { asJson, parseSchemaYaml } from './yaml-schema.js';
 import { contentPlace, diffContent, isContent, unreadable } from './content.js';
 import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './dbt.js';
 import { Git, UserError, type Entry } from './git.js';
-import { diffSchemas, idsOf, type Finder, type SchemaDiffOptions } from './json-schema.js';
+import { diffSchemas, idsOf, LISTED, type Finder, type SchemaDiffOptions } from './json-schema.js';
 import { change, CLASS_ORDER, summarize, type Change, type Summary } from './types.js';
 import { addressOf, canon, fileUrl, globToRegExp, inSkippedDir, isObj, isUrl, own, readings, roughUrl } from './util.js';
 
@@ -291,6 +291,17 @@ function maySaySomething(text: string): boolean {
 
 const onlyDbtKeys = (keys: string[]): boolean => keys.some((k) => k !== 'version') && keys.every((k) => DBT_KEYS.has(k));
 
+const DRUPAL_PLACE = /(?:^|\/)config\/schema\/[^/]+\.schema\.yml$/;
+
+/** Drupal modules describe their settings in files that have the name of a schema file: a list of types, each with a parent type. */
+function isDrupalTypes(path: string, text: string): boolean {
+  if (!DRUPAL_PLACE.test(path)) return false;
+  const y = parseSchemaYaml(text);
+  if (!y.ok || !isObj(y.value)) return false;
+  const all = Object.entries(y.value);
+  return all.length > 0 && all.every(([k, v]) => !LISTED.has(k) && isObj(v) && typeof v.type === 'string');
+}
+
 /** Does this file name a draft? One that cannot be parsed is judged on its text, with the escapes in it resolved. */
 function saysSchema(text: string): boolean {
   const parsed = parseJson(text);
@@ -410,7 +421,7 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   const areSchemas = new Map<string, boolean>();
   const isSchema = (e: Entry | undefined): boolean => {
     if (!e || !maybeSchema(e)) return false;
-    if (namedSchema(e.path)) return true;
+    if (namedSchema(e.path)) return !(schemaGlobs.length === 0 && isFile(e) && isDrupalTypes(e.path, content(e)));
     const known = areSchemas.get(e.oid);
     if (known !== undefined) return known;
     const t = tooBig(e) ? undefined : text(e);

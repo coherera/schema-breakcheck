@@ -8411,6 +8411,12 @@ function diffThing(sys, w, n, what, base, add) {
     }
   }
   const labels = sys === "acf" ? relabeled(own(w.raw, "choices"), own(n.raw, "choices")) : [];
+  const allowed = "settings.allowed_values";
+  if (sys === "drupal" && a.lists[allowed] && canon(a.lists[allowed]) === canon(b.lists[allowed]) && canon(own(w.raw, allowed)) !== canon(own(n.raw, allowed))) {
+    say2("CM021", allowed, `The label of an allowed value of ${what} changed. Drupal shows the label to readers.`);
+  }
+  const [start, now] = [w, n].map((t) => t.facts.type && SAME.includes(t.facts.type[1]) && !t.facts.many?.[1] && !t.facts.nullable?.[1] && own(t.raw, "default_value") === void 0 ? t.facts.lists.choices?.[0] : void 0);
+  if (start !== void 0 && now !== void 0 && start !== now) add("CM020", base + pointer("choices"), `The first choice of ${what} went from ${show(start)} to ${show(now)}. There is no default, so an editor starts from the first.`);
   if (labels.length > 0 && [w, n].some((t) => ["label", "array"].includes(String(own(t.raw, "return_format"))))) {
     say2("CM021", "choices", `${Is} gives readers the label of a choice, and the label changed for ${showList(labels)}.`);
   }
@@ -8437,13 +8443,10 @@ function diffThing(sys, w, n, what, base, add) {
   const take = (rule, keys, message, proof) => {
     if (keys.length > 0) add(rule, base + pointer(keys[0]), message, proof);
   };
-  const isLabels = (k) => {
-    if (sys === "acf") return k === "choices" && labels.length > 0 && canon(Object.keys(own(w.raw, k)).sort()) === canon(Object.keys(own(n.raw, k)).sort());
-    const [x, y] = [drupalAllowed(own(w.raw, k)), drupalAllowed(own(n.raw, k))];
-    return sys === "drupal" && k === "settings.allowed_values" && x !== void 0 && canon(x) === canon(y);
-  };
+  const isLabels = (k) => sys === "acf" && k === "choices" && labels.length > 0 && canon(Object.keys(own(w.raw, k)).sort()) === canon(Object.keys(own(n.raw, k)).sort());
+  const isName = (k) => sys === "acf" && k === "title" && [w, n].some((t) => own(t.raw, "show_in_graphql") && !own(t.raw, "graphql_field_name"));
   const defaults = left.filter((k) => DEFAULTS[sys].includes(k));
-  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) || isLabels(k) || sys === "acf" && k === "display" && b.type === void 0 && a.type === void 0);
+  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) && !isName(k) || isLabels(k) || sys === "acf" && k === "display" && b.type === void 0 && a.type === void 0);
   const unjudged = left.filter((k) => !defaults.includes(k) && !cosmetic.includes(k));
   take("CM020", defaults, `The default of ${what} changed, so content saved without a value gets another one.`);
   take("CM900", unjudged, `${Is} has settings that changed and that the tool cannot judge: ${named(unjudged)}.`);
@@ -8458,6 +8461,11 @@ function metaNames(fields, before2 = "") {
 }
 var allFields = (fields) => fields.flatMap((f) => [f, ...allFields(f.kids ?? [])]);
 var column = (name) => name.toLowerCase().replace(/[_-]/g, "");
+var STRAPI_OWN = /* @__PURE__ */ new Set(["id", "documentid", "createdat", "updatedat", "publishedat", "createdby", "updatedby", "createdbyid", "updatedbyid", "entryid", "localizations", "meta", "locale"]);
+var STRAPI_MODELS = /* @__PURE__ */ new Set(["boolean", "date", "datetime", "time", "upload", "document", "then", "rest"]);
+var ownAttribute = (name, i) => name.startsWith("__") || column(name).startsWith("strapi") || STRAPI_OWN.has(column(name)) || column(name) === "status" && i.raw["options.draftAndPublish"] === true;
+var saved = (name) => name.toLowerCase().replace(/_\d+(?=_)/g, "");
+var freeInDrupal = (id) => /^field\.storage\.[^.]+\.(?:field_.{1,26}|body|comment)$/.test(id);
 var apiNames = (i) => ["info.singularName", "info.pluralName", "collectionName"].flatMap((k) => typeof i.raw[k] === "string" && i.raw[k] !== "" ? [i.raw[k]] : []);
 function before(old, now) {
   const items = [...old.items.values()].flat();
@@ -8466,7 +8474,7 @@ function before(old, now) {
   return {
     blind: old.broken.size > 0,
     ids: new Set(old.items.keys()),
-    meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => n))),
+    meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => saved(n)))),
     keys: new Set(acf.flatMap((i) => allFields(i.fields).flatMap((f) => f.key === void 0 ? [] : [f.key]))),
     cloned: new Set(clones),
     blocks: new Set(acf.flatMap((i) => blocksOf(i) ?? [])),
@@ -8480,6 +8488,7 @@ function blocksOf(i) {
 }
 var NEW = "new name";
 var BLIND = "A file of the old revision cannot be read, so the name may have been in use";
+var UNDERSCORE = "For every field, ACF also saves the key under the name with `_` before it, and WordPress has names of that form too";
 var EXTENDS = "It stands in src/extensions, where a file takes the place of the one that a plugin has";
 var demands = (f) => f.facts.required?.[1] ? f : f.facts.type?.[1] === "group" ? (f.kids ?? []).map(demands).find(Boolean) : void 0;
 function addedField(g, siblings, of) {
@@ -8493,10 +8502,12 @@ function addedField(g, siblings, of) {
     if (known.blind) return BLIND;
     if (item.system === "strapi") {
       if (item.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
+      if (ownAttribute(g.name, item)) return "Strapi keeps that name for itself";
       return siblings.some((s) => column(s.name) === column(g.name)) ? "Another field is saved under almost the same name" : void 0;
     }
     const inside = [g, ...allFields(g.kids ?? [])];
-    if (metaNames([g], of.meta).some(([n]) => known.meta.has(n))) return "ACF already saves a value under that name";
+    if (`${of.meta}${g.name}`.startsWith("_")) return UNDERSCORE;
+    if (metaNames([g], of.meta).some(([n]) => known.meta.has(saved(n)))) return "ACF already saves a value under that name";
     if (inside.some((f) => f.key !== void 0 && known.keys.has(f.key))) return "Its key was in use";
     if ([item.id, ...of.around].some((k) => known.cloned.has(k))) return "A clone field copies the fields around it to another place";
     return void 0;
@@ -8572,7 +8583,10 @@ function addedItem(n, known, newBundle, add) {
     if (known.ids.has(n.id)) return "Another folder had one with this id";
     if (n.system === "strapi" && n.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
     if (n.system === "strapi" && apiNames(n).some((x) => known.apis.has(x))) return "Its API name or table was in use";
-    if (n.system === "acf" && metaNames(n.fields).some(([x]) => known.meta.has(x))) return "ACF already saves a value under the name of one of its fields";
+    if (n.system === "strapi" && (n.fields.some((f) => ownAttribute(f.name, n)) || apiNames(n).some((x) => STRAPI_MODELS.has(column(x)) || column(x).startsWith("strapi")))) return "Strapi keeps one of its names for itself";
+    if (n.system === "drupal" && n.id.startsWith("field.storage.") && !freeInDrupal(n.id)) return "Drupal or a module may keep that name for itself";
+    if (n.system === "acf" && n.fields.some((f) => f.name.startsWith("_"))) return UNDERSCORE;
+    if (n.system === "acf" && metaNames(n.fields).some(([x]) => known.meta.has(saved(x)))) return "ACF already saves a value under the name of one of its fields";
     if (n.system === "acf" && allFields(n.fields).some((f) => f.key !== void 0 && known.keys.has(f.key))) return "The key of one of its fields was in use";
     return void 0;
   })();
@@ -11068,6 +11082,14 @@ function maySaySomething(text) {
   return !(y.ok && isObj(y.value) && Object.keys(y.value).every((k) => k === "models" || DBT_KEYS.has(k)));
 }
 var onlyDbtKeys = (keys) => keys.some((k) => k !== "version") && keys.every((k) => DBT_KEYS.has(k));
+var DRUPAL_PLACE = /(?:^|\/)config\/schema\/[^/]+\.schema\.yml$/;
+function isDrupalTypes(path, text) {
+  if (!DRUPAL_PLACE.test(path)) return false;
+  const y = parseSchemaYaml(text);
+  if (!y.ok || !isObj(y.value)) return false;
+  const all = Object.entries(y.value);
+  return all.length > 0 && all.every(([k, v]) => !LISTED.has(k) && isObj(v) && typeof v.type === "string");
+}
 function saysSchema(text) {
   const parsed2 = parseJson(text);
   if (parsed2.ok) return /json-schema\.org/i.test(String(own(parsed2.value, "$schema") ?? ""));
@@ -11168,7 +11190,7 @@ function checkRepo(git, opts) {
   const areSchemas = /* @__PURE__ */ new Map();
   const isSchema = (e) => {
     if (!e || !maybeSchema(e)) return false;
-    if (namedSchema(e.path)) return true;
+    if (namedSchema(e.path)) return !(schemaGlobs.length === 0 && isFile(e) && isDrupalTypes(e.path, content(e)));
     const known = areSchemas.get(e.oid);
     if (known !== void 0) return known;
     const t = tooBig(e) ? void 0 : text(e);

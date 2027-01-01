@@ -499,6 +499,13 @@ function diffThing(sys: System, w: Thing, n: Thing, what: string, base: string, 
     }
   }
   const labels = sys === 'acf' ? relabeled(own(w.raw, 'choices'), own(n.raw, 'choices')) : [];
+  const allowed = 'settings.allowed_values';
+  if (sys === 'drupal' && a.lists[allowed] && canon(a.lists[allowed]) === canon(b.lists[allowed]) && canon(own(w.raw, allowed)) !== canon(own(n.raw, allowed))) {
+    say('CM021', allowed, `The label of an allowed value of ${what} changed. Drupal shows the label to readers.`);
+  }
+  // Without a default, an editor starts from the first choice.
+  const [start, now] = [w, n].map((t) => (t.facts.type && SAME.includes(t.facts.type[1]) && !t.facts.many?.[1] && !t.facts.nullable?.[1] && own(t.raw, 'default_value') === undefined ? t.facts.lists.choices?.[0] : undefined));
+  if (start !== undefined && now !== undefined && start !== now) add('CM020', base + pointer('choices'), `The first choice of ${what} went from ${show(start)} to ${show(now)}. There is no default, so an editor starts from the first.`);
   if (labels.length > 0 && [w, n].some((t) => ['label', 'array'].includes(String(own(t.raw, 'return_format'))))) {
     say('CM021', 'choices', `${Is} gives readers the label of a choice, and the label changed for ${showList(labels)}.`);
   }
@@ -528,14 +535,12 @@ function diffThing(sys: System, w: Thing, n: Thing, what: string, base: string, 
     if (keys.length > 0) add(rule, base + pointer(keys[0] as string), message, proof);
   };
   // Choices that differ only in their labels, where readers get the stored value.
-  const isLabels = (k: string): boolean => {
-    if (sys === 'acf') return k === 'choices' && labels.length > 0 && canon(Object.keys(own(w.raw, k) as Obj).sort()) === canon(Object.keys(own(n.raw, k) as Obj).sort());
-    const [x, y] = [drupalAllowed(own(w.raw, k)), drupalAllowed(own(n.raw, k))];
-    return sys === 'drupal' && k === 'settings.allowed_values' && x !== undefined && canon(x) === canon(y);
-  };
+  const isLabels = (k: string): boolean => sys === 'acf' && k === 'choices' && labels.length > 0 && canon(Object.keys(own(w.raw, k) as Obj).sort()) === canon(Object.keys(own(n.raw, k) as Obj).sort());
+  // WPGraphQL makes the name of a type from the title when it is given no other.
+  const isName = (k: string): boolean => sys === 'acf' && k === 'title' && [w, n].some((t) => own(t.raw, 'show_in_graphql') && !own(t.raw, 'graphql_field_name'));
   const defaults = left.filter((k) => DEFAULTS[sys].includes(k));
   // A layout has no type. Its `display` is how the editor shows it, and that of a clone field is how values are saved.
-  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) || isLabels(k) || (sys === 'acf' && k === 'display' && b.type === undefined && a.type === undefined));
+  const cosmetic = left.filter((k) => (COSMETIC[sys].includes(k) && !isName(k)) || isLabels(k) || (sys === 'acf' && k === 'display' && b.type === undefined && a.type === undefined));
   const unjudged = left.filter((k) => !defaults.includes(k) && !cosmetic.includes(k));
   take('CM020', defaults, `The default of ${what} changed, so content saved without a value gets another one.`);
   take('CM900', unjudged, `${Is} has settings that changed and that the tool cannot judge: ${named(unjudged)}.`);
@@ -557,6 +562,24 @@ const allFields = (fields: Field[]): Field[] => fields.flatMap((f) => [f, ...all
 
 /** Strapi turns both `myName` and `my_name` into the same column. */
 const column = (name: string): string => name.toLowerCase().replace(/[_-]/g, '');
+
+/**
+ * Names that Strapi keeps for itself, from RESERVED_ATTRIBUTE_NAMES and RESERVED_MODEL_NAMES in its @strapi/utils. Strapi
+ * compares them in snake case, and this is a little stricter.
+ */
+const STRAPI_OWN = new Set(['id', 'documentid', 'createdat', 'updatedat', 'publishedat', 'createdby', 'updatedby', 'createdbyid', 'updatedbyid', 'entryid', 'localizations', 'meta', 'locale']);
+const STRAPI_MODELS = new Set(['boolean', 'date', 'datetime', 'time', 'upload', 'document', 'then', 'rest']);
+const ownAttribute = (name: string, i: Item): boolean =>
+  name.startsWith('__') || column(name).startsWith('strapi') || STRAPI_OWN.has(column(name)) || (column(name) === 'status' && i.raw['options.draftAndPublish'] === true);
+
+/** A name as ACF saves it: without the numbers of rows, and the database does not tell capitals apart. */
+const saved = (name: string): string => name.toLowerCase().replace(/_\d+(?=_)/g, '');
+
+/**
+ * Drupal refuses a field with the name of a base field, and modules add base fields of their own. It puts `field_` before
+ * the names that people choose, and `body` and `comment` are fields of core. Names have at most 32 characters.
+ */
+const freeInDrupal = (id: string): boolean => /^field\.storage\.[^.]+\.(?:field_.{1,26}|body|comment)$/.test(id);
 
 /** What stands in the way of the proof `new name`, for anything added to this revision of this system. */
 interface Before {
@@ -582,7 +605,7 @@ function before(old: Side, now: Side): Before {
   return {
     blind: old.broken.size > 0,
     ids: new Set(old.items.keys()),
-    meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => n))),
+    meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => saved(n)))),
     keys: new Set(acf.flatMap((i) => allFields(i.fields).flatMap((f) => (f.key === undefined ? [] : [f.key])))),
     cloned: new Set(clones),
     blocks: new Set(acf.flatMap((i) => blocksOf(i) ?? [])),
@@ -599,6 +622,7 @@ function blocksOf(i: Item): string[] | undefined {
 
 const NEW = 'new name';
 const BLIND = 'A file of the old revision cannot be read, so the name may have been in use';
+const UNDERSCORE = 'For every field, ACF also saves the key under the name with `_` before it, and WordPress has names of that form too';
 const EXTENDS = 'It stands in src/extensions, where a file takes the place of the one that a plugin has';
 
 /** Would an editor of existing content have to fill in something? Rows of a repeater or a layout do not exist yet. */
@@ -626,10 +650,12 @@ function addedField(g: Field, siblings: Field[], of: Of): void {
     if (known.blind) return BLIND;
     if (item.system === 'strapi') {
       if (item.file.match(STRAPI_TYPE)?.[2] === 'extensions') return EXTENDS;
+      if (ownAttribute(g.name, item)) return 'Strapi keeps that name for itself';
       return siblings.some((s) => column(s.name) === column(g.name)) ? 'Another field is saved under almost the same name' : undefined;
     }
     const inside = [g, ...allFields(g.kids ?? [])];
-    if (metaNames([g], of.meta).some(([n]) => known.meta.has(n))) return 'ACF already saves a value under that name';
+    if (`${of.meta}${g.name}`.startsWith('_')) return UNDERSCORE;
+    if (metaNames([g], of.meta).some(([n]) => known.meta.has(saved(n)))) return 'ACF already saves a value under that name';
     if (inside.some((f) => f.key !== undefined && known.keys.has(f.key))) return 'Its key was in use';
     if ([item.id, ...of.around].some((k) => known.cloned.has(k))) return 'A clone field copies the fields around it to another place';
     return undefined;
@@ -723,7 +749,10 @@ function addedItem(n: Item, known: Before, newBundle: boolean, add: Add): void {
     if (known.ids.has(n.id)) return 'Another folder had one with this id';
     if (n.system === 'strapi' && n.file.match(STRAPI_TYPE)?.[2] === 'extensions') return EXTENDS;
     if (n.system === 'strapi' && apiNames(n).some((x) => known.apis.has(x))) return 'Its API name or table was in use';
-    if (n.system === 'acf' && metaNames(n.fields).some(([x]) => known.meta.has(x))) return 'ACF already saves a value under the name of one of its fields';
+    if (n.system === 'strapi' && (n.fields.some((f) => ownAttribute(f.name, n)) || apiNames(n).some((x) => STRAPI_MODELS.has(column(x)) || column(x).startsWith('strapi')))) return 'Strapi keeps one of its names for itself';
+    if (n.system === 'drupal' && n.id.startsWith('field.storage.') && !freeInDrupal(n.id)) return 'Drupal or a module may keep that name for itself';
+    if (n.system === 'acf' && n.fields.some((f) => f.name.startsWith('_'))) return UNDERSCORE;
+    if (n.system === 'acf' && metaNames(n.fields).some(([x]) => known.meta.has(saved(x)))) return 'ACF already saves a value under the name of one of its fields';
     if (n.system === 'acf' && allFields(n.fields).some((f) => f.key !== undefined && known.keys.has(f.key))) return 'The key of one of its fields was in use';
     return undefined;
   })();

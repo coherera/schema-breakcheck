@@ -664,7 +664,8 @@ function sameFiles(x: Side, y: Side): boolean {
 
 const placeOf = (n: Node): string => n.ctx.side.place(n);
 
-const LISTED = new Set([...SCHEMA_MAPS, ...SCHEMA_LISTS, ...SCHEMA_VALUES, ...IDENTITY, '$ref', '$dynamicRef', '$recursiveRef', 'enum', 'const']);
+/** Keywords that hold a schema, schemas, a name or a value to compare. */
+export const LISTED = new Set([...SCHEMA_MAPS, ...SCHEMA_LISTS, ...SCHEMA_VALUES, ...IDENTITY, '$ref', '$dynamicRef', '$recursiveRef', 'enum', 'const']);
 /** A keyword in which the tool does not know what is a schema. */
 const isOpaque = (k: string): boolean => !LISTED.has(k) && !isAnnotation(k);
 

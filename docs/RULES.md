@@ -196,7 +196,7 @@ In the path of a file no character has a meaning of its own, so `b%40c.json` is 
 
 ### Schema files written in YAML
 
-A `*.schema.yaml` or `*.schema.yml` file, and a YAML file that `--schemas` matches, is compared like a JSON file: the same rules, the same classes, the same exit code. Which files are read as YAML goes by their name, `.yaml` or `.yml`.
+A `*.schema.yaml` or `*.schema.yml` file, and a YAML file that `--schemas` matches, is compared like a JSON file: the same rules, the same classes, the same exit code. Which files are read as YAML goes by their name, `.yaml` or `.yml`. A `config/schema/*.schema.yml` file in which every entry is one of Drupal's own types is not a JSON Schema and is left out, unless `--schemas` matches it.
 
 - **dbt files stay dbt files.** A file with a top-level `models:` in a dbt project is compared by the DBT rules. Below a dbt project, a file with no other top-level keys than those of dbt property files (`version`, `sources`, `seeds`, `snapshots`, `macros`, `exposures`, `metrics`, `semantic_models`, `analyses`, `groups`, `saved_queries`, `unit_tests`) is not read. When such a file has the name of a schema file and changed, a note says how many there are. `dbt_project.yml` is never a schema.
 - **A file that cannot be read** is JS902 when its text changed: no YAML, more than one document, a key twice, an empty file, more aliases than the parser expands, or an alias inside its own anchor.
@@ -248,8 +248,8 @@ A type, field group or vocabulary is known by its id, not by its path. When two 
 | CM017 | Strapi `singularName` or `pluralName` changed. The address of the API is built from them | breaking |
 | CM018 | ACF `return_format` or `new_lines` changed, so readers get the value in another form | breaking |
 | CM019 | only settings that editors see changed, with the proof `documentation` | safe |
-| CM020 | default changed: Strapi `default`, ACF and Drupal `default_value` | warning |
-| CM021 | ACF label of a choice changed where `return_format` is `label` or `array`, so readers get it | warning |
+| CM020 | default changed: Strapi `default`, ACF and Drupal `default_value`; another first choice in an ACF `select`, `radio` or `button_group` with one value, no `default_value` and no `allow_null` | warning |
+| CM021 | label of a choice changed where readers get it: ACF with the `return_format` `label` or `array`, and Drupal `allowed_values` | warning |
 | CM022 | a Strapi field no longer `private`, or an ACF group now in the REST API | warning |
 | CM900 | any other change, and anything added that cannot be proven new. The message names the keys | unknown |
 | CM901 | type changed and one of the two is not a type of the system itself, such as a plugin type or a Strapi `customField` | unknown |
@@ -259,21 +259,24 @@ A type, field group or vocabulary is known by its id, not by its path. When two 
 
 - Strapi: `description`, `configurable`, `info.displayName`, `info.description`, `info.icon`.
 - ACF: `label`, `title`, `instructions`, `description`, `placeholder`, `prepend`, `append`, `wrapper`, `aria-label`, `collapsed`, `ui`, `ui_on_text`, `ui_off_text`, `layout`, `display` of a layout, `button_label`, `display_format`, `first_day`, `toolbar`, `media_upload`, `tabs`, `delay`, `rows`, `preview_size`, `message`, `pagination`, `rows_per_page`, `ajax`, `elements`, `multi_expand`, `open`, `placement`, `toggle`, `custom_choice_button_text`, `menu_order`, `position`, `style`, `label_placement`, `instruction_placement`, `hide_on_screen`, `display_title`, and the labels of `choices` where readers get the stored value.
-- Drupal: `label`, `description`, `name`, `help`, `weight`, and the labels of `allowed_values`.
+- Drupal: `label`, `description`, `name`, `help`, `weight`.
+
+The `title` of an ACF group is CM900 where WPGraphQL makes a name from it: `show_in_graphql` is on and there is no `graphql_field_name`.
 
 A label is safe in the sense of the JSON Schema `title`: the tool does not judge what the words mean.
 
 **Drupal YAML** is read as YAML 1.2. When a file has something that other YAML readers take in another way, as listed under [Schema files written in YAML](#schema-files-written-in-yaml), such as a date without quotes, a change to it is also CM900 and nothing in that file is `safe`.
 
-**Not compared.** `modified`, `local`, `local_file` and `parent_repeater` in ACF, `dependencies` and `_core` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple` and `show_in_rest`, and `0` is "no limit" except on number and range fields.
+**Not compared.** `modified`, `local`, `local_file` and `parent_repeater` in ACF, `dependencies` and `_core` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields. The order of ACF choices counts only for the default, and cannot be seen when the values are whole numbers. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple` and `show_in_rest`, and `0` is "no limit" except on number and range fields.
 
 ### When something added is new
 
 CM002 and CM004 need the proof `new name`, which is about the files in the repository: a field or type that only exists in a database or in code is not seen. The answer is CM900 when any of these holds.
 
 - A content model of the old revision cannot be read or followed.
-- Strapi: the file is in `src/extensions`, where it takes the place of a plugin's own; another attribute differs only in case, `_` or `-`; the API name or table was in use.
-- ACF: a value is saved already under the name (`group_field`), or a key was in use; a `clone` field copies the group or a field around the new one.
+- Strapi: the file is in `src/extensions`, where it takes the place of a plugin's own; another attribute differs only in case, `_` or `-`; the API name or table was in use; it is a name that Strapi keeps for itself, such as `id`, `locale` or `createdAt`.
+- ACF: a value is saved already under the name (`group_field`, `repeater_0_field`), in capitals or not; the name begins with `_`; a key was in use; a `clone` field copies the group or a field around the new one.
+- Drupal: the name of a field storage does not begin with `field_`, or is longer than 32 characters. `body` and `comment` are fine.
 - Any: another folder had the same id.
 
 ## dbt (property YAML only: no dbt install, no manifest, no warehouse)
