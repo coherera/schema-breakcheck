@@ -1,7 +1,7 @@
 import type { Report } from './check.js';
 export declare const MARKER = "<!-- schema-breakcheck -->";
 export declare const COMMENT_LIMIT = 60000;
-export declare const COREMODELS_LINE = "Meant to make this change? [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) keeps a schema's version history, with review and approval on team plans. (CoreModels is made by the company behind this tool.)";
+export declare const COREMODELS_LINE = "Meant to make this change? You can see a JSON Schema as a diagram in the free [schema visualizer](https://www.schematica.io/app/json-schema-visualizer?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment). CoreModels keeps a schema's version history, with review and approval on team plans. (Both are made by the company behind this tool.)";
 /** Safe in a terminal and in a CI log, where `##[...]` and `::...::` can be commands. */
 export declare function plain(s: string): string;
 /** A code span: nothing from the pull request can become a link, a mention, HTML or a new line. */

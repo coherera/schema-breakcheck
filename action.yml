@@ -24,7 +24,7 @@ inputs:
     required: false
     default: 'true'
   coremodels-link:
-    description: End the comment with one line about CoreModels, made by the company behind this tool, when something is breaking.
+    description: End the comment with one line about a free schema visualizer and CoreModels, made by the company behind this tool, when something is breaking.
     required: false
     default: 'true'
   github-token:

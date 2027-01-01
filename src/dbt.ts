@@ -145,7 +145,11 @@ function read(files: Record<string, string>): Side {
   return side;
 }
 
+/** Both sides are maps from a file path to its text. Anything else is refused: no finding would read as `safe`. */
 export function diffDbt(oldFiles: Record<string, string>, newFiles: Record<string, string>): Change[] {
+  for (const files of [oldFiles, newFiles] as unknown[]) {
+    if (typeof files !== 'object' || files === null || Array.isArray(files)) throw new TypeError('diffDbt takes two objects that map a file path to the text of that file.');
+  }
   const old = read(oldFiles);
   const now = read(newFiles);
   const out: Change[] = [];

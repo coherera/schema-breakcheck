@@ -1,10 +1,10 @@
 # schema-breakcheck
 
-Reports breaking changes in JSON Schema files and dbt property YAML between two git revisions. It runs as a command line tool or as a GitHub Action.
+A pull request changes two lines of a schema. Who does it break?
 
-It is for people who review changes to a schema that others depend on: an API or event payload described in JSON Schema, or dbt models that other teams query. `check` reads both revisions from git, and takes the new one from your working tree unless you name a commit. `diff` reads two files from disk. There is no account, no key and no telemetry. The only network use is the pull request comment, which only the Action makes.
+**schema-breakcheck** compares JSON Schema files and dbt model YAML between two git revisions, and calls each change `breaking`, `warning`, `safe` or `unknown`. It runs as a command line tool or as a GitHub Action. There is no account, no key and no telemetry.
 
-It is made by ARAMAI, which also makes CoreModels, and it is published under ARAMAI's `coherera` organisation on GitHub.
+It calls a change `safe` only when it has a proof. When it cannot decide, it says `unknown` and does not guess.
 
 <!-- demo:start (written by scripts/make-demo.sh, do not edit) -->
 
@@ -45,36 +45,19 @@ $ echo $?
 
 <!-- demo:end -->
 
-Each change is `breaking`, `warning`, `safe` or `unknown`. A change is `safe` only when the tool has a proof of it, and the JSON output names the proof. Without one it is `unknown`: the tool cannot decide, and says so. One convention is part of this: adding an optional property to an open object is `safe`, although data that already had an undeclared property with that name could now be rejected. [docs/RULES.md](docs/RULES.md) lists every rule.
+## Try it
 
-## dbt
-
-**A column dropped from a model without an enforced contract is a warning, not breaking.** Without `contract: {enforced: true}`, the YAML is only documentation: dbt does not hold the model to it, so a column can leave the YAML and stay in the table, or the other way round. The files cannot prove which it was. With an enforced contract, the same change is breaking. Use `--strict` if you want warnings to fail too.
-
-Only a contract stated on the model itself counts. One that is inherited from `dbt_project.yml` is not seen. When something in that file changes that can reach a model, such as `models`, `vars` or `data_tests`, the result is `unknown` and names the changed keys. The same goes for a model whose file moves to a folder that has other settings there.
-
-## Command line
-
-Needs Node 20 or newer, and git.
-
-**It is not on npm yet.** Do not run `npx schema-breakcheck` or install that name from npm: until we publish it, a package with that name is not ours. Use a clone. The built files are in the repository, so there is nothing to build:
+Needs Node 20 or newer, and git. In a repository with JSON Schema files or a dbt project:
 
 ```sh
-git clone https://github.com/coherera/schema-breakcheck.git
-cd schema-breakcheck && npm ci --omit=dev --ignore-scripts && npm link
+npx schema-breakcheck check
 ```
 
-`npm link` puts the `schema-breakcheck` command on your path. Then, in your own repository:
+That compares your working tree with the merge base of `origin/HEAD`, `origin/main` or `origin/master`, the first that exists. To name the revisions, or to compare two files without git:
 
 ```sh
-# the working tree against the merge base with origin/HEAD, origin/main or origin/master
-schema-breakcheck check
-
-# two revisions, and fail on warnings too
-schema-breakcheck check --base v1.4.0 --head HEAD --strict
-
-# two files, without git
-schema-breakcheck diff old.json new.json --format json
+npx schema-breakcheck check --base v1.4.0 --head HEAD --strict   # fail on warnings too
+npx schema-breakcheck diff old.json new.json --format json
 ```
 
 | Exit code | Meaning |
@@ -84,17 +67,7 @@ schema-breakcheck diff old.json new.json --format json
 | 2 | something is unknown and nothing is breaking |
 | 3 | usage or git error |
 
-Files it looks at, under the current folder:
-
-- `*.schema.json`, and any `.json` file whose top-level `$schema` names json-schema.org
-- `.yml` and `.yaml` files with a top-level `models:`, in or below a folder that has a `dbt_project.yml`
-- the `dbt_project.yml` that applies to them
-- any file in the repository that a `$ref` in those schemas leads to, wherever it is
-- otherwise nothing inside `node_modules`, `target`, `dbt_packages` or `dist`
-
-`--schemas '<glob>'` and `--dbt '<glob>'` replace the first and second line. Both can be repeated. Run `schema-breakcheck --help` for the rest.
-
-## GitHub Action
+## On every pull request
 
 ```yaml
 name: Schema check
@@ -115,26 +88,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the base commit has to be there
-      - uses: coherera/schema-breakcheck@main # no release yet: replace main with a full commit SHA
+      - uses: coherera/schema-breakcheck@v0.1.0
 ```
 
-The job fails when something is breaking. When nothing is breaking but a change is `unknown`, the job passes with a warning annotation, and the comment says what could not be judged. The command line tool exits with 2 there.
+The job fails when something is breaking. **`unknown` does not fail the job:** it passes with a warning annotation, and the comment says what could not be judged. The command line tool exits with 2 there. Set `strict: true` to fail on warnings and on `unknown`.
 
-It always writes the result to the job summary. It posts one comment on the pull request when there is something to look at, and keeps that comment up to date. When every change is safe or nothing changed, it posts none, and a comment from an earlier run is updated to say that the changes are gone. A pull request from a fork has a read-only token, so there the comment is left out and the check result stays the same.
+## What the answers mean
 
-| Input | Default | |
-|---|---|---|
-| `base` | base commit of the pull request | compared through the merge base |
-| `strict` | `false` | fail on warnings and on `unknown` too |
-| `schemas`, `dbt` | the files listed above | globs, one per line |
-| `comment` | `true` | post and update the comment |
-| `coremodels-link` | `true` | end the comment with the line about CoreModels when something is breaking |
-| `github-token` | `${{ github.token }}` | used for the comment |
-| `working-directory` | `.` | only files under this folder are checked |
+The JSON output names the proof behind every `safe`. One convention is part of this: adding an optional property to an open object is `safe`, although data that already had an undeclared property with that name could now be rejected. [docs/RULES.md](docs/RULES.md) lists every rule.
 
-Outputs: `result` (`breaking`, `unknown`, `warning`, `safe`, `no-files` or `error`), `breaking`, `warnings` and `unknown` (counts).
+## dbt
 
-When something is breaking, the comment ends with one line that links to CoreModels, a product of the company that makes this tool. The link carries `utm` tags, so that we can count visits that come from it; nothing else is counted. `coremodels-link: false` turns the line off.
+**A column dropped from a model without an enforced contract is a warning, not breaking.** Without `contract: {enforced: true}`, the YAML is only documentation: dbt does not hold the model to it, so a column can leave the YAML and stay in the table, or the other way round. The files cannot prove which it was. With an enforced contract, the same change is breaking. Use `--strict` if you want warnings to fail too.
+
+Only a contract stated on the model itself counts. One that is inherited from `dbt_project.yml` is not seen. When something in that file changes that can reach a model, such as `models`, `vars` or `data_tests`, the result is `unknown` and names the changed keys. The same goes for a model whose file moves to a folder that has other settings there.
 
 ## What it does not do
 
@@ -152,6 +119,36 @@ When something is breaking, the comment ends with one line that links to CoreMod
 - **dbt's own contract checks** compare a project with a saved manifest and need dbt installed; this reads only YAML and file names, so it needs less and sees less.
 - **oasdiff** compares OpenAPI documents, which this tool does not read; if your schemas live in an OpenAPI file, use oasdiff.
 
+## Which files it reads
+
+`check` reads both revisions from git, and takes the new one from your working tree unless you name a commit. `diff` reads two files from disk. Files it looks at, under the current folder:
+
+- `*.schema.json`, and any `.json` file whose top-level `$schema` names json-schema.org
+- `.yml` and `.yaml` files with a top-level `models:`, in or below a folder that has a `dbt_project.yml`
+- the `dbt_project.yml` that applies to them
+- any file in the repository that a `$ref` in those schemas leads to, wherever it is
+- otherwise nothing inside `node_modules`, `target`, `dbt_packages` or `dist`
+
+`--schemas '<glob>'` and `--dbt '<glob>'` replace the first and second line. Both can be repeated. Run `schema-breakcheck --help` for the rest.
+
+## The Action in detail
+
+It always writes the result to the job summary. It posts one comment on the pull request when there is something to look at, and keeps that comment up to date. When every change is safe or nothing changed, it posts none, and a comment from an earlier run is updated to say that the changes are gone. A pull request from a fork has a read-only token, so there the comment is left out and the check result stays the same.
+
+| Input | Default | |
+|---|---|---|
+| `base` | base commit of the pull request | compared through the merge base |
+| `strict` | `false` | fail on warnings and on `unknown` too |
+| `schemas`, `dbt` | the files listed above | globs, one per line |
+| `comment` | `true` | post and update the comment |
+| `coremodels-link` | `true` | end the comment with the line about the schema visualizer and CoreModels when something is breaking |
+| `github-token` | `${{ github.token }}` | used for the comment |
+| `working-directory` | `.` | only files under this folder are checked |
+
+Outputs: `result` (`breaking`, `unknown`, `warning`, `safe`, `no-files` or `error`), `breaking`, `warnings` and `unknown` (counts).
+
+When something is breaking, the comment ends with one line that links to a free JSON Schema visualizer and names CoreModels. Both are made by the company that makes this tool. The link carries `utm` tags, so that we can count visits that come from it; nothing else is counted. `coremodels-link: false` turns the line off. The comment is the only network use, and only the Action makes it.
+
 ## Library
 
 ```ts
@@ -159,10 +156,17 @@ import { diffJsonSchema, diffDbt, summarize } from 'schema-breakcheck';
 
 const changes = diffJsonSchema(oldSchema, newSchema, { file: 'order.schema.json' });
 console.log(summarize(changes).class);
+
+// dbt: a path and the text of the file, for each revision
+diffDbt({ 'models/orders.yml': oldText }, { 'models/orders.yml': newText });
 ```
+
+## Help us make it better
+
+The most useful thing you can send is a wrong answer: [the two versions of the schema and the line the tool printed](https://github.com/coherera/schema-breakcheck/issues/new/choose). When the answer was wrong, your example becomes a test that every later change has to pass. If you would like to write code, the [good first issues](https://github.com/coherera/schema-breakcheck/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) say where to start and how we both know it is done. You get a first answer within two business days; [MAINTAINERS.md](https://github.com/coherera/schema-breakcheck/blob/main/MAINTAINERS.md) says who answers, and how.
 
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). What changed in each version is in [CHANGELOG.md](https://github.com/coherera/schema-breakcheck/blob/main/CHANGELOG.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md) and [MAINTAINERS.md](https://github.com/coherera/schema-breakcheck/blob/main/MAINTAINERS.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
-Built by ARAMAI (https://aramai.net)
+Made by [ARAMAI](https://aramai.net), which also makes CoreModels, and published under its `coherera` organisation on GitHub.
