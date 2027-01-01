@@ -142,8 +142,15 @@ describe('check', () => {
     const r = await check(repo.dir, '--base', base);
     expect(r.rules).toEqual(['DBT004 dbt/models/_x.schema.yml', 'JS001 a.schema.yaml', 'JS001 b.schema.yml', 'JS001 dbt/order.schema.yaml', 'JS001 twin.schema.json']);
     expect(r.code).toBe(1);
-    expect(r.skipped.map((s) => s.file)).toEqual(['dbt/models/_s.schema.yml']);
+    expect(r.skipped).toEqual([]);
     expect((await cli(repo.dir, 'check', '--base', base)).out).toContain('Not looked at: 1 schema file(s)');
+    expect((await cli(repo.dir, 'check', '--base', base)).out).toContain('Not looked at: 1 changed dbt property file(s)');
+  });
+  it('does not count such a dbt file as found, so it never adds to what was checked', async () => {
+    const other = new Repo().write('dbt_project.yml', 'name: p\n').write('_s.schema.yml', 'version: 2\nsources: []\n');
+    const from = other.commit();
+    const r = await check(other.dir, '--base', from);
+    expect([r.found, r.checked, r.skipped]).toEqual([1, 1, []]); // dbt_project.yml, as in 0.1.0
   });
   it('reads a YAML file that --schemas matches', async () => {
     const r = await check(repo.dir, '--base', base, '--schemas', 'api/*.yaml');

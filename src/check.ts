@@ -417,6 +417,7 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   };
   /** Under a dbt project, a file with nothing but the keys of dbt property files. */
   const isOtherDbt = (e: Entry | undefined): boolean => !!e && isFile(e) && isYaml(e.path) && inProject(e.path) && onlyDbtKeys(topKeys(content(e)));
+  let unreadDbt = 0;
   for (const { old, now } of pairs) {
     const label = (now ?? old)?.path as string;
     if (isDbt(old) || isDbt(now)) {
@@ -427,8 +428,8 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
       continue;
     }
     if ([old, now].some((e) => e && maybeSchema(e)) && [old, now].every((e) => !e || isOtherDbt(e))) {
-      found++;
-      skipped.push({ file: label, reason: 'it is a dbt property file without models:, which the tool does not read' });
+      // Not counted as found: a run that looked at nothing else has to say `no-files`, not `safe`.
+      if (old?.oid !== now?.oid) unreadDbt++;
       continue;
     }
     if ([old, now].every((e) => !e || seenElsewhere(e)) && (!old || !now || old.real === now.real)) continue;
@@ -529,6 +530,7 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
 
   const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && SCHEMA_NAME.test(p)).length;
   if (ignored > 0) notes.push(`Not looked at: ${ignored} schema file(s) (*.schema.json, *.schema.yaml, *.schema.yml) inside node_modules, target, dbt_packages or dist.`);
+  if (unreadDbt > 0) notes.push(`Not looked at: ${unreadDbt} changed dbt property file(s) without models: that have the name of a schema file.`);
   if (described > 0 && described === found) notes.push('No JSON Schema or dbt model files were found, only dbt_project.yml.');
   if (git.treeId(mergeBase) === git.treeId(headTree)) notes.push('The base and the head have the same content, so there was nothing to compare.');
   return finish(changes, found, skipped, notes);
