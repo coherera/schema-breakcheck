@@ -131,6 +131,8 @@ declare class Side {
     /** Follows a JSON pointer. */
     private point;
 }
+/** Keywords that hold a schema, schemas, a name or a value to compare. */
+export declare const LISTED: Set<string>;
 export interface SchemaDiffOptions {
     file?: string;
     /** Path in the old revision, when the file was renamed. */

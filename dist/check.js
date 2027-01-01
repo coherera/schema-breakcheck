@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, posix, resolve, sep } from 'node:path';
-import { visit } from 'yaml';
+import { parseDocument, visit } from 'yaml';
 import { Links } from './links.js';
 import { asJson, parseSchemaYaml } from './yaml-schema.js';
+import { contentPlace, diffContent, isContent, unreadable } from './content.js';
 import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './dbt.js';
 import { Git, UserError } from './git.js';
-import { diffSchemas, idsOf } from './json-schema.js';
+import { diffSchemas, idsOf, LISTED } from './json-schema.js';
 import { change, CLASS_ORDER, summarize } from './types.js';
 import { addressOf, canon, fileUrl, globToRegExp, inSkippedDir, isObj, isUrl, own, readings, roughUrl } from './util.js';
 const MAX_JSON = 20 * 1024 * 1024;
@@ -46,6 +47,8 @@ function inexactScalars(doc) {
     });
     return out;
 }
+/** In YAML a text without quotes can look like a number, such as a uuid, so the parser has to say which is which. */
+const inexact = (text, path) => (isYaml(path) ? inexactScalars(parseDocument(text, { uniqueKeys: false })) : inexactNumbers(text));
 /** The target of a `$ref`: JSON, or YAML when the file name says so. */
 function parseTarget(text, path) {
     const json = parseJson(text);
@@ -260,6 +263,17 @@ function maySaySomething(text) {
     return !(y.ok && isObj(y.value) && Object.keys(y.value).every((k) => k === 'models' || DBT_KEYS.has(k)));
 }
 const onlyDbtKeys = (keys) => keys.some((k) => k !== 'version') && keys.every((k) => DBT_KEYS.has(k));
+const DRUPAL_PLACE = /(?:^|\/)config\/schema\/[^/]+\.schema\.yml$/;
+/** Drupal modules describe their settings in files that have the name of a schema file: a list of types, each with a parent type. */
+function isDrupalTypes(path, text) {
+    if (!DRUPAL_PLACE.test(path))
+        return false;
+    const y = parseSchemaYaml(text);
+    if (!y.ok || !isObj(y.value))
+        return false;
+    const all = Object.entries(y.value);
+    return all.length > 0 && all.every(([k, v]) => !LISTED.has(k) && isObj(v) && typeof v.type === 'string');
+}
 /** Does this file name a draft? One that cannot be parsed is judged on its text, with the escapes in it resolved. */
 function saysSchema(text) {
     const parsed = parseJson(text);
@@ -329,8 +343,10 @@ function checkRepo(git, opts) {
     const sizes = git.sizes([...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && maybeSchema(e)));
     const tooBig = (e) => maybeSchema(e) && !namedSchema(e.path) && (sizes.get(e.oid) ?? 0) > MAX_JSON;
     const maybeDbt = (e) => !inSkippedDir(e.path) && !isProjectFile(e.path) && (dbtGlobs.length > 0 ? matches(dbtGlobs, e.path) : inScope(e.path) && isYaml(e.path));
+    /** In the place where Strapi, ACF or Drupal keep their content models. */
+    const maybeContent = (e) => inScope(e.path) && !inSkippedDir(e.path) && contentPlace(e.path) !== undefined;
     // Unchanged files are read too: what they point to with $ref may have changed.
-    const read = git.blobs([...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && ((maybeSchema(e) && !tooBig(e)) || maybeDbt(e) || (isProjectFile(e.path) && !inSkippedDir(e.path)))));
+    const read = git.blobs([...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && ((maybeSchema(e) && !tooBig(e)) || maybeDbt(e) || maybeContent(e) || (isProjectFile(e.path) && !inSkippedDir(e.path)))));
     for (const [oid, buf] of read)
         blobs.set(oid, buf);
     const text = (e) => (e && isFile(e) ? content(e) : undefined);
@@ -375,7 +391,7 @@ function checkRepo(git, opts) {
         if (!e || !maybeSchema(e))
             return false;
         if (namedSchema(e.path))
-            return true;
+            return !(schemaGlobs.length === 0 && isFile(e) && isDrupalTypes(e.path, content(e)));
         const known = areSchemas.get(e.oid);
         if (known !== undefined)
             return known;
@@ -393,11 +409,43 @@ function checkRepo(git, opts) {
         const [a, b] = [oldLinks.walk(e.via.link), newLinks.walk(e.via.link)];
         return !!a && !!b && 'path' in a && 'path' in b && a.path === b.path;
     };
+    const seenElsewhereAt = (e) => {
+        if (!e.via || !e.real || !maybeContent({ ...e, path: e.real }))
+            return false;
+        const [a, b] = [oldLinks.walk(e.via.link), newLinks.walk(e.via.link)];
+        return !!a && !!b && 'path' in a && 'path' in b && a.path === b.path;
+    };
     /** Under a dbt project, a file with nothing but the keys of dbt property files. */
     const isOtherDbt = (e) => !!e && isFile(e) && isYaml(e.path) && inProject(e.path) && onlyDbtKeys(topKeys(content(e)));
     let unreadDbt = 0;
+    let unfollowed = false;
+    // Content models. They are compared together at the end: one change can be spread over several files.
+    const [oldContent, newContent] = [{}, {}];
+    const holdsContent = (e) => !!e && maybeContent(e) && (isLink(e) || (isFile(e) && isContent(e.path, content(e))));
     for (const { old, now } of pairs) {
         const label = (now ?? old)?.path;
+        const viaFolder = [old, now].every((e) => !e || seenElsewhereAt(e)) && (!old || !now || old.real === now.real);
+        if (!viaFolder && (holdsContent(old) || holdsContent(now))) {
+            // A file that is also a JSON Schema or a dbt file is counted and compared as that too.
+            const also = [old, now].some((e) => isSchema(e) || isDbt(e));
+            if (!also)
+                found++;
+            if (isLink(old) || isLink(now)) {
+                unfollowed = true;
+                skipped.push({ file: label, reason: NO_WAY });
+                if (!old || !now || strayed(old, now))
+                    changes.push(change('CM902', label, '', STRAYED));
+            }
+            else {
+                for (const [e, into] of [[old, oldContent], [now, newContent]])
+                    if (e && maybeContent(e) && isFile(e))
+                        into[e.path] = content(e);
+                if (!also && [old, now].some((e) => e && maybeContent(e) && isFile(e) && unreadable(e.path, content(e))))
+                    skipped.push({ file: label, reason: 'could not be read as a content model' });
+            }
+            if (!also)
+                continue;
+        }
         if (isDbt(old) || isDbt(now)) {
             // dbt files stay dbt files. One that was or becomes a JSON Schema is not compared as either.
             const schema = [old, now].find((e) => e && !isDbt(e) && isSchema(e) && isFile(e) && maySaySomething(content(e)));
@@ -457,6 +505,7 @@ function checkRepo(git, opts) {
         if (r.skipped)
             skipped.push({ file: label, reason: r.skipped });
     }
+    changes.push(...diffContent(oldContent, newContent, { numbers: inexact, unfollowed }));
     // dbt
     /** A dbt_project.yml in the current folder, below it, or above it. */
     const governs = (p) => inScope(p) || git.prefix.startsWith(posix.dirname(p) === '.' ? '' : `${posix.dirname(p)}/`);

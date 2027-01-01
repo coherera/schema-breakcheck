@@ -1,5 +1,5 @@
 name: schema-breakcheck
-description: Report breaking changes in JSON Schema files and dbt property YAML on a pull request.
+description: Report breaking changes in JSON Schema files, dbt property YAML and content models on a pull request.
 author: ARAMAI
 branding:
   icon: git-pull-request
