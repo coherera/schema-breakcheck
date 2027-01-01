@@ -8015,7 +8015,13 @@ function looksLikeDrupal(id, v) {
   if (id.startsWith("taxonomy.")) return typeof v.vid === "string";
   return typeof (id.startsWith("node.") ? v.type : v.id) === "string";
 }
+var parsed = /* @__PURE__ */ new Map();
 function readFile(path, text) {
+  const key = `${path}\0${text}`;
+  if (!parsed.has(key)) parsed.set(key, parseFile(path, text));
+  return parsed.get(key);
+}
+function parseFile(path, text) {
   const system = contentPlace(path);
   if (!system) return void 0;
   const sure = !STRAPI_PART.test(path);
@@ -8309,7 +8315,6 @@ var COSMETIC = {
     "ui_on_text",
     "ui_off_text",
     "layout",
-    "display",
     "button_label",
     "display_format",
     "first_day",
@@ -8438,7 +8443,7 @@ function diffThing(sys, w, n, what, base, add) {
     return sys === "drupal" && k === "settings.allowed_values" && x !== void 0 && canon(x) === canon(y);
   };
   const defaults = left.filter((k) => DEFAULTS[sys].includes(k));
-  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) || isLabels(k));
+  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) || isLabels(k) || sys === "acf" && k === "display" && b.type === void 0 && a.type === void 0);
   const unjudged = left.filter((k) => !defaults.includes(k) && !cosmetic.includes(k));
   take("CM020", defaults, `The default of ${what} changed, so content saved without a value gets another one.`);
   take("CM900", unjudged, `${Is} has settings that changed and that the tool cannot judge: ${named(unjudged)}.`);
@@ -8608,6 +8613,7 @@ function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed = fals
   for (const file of old.odd.keys()) if (Object.hasOwn(newFiles, file) && !now.odd.has(file)) doubtful.add(file);
   for (const file of doubtful) adder(file)("CM900", "", "This file is YAML with something that YAML readers take in different ways, such as a date without quotes. The tool cannot judge what the change means to every reader.");
   const said = /* @__PURE__ */ new Set();
+  parsed.clear();
   return out.filter((c) => {
     if (c.class === "safe" && doubtful.has(c.file)) return false;
     const key = JSON.stringify(c);
@@ -11063,8 +11069,8 @@ function maySaySomething(text) {
 }
 var onlyDbtKeys = (keys) => keys.some((k) => k !== "version") && keys.every((k) => DBT_KEYS.has(k));
 function saysSchema(text) {
-  const parsed = parseJson(text);
-  if (parsed.ok) return /json-schema\.org/i.test(String(own(parsed.value, "$schema") ?? ""));
+  const parsed2 = parseJson(text);
+  if (parsed2.ok) return /json-schema\.org/i.test(String(own(parsed2.value, "$schema") ?? ""));
   return /"\$schema"\s*:\s*"[^"]*json-schema\.org/i.test(text.replace(/\\u([0-9a-f]{4})/gi, (_, hex2) => String.fromCharCode(parseInt(hex2, 16))));
 }
 function runCheck(opts) {
@@ -11234,10 +11240,10 @@ function checkRepo(git, opts) {
     }
     if (old && now && old.path !== now.path) changes.push(change("JS021", label, "", `The schema file moved here from ${old.path}. Anyone who reads it by its path has to follow.`));
     if (!old) {
-      const parsed = parseSchema(text(now) ?? "", now?.path);
-      if (!parsed.ok) {
-        skipped.push({ file: label, reason: `could not be parsed: ${parsed.reason}` });
-        changes.push(change("JS902", label, "", `This file could not be parsed: ${parsed.reason}.`));
+      const parsed2 = parseSchema(text(now) ?? "", now?.path);
+      if (!parsed2.ok) {
+        skipped.push({ file: label, reason: `could not be parsed: ${parsed2.reason}` });
+        changes.push(change("JS902", label, "", `This file could not be parsed: ${parsed2.reason}.`));
       }
       continue;
     }

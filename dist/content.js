@@ -33,8 +33,16 @@ function looksLikeDrupal(id, v) {
     // A node type names itself in `type`, and the other types in `id`.
     return typeof (id.startsWith('node.') ? v.type : v.id) === 'string';
 }
+/** One run asks about the same text several times, and parsing YAML is what takes long. diffContent empties it. */
+const parsed = new Map();
 /** One revision of one file. `undefined` when it is not a content model. */
 function readFile(path, text) {
+    const key = `${path}\0${text}`;
+    if (!parsed.has(key))
+        parsed.set(key, parseFile(path, text));
+    return parsed.get(key);
+}
+function parseFile(path, text) {
     const system = contentPlace(path);
     if (!system)
         return undefined;
@@ -368,7 +376,7 @@ function typeChange(sys, w, n) {
 const COSMETIC = {
     strapi: ['description', 'configurable', 'info.displayName', 'info.description', 'info.icon'],
     acf: [
-        'label', 'title', 'instructions', 'description', 'placeholder', 'prepend', 'append', 'wrapper', 'aria-label', 'collapsed', 'ui', 'ui_on_text', 'ui_off_text', 'layout', 'display', 'button_label', 'display_format',
+        'label', 'title', 'instructions', 'description', 'placeholder', 'prepend', 'append', 'wrapper', 'aria-label', 'collapsed', 'ui', 'ui_on_text', 'ui_off_text', 'layout', 'button_label', 'display_format',
         'first_day', 'toolbar', 'media_upload', 'tabs', 'delay', 'rows', 'preview_size', 'message', 'pagination', 'rows_per_page', 'ajax', 'elements', 'multi_expand', 'open', 'placement', 'toggle',
         'custom_choice_button_text', 'menu_order', 'position', 'style', 'label_placement', 'instruction_placement', 'hide_on_screen', 'display_title',
     ],
@@ -499,7 +507,8 @@ function diffThing(sys, w, n, what, base, add) {
         return sys === 'drupal' && k === 'settings.allowed_values' && x !== undefined && canon(x) === canon(y);
     };
     const defaults = left.filter((k) => DEFAULTS[sys].includes(k));
-    const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) || isLabels(k));
+    // A layout has no type. Its `display` is how the editor shows it, and that of a clone field is how values are saved.
+    const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) || isLabels(k) || (sys === 'acf' && k === 'display' && b.type === undefined && a.type === undefined));
     const unjudged = left.filter((k) => !defaults.includes(k) && !cosmetic.includes(k));
     take('CM020', defaults, `The default of ${what} changed, so content saved without a value gets another one.`);
     take('CM900', unjudged, `${Is} has settings that changed and that the tool cannot judge: ${named(unjudged)}.`);
@@ -736,6 +745,7 @@ export function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed
     for (const file of doubtful)
         adder(file)('CM900', '', 'This file is YAML with something that YAML readers take in different ways, such as a date without quotes. The tool cannot judge what the change means to every reader.');
     const said = new Set();
+    parsed.clear();
     return out.filter((c) => {
         if (c.class === 'safe' && doubtful.has(c.file))
             return false;

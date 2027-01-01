@@ -163,6 +163,10 @@ describe('Advanced Custom Fields', () => {
     const flex = (...layouts: string[]): object => ({ key: 'field_3', name: 'body', type: 'flexible_content', layouts: layouts.map((n) => ({ key: `layout_${n}`, name: n, sub_fields: [] })) });
     expect(brief(acf([flex('a')], [flex('a', 'b')]))).toEqual(['CM010 warning /fields/body/layouts/b']);
     expect(brief(acf([flex('a', 'b')], [flex('a')]))).toEqual(['CM003 breaking /fields/body/layouts/b']);
+    const shown = (display: string): object => ({ key: 'field_3', name: 'body', type: 'flexible_content', layouts: [{ key: 'layout_a', name: 'a', display, sub_fields: [] }] });
+    expect(brief(acf([shown('row')], [shown('block')]))).toEqual(['CM019 safe /fields/body/layouts/a/display']);
+    // On a clone field it decides how the values are saved and given out.
+    expect(field({ type: 'clone', display: 'seamless' }, { type: 'clone', display: 'group' })).toEqual(['CM900 unknown /fields/title/display']);
   });
 
   it('nothing is safe when the name is saved already, or copied elsewhere', () => {
