@@ -14,14 +14,14 @@ repos:
         name: schema-breakcheck
         entry: schema-breakcheck check
         language: node
-        additional_dependencies: ["github:coherera/schema-breakcheck#v0.1.0"]
+        additional_dependencies: ["schema-breakcheck@0.1.0"]
         pass_filenames: false
         files: \.(json|ya?ml)$
 ```
 
-Then run `pre-commit install` once. The first commit after that installs the tool from the `v0.1.0` tag on GitHub, which needs the network and takes a moment. Later commits reuse it. To move to a newer release, change the tag.
+Then run `pre-commit install` once. The first commit after that installs the tool from npm, which needs the network and takes a moment. Later commits reuse it. To move to a newer release, change the version.
 
-- `language: node` with `additional_dependencies` lets pre-commit install the tool itself, with Node 20 or newer. The package is not on npm yet, so it comes from the git tag. `dist/` is committed, so nothing is built.
+- `language: node` with `additional_dependencies` lets pre-commit install the tool itself, with Node 20 or newer.
 - `pass_filenames: false`: the tool compares two revisions and takes no file names.
 - `files` skips the hook when a commit changes no JSON or YAML file. Remove the line, or add `always_run: true`, if a `$ref` in your schemas leads to files with other names.
 
