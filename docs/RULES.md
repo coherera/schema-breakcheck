@@ -249,7 +249,7 @@ A type, field group or vocabulary is known by its id, not by its path. When two 
 | CM018 | ACF `return_format` or `new_lines` changed, so readers get the value in another form | breaking |
 | CM019 | only settings that editors see changed, with the proof `documentation` | safe |
 | CM020 | default changed: Strapi `default`, ACF and Drupal `default_value`; another first choice in an ACF `select`, `radio` or `button_group` with one value, no `default_value` and no `allow_null` | warning |
-| CM021 | label of a choice changed where readers get it: ACF with the `return_format` `label` or `array`, and Drupal `allowed_values` | warning |
+| CM021 | label changed where readers may get it: of an ACF choice with the `return_format` `label` or `array`, of a Drupal field, type or vocabulary, and of Drupal `allowed_values` | warning |
 | CM022 | a Strapi field no longer `private`, or an ACF group now in the REST API | warning |
 | CM900 | any other change, and anything added that cannot be proven new. The message names the keys | unknown |
 | CM901 | type changed and one of the two is not a type of the system itself, such as a plugin type or a Strapi `customField` | unknown |
@@ -258,8 +258,8 @@ A type, field group or vocabulary is known by its id, not by its path. When two 
 **Every key has an answer.** A key of a type or field that changed and that no rule above speaks about is CM900, or CM019 when it is on this list:
 
 - Strapi: `description`, `configurable`, `info.displayName`, `info.description`, `info.icon`.
-- ACF: `label`, `title`, `instructions`, `description`, `placeholder`, `prepend`, `append`, `wrapper`, `aria-label`, `collapsed`, `ui`, `ui_on_text`, `ui_off_text`, `layout`, `display` of a layout, `button_label`, `display_format`, `first_day`, `toolbar`, `media_upload`, `tabs`, `delay`, `rows`, `preview_size`, `message`, `pagination`, `rows_per_page`, `ajax`, `elements`, `multi_expand`, `open`, `placement`, `toggle`, `custom_choice_button_text`, `menu_order`, `position`, `style`, `label_placement`, `instruction_placement`, `hide_on_screen`, `display_title`, and the labels of `choices` where readers get the stored value.
-- Drupal: `label`, `description`, `name`, `help`, `weight`.
+- ACF: `label`, `title`, `instructions`, `description`, `placeholder`, `prepend`, `append`, `wrapper`, `aria-label`, `collapsed`, `ui`, `ui_on_text`, `ui_off_text`, `layout`, `display` of a layout, `button_label`, `display_format`, `first_day`, `toolbar`, `media_upload`, `tabs`, `delay`, `rows`, `preview_size`, `message`, `ajax`, `elements`, `multi_expand`, `open`, `placement`, `toggle`, `custom_choice_button_text`, `menu_order`, `position`, `style`, `label_placement`, `instruction_placement`, `hide_on_screen`, `display_title`, and the labels of `choices` where readers get the stored value.
+- Drupal: `description`, `help`, `weight`.
 
 The `title` of an ACF group is CM900 where WPGraphQL makes a name from it: `show_in_graphql` is on and there is no `graphql_field_name`.
 
@@ -267,15 +267,15 @@ A label is safe in the sense of the JSON Schema `title`: the tool does not judge
 
 **Drupal YAML** is read as YAML 1.2. When a file has something that other YAML readers take in another way, as listed under [Schema files written in YAML](#schema-files-written-in-yaml), such as a date without quotes, a change to it is also CM900 and nothing in that file is `safe`.
 
-**Not compared.** `modified`, `local`, `local_file` and `parent_repeater` in ACF, `dependencies` and `_core` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields. The order of ACF choices counts only for the default, and cannot be seen when the values are whole numbers. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple` and `show_in_rest`, and `0` is "no limit" except on number and range fields.
+**Not compared.** `modified`, `local`, `local_file` and `parent_repeater` in ACF, `_core` and the `config` and `content` lists of `dependencies` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields. The order of ACF choices counts only for the default, and cannot be seen when the values are whole numbers. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple` and `show_in_rest`, and `0` is "no limit" except on number and range fields.
 
 ### When something added is new
 
 CM002 and CM004 need the proof `new name`, which is about the files in the repository: a field or type that only exists in a database or in code is not seen. The answer is CM900 when any of these holds.
 
 - A content model of the old revision cannot be read or followed.
-- Strapi: the file is in `src/extensions`, where it takes the place of a plugin's own; another attribute differs only in case, `_` or `-`; the API name or table was in use; it is a name that Strapi keeps for itself, such as `id`, `locale` or `createdAt`.
-- ACF: a value is saved already under the name (`group_field`, `repeater_0_field`), in capitals or not; the name begins with `_`; a key was in use; a `clone` field copies the group or a field around the new one.
+- Strapi: the file is in `src/extensions`, where it takes the place of a plugin's own; another attribute differs only in case, `_` or `-`; the API name or table was in use; it is a name that Strapi or a plugin that comes with it keeps for itself, such as `id`, `locale` or `users`; another table begins with the name of this one, so that one of them may be the table of a relation.
+- ACF: a value is saved already under the name (`group_field`, `repeater_0_field`), in capitals or not; the name begins with `_`; a key was in use; a `clone` field copies the group or a field around the new one, or may save a value under its name; the new one is or holds a `clone` field.
 - Drupal: the name of a field storage does not begin with `field_`, or is longer than 32 characters. `body` and `comment` are fine.
 - Any: another folder had the same id.
 

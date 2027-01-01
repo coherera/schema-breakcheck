@@ -82,11 +82,25 @@ describe('Strapi', () => {
   });
 
   it('a name that Strapi keeps for itself is not new', () => {
-    for (const n of ['id', 'documentId', 'createdAt', 'created_by', 'locale', 'meta', '__component', 'strapi_x', 'status']) expect(brief(st({}, { [n]: title }))).toEqual([`CM900 unknown /attributes/${n}`]);
+    for (const n of ['$price', 'my-name', 'id', 'documentId', 'createdAt', 'created_by', 'locale', 'meta', '__component', 'strapi_x', 'status']) expect(brief(st({}, { [n]: title }))).toEqual([`CM900 unknown /attributes/${n}`]);
     const plain = { options: { draftAndPublish: false } };
     expect(brief(diff({ [API]: strapi({}, plain) }, { [API]: strapi({ status: title }, plain) }))).toEqual(['CM004 safe /attributes/status']);
     expect(brief(diff({}, { [API]: strapi({ locale: title }) }))).toEqual(['CM900 unknown']);
     expect(brief(diff({}, { 'src/api/x/content-types/x/schema.json': strapi({}, { collectionName: 'xs', info: { singularName: 'date-time', pluralName: 'date-times' } }) }))).toEqual(['CM900 unknown']);
+  });
+
+  it('a table that another type may have or get is not new', () => {
+    const type = (name: string, collectionName: string, attributes: object = {}): Files => ({ [`src/api/${name}/content-types/${name}/schema.json`]: strapi(attributes, { collectionName, info: { singularName: name, pluralName: `${name}-list` } }) });
+    const added = (collectionName: string): string[] => brief(diff(type('a', 'articles'), { ...type('a', 'articles'), ...type('b', collectionName) }));
+    expect(added('pages')).toEqual(['CM002 safe']);
+    for (const no of ['Articles', 'articles_tags_links', 'files', 'up_users', 'strapi_x']) expect(added(no)).toEqual(['CM900 unknown']);
+    const long = 'x'.repeat(50);
+    expect(brief(diff(type('a', `${long}1`), { ...type('a', `${long}1`), ...type('b', `${long}2`) }))).toEqual(['CM900 unknown']);
+    // The same the other way round: the relation makes the table.
+    const tags = { tags: { type: 'relation', relation: 'manyToMany', target: 'api::b.b' } };
+    const with_ = (table: string): string[] => brief(diff({ ...type('a', 'articles'), ...type('b', table) }, { ...type('a', 'articles', tags), ...type('b', table) }));
+    expect(with_('tags')).toEqual(['CM004 safe /attributes/tags']);
+    expect(with_('articles_tags_links')).toEqual(['CM900 unknown /attributes/tags']);
   });
 
   it('content types and components', () => {
@@ -163,7 +177,7 @@ describe('Advanced Custom Fields', () => {
 
   it('a key, code, and places are not judged', () => {
     expect(field({}, { key: 'field_9' })).toEqual(['CM900 unknown /fields/title/key']);
-    for (const k of ['conditional_logic', 'allow_in_bindings', 'esc_html', 'library', 'something']) expect(field({}, { [k]: 1 })).toEqual([`CM900 unknown /fields/title/${k}`]);
+    for (const k of ['conditional_logic', 'pagination', 'allow_in_bindings', 'esc_html', 'library', 'something']) expect(field({}, { [k]: 1 })).toEqual([`CM900 unknown /fields/title/${k}`]);
     expect(brief(diff({ [ACF]: group([]) }, { [ACF]: group([], { location: [[1]] }) }))).toEqual(['CM900 unknown /location']);
   });
 
@@ -191,6 +205,26 @@ describe('Advanced Custom Fields', () => {
     const rows = { key: 'field_r', name: 'rows', type: 'repeater', sub_fields: [{ key: 'field_s', name: 'sub', type: 'text' }] };
     for (const name of ['_title', 'Title', 'rows_0_sub', 'ROWS_12_sub']) expect(brief(acf([text, rows], [text, rows, { key: 'field_n', name, type: 'text' }]))).toEqual([`CM900 unknown /fields/${name}`]);
     expect(brief(diff({}, { [ACF]: group([{ ...text, name: '_thumbnail_id' }]) }))).toEqual(['CM900 unknown']);
+  });
+
+  it('a clone field brings fields that are not in the file', () => {
+    const lib = { 'acf-json/group_2.json': { key: 'group_2', title: 'Lib', fields: [{ key: 'field_t', name: 'label', type: 'text', required: 1 }] } };
+    const clone = (target: string): object => ({ key: 'field_c', name: 'hero', type: 'clone', clone: [target] });
+    const add = (a: object[], b: object[]): string[] => brief(diff({ ...lib, [ACF]: group(a) }, { ...lib, [ACF]: group(b) }));
+    expect(add([], [clone('field_t')])).toEqual(['CM900 unknown /fields/hero']);
+    expect(add([], [{ key: 'field_g', name: 'g', type: 'repeater', sub_fields: [clone('field_t')] }])).toEqual(['CM900 unknown /fields/g']);
+    expect(brief(diff(lib, { ...lib, [ACF]: group([clone('group_2')]) }))).toEqual(['CM900 unknown']);
+    // One that was there saves values under the names that it copies, with or without its own name before them.
+    const fresh = (name: string): object => ({ key: 'field_n', name, type: 'text' });
+    for (const target of ['field_t', 'group_2']) {
+      for (const name of ['label', 'hero_label']) expect(add([clone(target)], [clone(target), fresh(name)])).toEqual([`CM900 unknown /fields/${name}`]);
+      expect(add([clone(target)], [clone(target), fresh('other')])).toEqual(['CM004 safe /fields/other']);
+    }
+    // Not in these files, so its names are not known.
+    expect(add([clone('field_php')], [clone('field_php'), fresh('other')])).toEqual(['CM900 unknown /fields/other']);
+    // A clone of a clone, and one that goes round.
+    const two = { key: 'field_d', name: 'd', type: 'clone', clone: ['field_c', 'field_d'] };
+    expect(add([clone('field_t'), two], [clone('field_t'), two, fresh('d_hero_label')])).toEqual(['CM900 unknown /fields/d_hero_label']);
   });
 
   it('the first choice is the default when there is no other', () => {
@@ -257,12 +291,17 @@ describe('Drupal', () => {
     expect(dr(S, list([{ value: 'a', label: 'A' }]), list([{ value: 'a', label: 'X' }]))).toEqual(['CM021 warning /settings/allowed_values']);
     expect(dr(S, storage(), storage({ uuid: 'u9' }))).toEqual(['CM900 unknown /uuid']);
     expect(dr(S, storage(), storage({ translatable: false }))).toEqual(['CM900 unknown /translatable']);
-    expect(dr(S, storage(), storage({ dependencies: { module: ['x'] } }))).toEqual([]);
+    // The lists of modules decide whether an import works. Drupal works out the rest from the file.
+    const needs = (dependencies: object): string => storage({ dependencies });
+    expect(dr(S, needs({ module: ['a', 'b'], config: ['x'] }), needs({ module: ['b', 'a'] }))).toEqual([]);
+    expect(dr(S, needs({ module: ['a'] }), needs({ module: ['a', 'b'] }))).toEqual(['CM900 unknown /dependencies/module']);
+    expect(dr(S, storage(), needs({ enforced: { module: ['x'] } }))).toEqual(['CM900 unknown /dependencies/enforced']);
   });
 
   it('field', () => {
     expect(dr(F, inst(), inst({ required: true }))).toEqual(['CM011 breaking /required']);
-    expect(dr(F, inst(), inst({ label: 'B' }))).toEqual(['CM019 safe /label']);
+    expect(dr(F, inst(), inst({ label: 'B' }))).toEqual(['CM021 warning /label']);
+    expect(dr(F, inst(), inst({ description: 'B' }))).toEqual(['CM019 safe /description']);
     expect(dr(F, inst(), inst({ default_value: [1] }))).toEqual(['CM020 warning /default_value']);
     expect(dr(F, inst(), inst({ field_type: 'integer' }))).toEqual(['CM006 breaking /field_type']);
     expect(dr(F, inst(), inst({ settings: { prefix: '$' } }))).toEqual(['CM900 unknown /settings/prefix']);
@@ -279,7 +318,7 @@ describe('Drupal', () => {
     expect(dr(S, quoted.replace('"2026-01-01"', '2026-01-01'), quoted)).toEqual(['CM900 unknown']);
     // Nothing is safe in such a file.
     const b = (label: string): string => `uuid: u\nfield_name: field_a\nbundle: page\nentity_type: node\nlabel: ${label}\nextra: 2026-01-01\n`;
-    expect(dr(F, b('A'), b('B'))).toEqual(['CM900 unknown']);
+    expect(dr(F, b('A'), b('B'))).toEqual(['CM021 warning /label', 'CM900 unknown']);
     expect(dr(F, b('A'), b('A'))).toEqual([]);
     expect(brief(diffContent({}, { [F]: b('A') }))).toEqual(['CM900 unknown']);
   });

@@ -8202,7 +8202,7 @@ function readAcf(path, g) {
   const title = typeof g.title === "string" ? g.title : g.key;
   return { system: "acf", id: g.key, scope: posix2.dirname(path), file: path, label: title, noun: "field group", rank: "type", facts: f, raw, fields: acfFields(g.fields, "", ptr("fields")), under: [] };
 }
-var DRUPAL_DERIVED = ["_core", "dependencies"];
+var DRUPAL_DERIVED = ["_core", "dependencies.config", "dependencies.content"];
 var BUNDLE_CONFIG = { node: "node.type.", taxonomy_term: "taxonomy.vocabulary.", media: "media.type.", paragraph: "paragraphs.paragraphs_type.", block_content: "block_content.type." };
 var BUNDLE_ID = /^(?:(?:node|media|block_content)\.type|paragraphs\.paragraphs_type|taxonomy\.vocabulary)\./;
 function drupalAllowed(v) {
@@ -8211,7 +8211,8 @@ function drupalAllowed(v) {
 }
 function readDrupal(path, id, v) {
   const parts2 = id.split(".");
-  const raw = flat(v, DRUPAL_DERIVED, ["settings", "settings.handler_settings"]);
+  const raw = flat(v, DRUPAL_DERIVED, ["dependencies", "settings", "settings.handler_settings"]);
+  for (const k of ["dependencies.module", "dependencies.theme"]) if (Array.isArray(raw[k])) raw[k] = raw[k].map(String).sort();
   const f = blank();
   const base = { system: "drupal", id, scope: posix2.dirname(path), file: path, label: id, fields: [], facts: f, raw };
   if (id.startsWith("field.storage.")) {
@@ -8325,8 +8326,6 @@ var COSMETIC = {
     "rows",
     "preview_size",
     "message",
-    "pagination",
-    "rows_per_page",
     "ajax",
     "elements",
     "multi_expand",
@@ -8342,7 +8341,7 @@ var COSMETIC = {
     "hide_on_screen",
     "display_title"
   ],
-  drupal: ["label", "description", "name", "help", "weight"]
+  drupal: ["description", "help", "weight"]
 };
 var DEFAULTS = { strapi: ["default"], acf: ["default_value"], drupal: ["default_value"] };
 var HINTS = {
@@ -8358,7 +8357,10 @@ var HINTS = {
   active: "a group that is not active is not loaded",
   clone: "it decides which fields are copied in",
   writable: "it decides whether the API accepts a value",
-  status: "it can turn the configuration off"
+  status: "it can turn the configuration off",
+  pagination: "it changes how rows are saved",
+  "dependencies.module": "without these modules the configuration cannot be imported",
+  "dependencies.enforced": "removing what it names removes this too"
 };
 var changedKeys = (a, b) => [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => canon(own(a, k)) !== canon(own(b, k))).sort();
 var named = (keys) => {
@@ -8415,6 +8417,9 @@ function diffThing(sys, w, n, what, base, add) {
   if (sys === "drupal" && a.lists[allowed] && canon(a.lists[allowed]) === canon(b.lists[allowed]) && canon(own(w.raw, allowed)) !== canon(own(n.raw, allowed))) {
     say2("CM021", allowed, `The label of an allowed value of ${what} changed. Drupal shows the label to readers.`);
   }
+  for (const key of sys === "drupal" ? ["label", "name"] : []) {
+    if (canon(own(w.raw, key)) !== canon(own(n.raw, key))) say2("CM021", key, `The ${key} of ${what} changed. Drupal can show it to readers.`);
+  }
   const [start, now] = [w, n].map((t) => t.facts.type && SAME.includes(t.facts.type[1]) && !t.facts.many?.[1] && !t.facts.nullable?.[1] && own(t.raw, "default_value") === void 0 ? t.facts.lists.choices?.[0] : void 0);
   if (start !== void 0 && now !== void 0 && start !== now) add("CM020", base + pointer("choices"), `The first choice of ${what} went from ${show(start)} to ${show(now)}. There is no default, so an editor starts from the first.`);
   if (labels.length > 0 && [w, n].some((t) => ["label", "array"].includes(String(own(t.raw, "return_format"))))) {
@@ -8460,23 +8465,48 @@ function metaNames(fields, before2 = "") {
   });
 }
 var allFields = (fields) => fields.flatMap((f) => [f, ...allFields(f.kids ?? [])]);
+var targetsOf = (f) => f.facts.type?.[1] === "clone" ? Array.isArray(f.raw.clone) ? f.raw.clone.map(String) : ["?"] : [];
 var column = (name) => name.toLowerCase().replace(/[_-]/g, "");
 var STRAPI_OWN = /* @__PURE__ */ new Set(["id", "documentid", "createdat", "updatedat", "publishedat", "createdby", "updatedby", "createdbyid", "updatedbyid", "entryid", "localizations", "meta", "locale"]);
-var STRAPI_MODELS = /* @__PURE__ */ new Set(["boolean", "date", "datetime", "time", "upload", "document", "then", "rest"]);
-var ownAttribute = (name, i) => name.startsWith("__") || column(name).startsWith("strapi") || STRAPI_OWN.has(column(name)) || column(name) === "status" && i.raw["options.draftAndPublish"] === true;
+var STRAPI_MODELS = /* @__PURE__ */ new Set(["boolean", "date", "datetime", "time", "upload", "document", "then", "rest", "user", "users", "auth", "connect", "files"]);
+var STRAPI_TABLES = /^(?:strapi|admin_|up_|upload_|i18n_)/;
+var ownAttribute = (name, i) => !/^[a-z]\w*$/i.test(name) || column(name).startsWith("strapi") || STRAPI_OWN.has(column(name)) || column(name) === "status" && i.raw["options.draftAndPublish"] === true;
+var touches = (table, other) => {
+  const [a, b] = [table.toLowerCase(), other.toLowerCase()];
+  return a === b || a.startsWith(`${b}_`) || b.startsWith(`${a}_`) || Math.min(a.length, b.length) > 48 && a.slice(0, 48) === b.slice(0, 48);
+};
+var CONNECTED = /* @__PURE__ */ new Set(["relation", "component", "dynamiczone", "media"]);
 var saved = (name) => name.toLowerCase().replace(/_\d+(?=_)/g, "");
 var freeInDrupal = (id) => /^field\.storage\.[^.]+\.(?:field_.{1,26}|body|comment)$/.test(id);
 var apiNames = (i) => ["info.singularName", "info.pluralName", "collectionName"].flatMap((k) => typeof i.raw[k] === "string" && i.raw[k] !== "" ? [i.raw[k]] : []);
+function copiedNames(groups) {
+  const byKey = /* @__PURE__ */ new Map();
+  for (const g of groups) {
+    byKey.set(g.id, g.fields);
+    for (const f of allFields(g.fields)) if (f.key !== void 0) byKey.set(f.key, [f]);
+  }
+  const todo = new Set(groups.flatMap((g) => allFields(g.fields)).flatMap(targetsOf));
+  const names2 = /* @__PURE__ */ new Set();
+  for (const key of todo) {
+    const fields = byKey.get(key);
+    if (!fields) return void 0;
+    for (const [n] of metaNames(fields)) names2.add(saved(n));
+    for (const t of allFields(fields).flatMap(targetsOf)) todo.add(t);
+  }
+  return [...names2];
+}
 function before(old, now) {
   const items = [...old.items.values()].flat();
   const acf = items.filter((i) => i.system === "acf");
-  const clones = [...acf, ...[...now.items.values()].flat().filter((i) => i.system === "acf")].flatMap((i) => allFields(i.fields)).flatMap((f) => Array.isArray(f.raw.clone) ? f.raw.clone.map(String) : []);
+  const clones = [...acf, ...[...now.items.values()].flat().filter((i) => i.system === "acf")].flatMap((i) => allFields(i.fields)).flatMap(targetsOf);
   return {
     blind: old.broken.size > 0,
     ids: new Set(old.items.keys()),
     meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => saved(n)))),
     keys: new Set(acf.flatMap((i) => allFields(i.fields).flatMap((f) => f.key === void 0 ? [] : [f.key]))),
     cloned: new Set(clones),
+    copies: copiedNames(acf),
+    tables: items.flatMap((i) => i.system === "strapi" && typeof i.raw.collectionName === "string" ? [i.raw.collectionName] : []),
     blocks: new Set(acf.flatMap((i) => blocksOf(i) ?? [])),
     apis: new Set(items.filter((i) => i.system === "strapi").flatMap(apiNames))
   };
@@ -8490,6 +8520,10 @@ var NEW = "new name";
 var BLIND = "A file of the old revision cannot be read, so the name may have been in use";
 var UNDERSCORE = "For every field, ACF also saves the key under the name with `_` before it, and WordPress has names of that form too";
 var EXTENDS = "It stands in src/extensions, where a file takes the place of the one that a plugin has";
+var CLONES = "It copies fields from elsewhere, which may be required or saved under a name that is in use";
+var COPIED = "A clone field may already save a value under that name";
+var isCopied = (name, known) => known.copies === void 0 || known.copies.some((c) => saved(name) === c || saved(name).endsWith(`_${c}`));
+var hasClone = (fields) => allFields(fields).some((f) => f.facts.type?.[1] === "clone");
 var demands = (f) => f.facts.required?.[1] ? f : f.facts.type?.[1] === "group" ? (f.kids ?? []).map(demands).find(Boolean) : void 0;
 function addedField(g, siblings, of) {
   const { item, known, add } = of;
@@ -8502,12 +8536,16 @@ function addedField(g, siblings, of) {
     if (known.blind) return BLIND;
     if (item.system === "strapi") {
       if (item.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
-      if (ownAttribute(g.name, item)) return "Strapi keeps that name for itself";
+      if (ownAttribute(g.name, item)) return "Strapi keeps that name for itself or does not take it";
+      const table = item.raw.collectionName;
+      if (CONNECTED.has(g.facts.type?.[1] ?? "") && typeof table === "string" && known.tables.some((t) => t !== table && touches(table, t))) return "Strapi makes a table for it, and one with that name may be there";
       return siblings.some((s) => column(s.name) === column(g.name)) ? "Another field is saved under almost the same name" : void 0;
     }
     const inside = [g, ...allFields(g.kids ?? [])];
     if (`${of.meta}${g.name}`.startsWith("_")) return UNDERSCORE;
+    if (hasClone([g])) return CLONES;
     if (metaNames([g], of.meta).some(([n]) => known.meta.has(saved(n)))) return "ACF already saves a value under that name";
+    if (metaNames([g], of.meta).some(([n]) => isCopied(n, known))) return COPIED;
     if (inside.some((f) => f.key !== void 0 && known.keys.has(f.key))) return "Its key was in use";
     if ([item.id, ...of.around].some((k) => known.cloned.has(k))) return "A clone field copies the fields around it to another place";
     return void 0;
@@ -8583,9 +8621,13 @@ function addedItem(n, known, newBundle, add) {
     if (known.ids.has(n.id)) return "Another folder had one with this id";
     if (n.system === "strapi" && n.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
     if (n.system === "strapi" && apiNames(n).some((x) => known.apis.has(x))) return "Its API name or table was in use";
-    if (n.system === "strapi" && (n.fields.some((f) => ownAttribute(f.name, n)) || apiNames(n).some((x) => STRAPI_MODELS.has(column(x)) || column(x).startsWith("strapi")))) return "Strapi keeps one of its names for itself";
+    if (n.system === "strapi" && (n.fields.some((f) => ownAttribute(f.name, n)) || apiNames(n).some((x) => STRAPI_MODELS.has(column(x)) || STRAPI_TABLES.test(x.toLowerCase())))) return "Strapi or one of its plugins keeps one of its names for itself, or does not take it";
+    const table = n.raw.collectionName;
+    if (n.system === "strapi" && typeof table === "string" && known.tables.some((t) => touches(table, t))) return "Another table has, or may get, the name of its table";
     if (n.system === "drupal" && n.id.startsWith("field.storage.") && !freeInDrupal(n.id)) return "Drupal or a module may keep that name for itself";
     if (n.system === "acf" && n.fields.some((f) => f.name.startsWith("_"))) return UNDERSCORE;
+    if (n.system === "acf" && hasClone(n.fields)) return CLONES;
+    if (n.system === "acf" && metaNames(n.fields).some(([x]) => isCopied(x, known))) return COPIED;
     if (n.system === "acf" && metaNames(n.fields).some(([x]) => known.meta.has(saved(x)))) return "ACF already saves a value under the name of one of its fields";
     if (n.system === "acf" && allFields(n.fields).some((f) => f.key !== void 0 && known.keys.has(f.key))) return "The key of one of its fields was in use";
     return void 0;

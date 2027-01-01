@@ -289,7 +289,7 @@ function readAcf(path, g) {
 }
 // ---- Drupal
 /** Drupal works these out from the rest of the file. */
-const DRUPAL_DERIVED = ['_core', 'dependencies'];
+const DRUPAL_DERIVED = ['_core', 'dependencies.config', 'dependencies.content'];
 const BUNDLE_CONFIG = { node: 'node.type.', taxonomy_term: 'taxonomy.vocabulary.', media: 'media.type.', paragraph: 'paragraphs.paragraphs_type.', block_content: 'block_content.type.' };
 const BUNDLE_ID = /^(?:(?:node|media|block_content)\.type|paragraphs\.paragraphs_type|taxonomy\.vocabulary)\./;
 function drupalAllowed(v) {
@@ -299,7 +299,11 @@ function drupalAllowed(v) {
 }
 function readDrupal(path, id, v) {
     const parts = id.split('.');
-    const raw = flat(v, DRUPAL_DERIVED, ['settings', 'settings.handler_settings']);
+    const raw = flat(v, DRUPAL_DERIVED, ['dependencies', 'settings', 'settings.handler_settings']);
+    // The order in these lists means nothing.
+    for (const k of ['dependencies.module', 'dependencies.theme'])
+        if (Array.isArray(raw[k]))
+            raw[k] = raw[k].map(String).sort();
     const f = blank();
     const base = { system: 'drupal', id, scope: posix.dirname(path), file: path, label: id, fields: [], facts: f, raw };
     if (id.startsWith('field.storage.')) {
@@ -377,10 +381,10 @@ const COSMETIC = {
     strapi: ['description', 'configurable', 'info.displayName', 'info.description', 'info.icon'],
     acf: [
         'label', 'title', 'instructions', 'description', 'placeholder', 'prepend', 'append', 'wrapper', 'aria-label', 'collapsed', 'ui', 'ui_on_text', 'ui_off_text', 'layout', 'button_label', 'display_format',
-        'first_day', 'toolbar', 'media_upload', 'tabs', 'delay', 'rows', 'preview_size', 'message', 'pagination', 'rows_per_page', 'ajax', 'elements', 'multi_expand', 'open', 'placement', 'toggle',
+        'first_day', 'toolbar', 'media_upload', 'tabs', 'delay', 'rows', 'preview_size', 'message', 'ajax', 'elements', 'multi_expand', 'open', 'placement', 'toggle',
         'custom_choice_button_text', 'menu_order', 'position', 'style', 'label_placement', 'instruction_placement', 'hide_on_screen', 'display_title',
     ],
-    drupal: ['label', 'description', 'name', 'help', 'weight'],
+    drupal: ['description', 'help', 'weight'],
 };
 /** What the system fills in when an editor or a client gives no value. */
 const DEFAULTS = { strapi: ['default'], acf: ['default_value'], drupal: ['default_value'] };
@@ -398,6 +402,9 @@ const HINTS = {
     clone: 'it decides which fields are copied in',
     writable: 'it decides whether the API accepts a value',
     status: 'it can turn the configuration off',
+    pagination: 'it changes how rows are saved',
+    'dependencies.module': 'without these modules the configuration cannot be imported',
+    'dependencies.enforced': 'removing what it names removes this too',
 };
 const changedKeys = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => canon(own(a, k)) !== canon(own(b, k))).sort();
 const named = (keys) => {
@@ -471,6 +478,11 @@ function diffThing(sys, w, n, what, base, add) {
     if (sys === 'drupal' && a.lists[allowed] && canon(a.lists[allowed]) === canon(b.lists[allowed]) && canon(own(w.raw, allowed)) !== canon(own(n.raw, allowed))) {
         say('CM021', allowed, `The label of an allowed value of ${what} changed. Drupal shows the label to readers.`);
     }
+    // `label` of a field or type, `name` of a content type or vocabulary.
+    for (const key of sys === 'drupal' ? ['label', 'name'] : []) {
+        if (canon(own(w.raw, key)) !== canon(own(n.raw, key)))
+            say('CM021', key, `The ${key} of ${what} changed. Drupal can show it to readers.`);
+    }
     // Without a default, an editor starts from the first choice.
     const [start, now] = [w, n].map((t) => (t.facts.type && SAME.includes(t.facts.type[1]) && !t.facts.many?.[1] && !t.facts.nullable?.[1] && own(t.raw, 'default_value') === undefined ? t.facts.lists.choices?.[0] : undefined));
     if (start !== undefined && now !== undefined && start !== now)
@@ -529,6 +541,8 @@ function metaNames(fields, before = '') {
     });
 }
 const allFields = (fields) => fields.flatMap((f) => [f, ...allFields(f.kids ?? [])]);
+/** What a clone field copies: keys of fields and of field groups. */
+const targetsOf = (f) => (f.facts.type?.[1] === 'clone' ? (Array.isArray(f.raw.clone) ? f.raw.clone.map(String) : ['?']) : []);
 /** Strapi turns both `myName` and `my_name` into the same column. */
 const column = (name) => name.toLowerCase().replace(/[_-]/g, '');
 /**
@@ -536,8 +550,19 @@ const column = (name) => name.toLowerCase().replace(/[_-]/g, '');
  * compares them in snake case, and this is a little stricter.
  */
 const STRAPI_OWN = new Set(['id', 'documentid', 'createdat', 'updatedat', 'publishedat', 'createdby', 'updatedby', 'createdbyid', 'updatedbyid', 'entryid', 'localizations', 'meta', 'locale']);
-const STRAPI_MODELS = new Set(['boolean', 'date', 'datetime', 'time', 'upload', 'document', 'then', 'rest']);
-const ownAttribute = (name, i) => name.startsWith('__') || column(name).startsWith('strapi') || STRAPI_OWN.has(column(name)) || (column(name) === 'status' && i.raw['options.draftAndPublish'] === true);
+const STRAPI_MODELS = new Set(['boolean', 'date', 'datetime', 'time', 'upload', 'document', 'then', 'rest', 'user', 'users', 'auth', 'connect', 'files']);
+/** What the tables of Strapi and of the plugins that come with it begin with. */
+const STRAPI_TABLES = /^(?:strapi|admin_|up_|upload_|i18n_)/;
+const ownAttribute = (name, i) => !/^[a-z]\w*$/i.test(name) || column(name).startsWith('strapi') || STRAPI_OWN.has(column(name)) || (column(name) === 'status' && i.raw['options.draftAndPublish'] === true);
+/**
+ * Strapi makes the tables that connect two types from the name of the first table and more words. Long names are cut, by
+ * Strapi 5 or by the database, so two of them can become one.
+ */
+const touches = (table, other) => {
+    const [a, b] = [table.toLowerCase(), other.toLowerCase()];
+    return a === b || a.startsWith(`${b}_`) || b.startsWith(`${a}_`) || (Math.min(a.length, b.length) > 48 && a.slice(0, 48) === b.slice(0, 48));
+};
+const CONNECTED = new Set(['relation', 'component', 'dynamiczone', 'media']);
 /** A name as ACF saves it: without the numbers of rows, and the database does not tell capitals apart. */
 const saved = (name) => name.toLowerCase().replace(/_\d+(?=_)/g, '');
 /**
@@ -546,16 +571,41 @@ const saved = (name) => name.toLowerCase().replace(/_\d+(?=_)/g, '');
  */
 const freeInDrupal = (id) => /^field\.storage\.[^.]+\.(?:field_.{1,26}|body|comment)$/.test(id);
 const apiNames = (i) => ['info.singularName', 'info.pluralName', 'collectionName'].flatMap((k) => (typeof i.raw[k] === 'string' && i.raw[k] !== '' ? [i.raw[k]] : []));
+/** The names of all fields that the clone fields of these groups copy, and of those that they copy in turn. */
+function copiedNames(groups) {
+    const byKey = new Map();
+    for (const g of groups) {
+        byKey.set(g.id, g.fields);
+        for (const f of allFields(g.fields))
+            if (f.key !== undefined)
+                byKey.set(f.key, [f]);
+    }
+    const todo = new Set(groups.flatMap((g) => allFields(g.fields)).flatMap(targetsOf));
+    const names = new Set();
+    // A Set also visits what is added on the way.
+    for (const key of todo) {
+        const fields = byKey.get(key);
+        if (!fields)
+            return undefined;
+        for (const [n] of metaNames(fields))
+            names.add(saved(n));
+        for (const t of allFields(fields).flatMap(targetsOf))
+            todo.add(t);
+    }
+    return [...names];
+}
 function before(old, now) {
     const items = [...old.items.values()].flat();
     const acf = items.filter((i) => i.system === 'acf');
-    const clones = [...acf, ...[...now.items.values()].flat().filter((i) => i.system === 'acf')].flatMap((i) => allFields(i.fields)).flatMap((f) => (Array.isArray(f.raw.clone) ? f.raw.clone.map(String) : []));
+    const clones = [...acf, ...[...now.items.values()].flat().filter((i) => i.system === 'acf')].flatMap((i) => allFields(i.fields)).flatMap(targetsOf);
     return {
         blind: old.broken.size > 0,
         ids: new Set(old.items.keys()),
         meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => saved(n)))),
         keys: new Set(acf.flatMap((i) => allFields(i.fields).flatMap((f) => (f.key === undefined ? [] : [f.key])))),
         cloned: new Set(clones),
+        copies: copiedNames(acf),
+        tables: items.flatMap((i) => (i.system === 'strapi' && typeof i.raw.collectionName === 'string' ? [i.raw.collectionName] : [])),
         blocks: new Set(acf.flatMap((i) => blocksOf(i) ?? [])),
         apis: new Set(items.filter((i) => i.system === 'strapi').flatMap(apiNames)),
     };
@@ -570,6 +620,11 @@ const NEW = 'new name';
 const BLIND = 'A file of the old revision cannot be read, so the name may have been in use';
 const UNDERSCORE = 'For every field, ACF also saves the key under the name with `_` before it, and WordPress has names of that form too';
 const EXTENDS = 'It stands in src/extensions, where a file takes the place of the one that a plugin has';
+const CLONES = 'It copies fields from elsewhere, which may be required or saved under a name that is in use';
+const COPIED = 'A clone field may already save a value under that name';
+/** Does a clone field save a value under this name? It may put its own name and those of the groups around it before it. */
+const isCopied = (name, known) => known.copies === undefined || known.copies.some((c) => saved(name) === c || saved(name).endsWith(`_${c}`));
+const hasClone = (fields) => allFields(fields).some((f) => f.facts.type?.[1] === 'clone');
 /** Would an editor of existing content have to fill in something? Rows of a repeater or a layout do not exist yet. */
 const demands = (f) => (f.facts.required?.[1] ? f : f.facts.type?.[1] === 'group' ? (f.kids ?? []).map(demands).find(Boolean) : undefined);
 function addedField(g, siblings, of) {
@@ -588,14 +643,21 @@ function addedField(g, siblings, of) {
             if (item.file.match(STRAPI_TYPE)?.[2] === 'extensions')
                 return EXTENDS;
             if (ownAttribute(g.name, item))
-                return 'Strapi keeps that name for itself';
+                return 'Strapi keeps that name for itself or does not take it';
+            const table = item.raw.collectionName;
+            if (CONNECTED.has(g.facts.type?.[1] ?? '') && typeof table === 'string' && known.tables.some((t) => t !== table && touches(table, t)))
+                return 'Strapi makes a table for it, and one with that name may be there';
             return siblings.some((s) => column(s.name) === column(g.name)) ? 'Another field is saved under almost the same name' : undefined;
         }
         const inside = [g, ...allFields(g.kids ?? [])];
         if (`${of.meta}${g.name}`.startsWith('_'))
             return UNDERSCORE;
+        if (hasClone([g]))
+            return CLONES;
         if (metaNames([g], of.meta).some(([n]) => known.meta.has(saved(n))))
             return 'ACF already saves a value under that name';
+        if (metaNames([g], of.meta).some(([n]) => isCopied(n, known)))
+            return COPIED;
         if (inside.some((f) => f.key !== undefined && known.keys.has(f.key)))
             return 'Its key was in use';
         if ([item.id, ...of.around].some((k) => known.cloned.has(k)))
@@ -699,12 +761,19 @@ function addedItem(n, known, newBundle, add) {
             return EXTENDS;
         if (n.system === 'strapi' && apiNames(n).some((x) => known.apis.has(x)))
             return 'Its API name or table was in use';
-        if (n.system === 'strapi' && (n.fields.some((f) => ownAttribute(f.name, n)) || apiNames(n).some((x) => STRAPI_MODELS.has(column(x)) || column(x).startsWith('strapi'))))
-            return 'Strapi keeps one of its names for itself';
+        if (n.system === 'strapi' && (n.fields.some((f) => ownAttribute(f.name, n)) || apiNames(n).some((x) => STRAPI_MODELS.has(column(x)) || STRAPI_TABLES.test(x.toLowerCase()))))
+            return 'Strapi or one of its plugins keeps one of its names for itself, or does not take it';
+        const table = n.raw.collectionName;
+        if (n.system === 'strapi' && typeof table === 'string' && known.tables.some((t) => touches(table, t)))
+            return 'Another table has, or may get, the name of its table';
         if (n.system === 'drupal' && n.id.startsWith('field.storage.') && !freeInDrupal(n.id))
             return 'Drupal or a module may keep that name for itself';
         if (n.system === 'acf' && n.fields.some((f) => f.name.startsWith('_')))
             return UNDERSCORE;
+        if (n.system === 'acf' && hasClone(n.fields))
+            return CLONES;
+        if (n.system === 'acf' && metaNames(n.fields).some(([x]) => isCopied(x, known)))
+            return COPIED;
         if (n.system === 'acf' && metaNames(n.fields).some(([x]) => known.meta.has(saved(x))))
             return 'ACF already saves a value under the name of one of its fields';
         if (n.system === 'acf' && allFields(n.fields).some((f) => f.key !== undefined && known.keys.has(f.key)))
