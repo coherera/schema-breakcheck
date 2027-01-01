@@ -225,7 +225,7 @@ Strapi, WordPress Advanced Custom Fields (ACF) and Drupal configuration. Only `c
 
 Not taken: anything inside `node_modules`, `target`, `dbt_packages` or `dist`; ACF and Drupal files inside `vendor`, `contrib` or `core/modules`, `core/profiles`, `core/themes` and `core/recipes`; Drupal translations (`language/<code>/`).
 
-A type, field group or vocabulary is known by its id, not by its path. When two folders have the same id, they are compared folder by folder.
+A type, field group or vocabulary is known by its id, not by its path. When two folders have the same id, they are compared folder by folder. One that moved to another app, theme, module or folder is compared, and the move is CM900.
 
 | Rule | Change | Class |
 |---|---|---|
@@ -274,6 +274,7 @@ A label is safe in the sense of the JSON Schema `title`: the tool does not judge
 CM002 and CM004 need the proof `new name`, which is about the files in the repository: a field or type that only exists in a database or in code is not seen. The answer is CM900 when any of these holds.
 
 - A content model of the old revision cannot be read or followed.
+- The field has a `min` number of entries.
 - Strapi: the file is in `src/extensions`, where it takes the place of a plugin's own; another attribute differs only in case, `_` or `-`; the API name or table was in use; it is a name that Strapi or a plugin that comes with it keeps for itself, such as `id`, `locale` or `users`; another table begins with the name of this one, so that one of them may be the table of a relation.
 - ACF: a value is saved already under the name (`group_field`, `repeater_0_field`), in capitals or not; the name begins with `_`; a key was in use; a `clone` field copies the group or a field around the new one, or may save a value under its name; the new one is or holds a `clone` field.
 - Drupal: the name of a field storage does not begin with `field_`, or is longer than 32 characters. `body` and `comment` are fine.

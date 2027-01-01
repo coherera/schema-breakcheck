@@ -635,6 +635,9 @@ const isCopied = (name, known) => known.copies === undefined || known.copies.som
 const hasClone = (fields) => allFields(fields).some((f) => f.facts.type?.[1] === 'clone');
 /** Would an editor of existing content have to fill in something? Rows of a repeater or a layout do not exist yet. */
 const demands = (f) => (f.facts.required?.[1] ? f : f.facts.type?.[1] === 'group' ? (f.kids ?? []).map(demands).find(Boolean) : undefined);
+/** A field that asks for a number of entries also when it is not required. An editor may fill that in, or refuse to save. */
+const counts = (f) => (!['number', 'range'].includes(f.facts.type?.[1] ?? '') && f.facts.many?.[1] === true && Number(f.facts.limits.min?.value ?? 0) > 0) || (f.facts.type?.[1] === 'group' && (f.kids ?? []).some(counts));
+const COUNTS = 'It asks for at least some entries, and content saved before has none';
 function addedField(g, siblings, of) {
     const { item, known, add } = of;
     const owner = `${item.noun} ${show(item.label)}`;
@@ -647,6 +650,8 @@ function addedField(g, siblings, of) {
     const why = (() => {
         if (known.blind)
             return BLIND;
+        if (counts(g) || (g.facts.type?.[1] === 'dynamiczone' && g.facts.limits.min?.value !== undefined))
+            return COUNTS;
         if (item.system === 'strapi') {
             if (item.file.match(STRAPI_TYPE)?.[2] === 'extensions')
                 return EXTENDS;
@@ -783,6 +788,8 @@ function addedItem(n, known, newBundle, add) {
             return 'Drupal or a module may keep that name for itself';
         if (n.system === 'acf' && n.fields.some((f) => f.name.startsWith('_')))
             return UNDERSCORE;
+        if (n.system === 'acf' && n.fields.some(counts))
+            return COUNTS;
         if (n.system === 'acf' && hasClone(n.fields))
             return CLONES;
         if (n.system === 'acf' && metaNames(n.fields).some(([x]) => isCopied(x, known)))
@@ -839,6 +846,8 @@ export function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed
                     addedItem(n, known, newBundle, add);
             }
             else if (n && w) {
+                if (n.scope !== w.scope)
+                    add('CM900', '', `${cap(what)} moved here from ${w.file}. Another app, theme or module may have it now, and the tool cannot tell which one is used.`);
                 if (diffThing(n.system, w, n, what, '', add))
                     diffFields(w.fields, n.fields, { item: n, known, add, meta: '', around: [] });
                 if (canon(numbers(oldFiles[w.file], w.file).sort()) !== canon(numbers(newFiles[n.file], n.file).sort()))

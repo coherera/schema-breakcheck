@@ -7989,9 +7989,9 @@ function change(rule, file, pointer2, message, proof, cls) {
   return { rule, class: is, file, pointer: pointer2, message, ...is === "safe" ? { proof } : {} };
 }
 function summarize(changes) {
-  const counts = { breaking: 0, unknown: 0, warning: 0, safe: 0 };
-  for (const c of changes) counts[c.class] = (counts[c.class] ?? 0) + 1;
-  return { class: CLASS_ORDER.find((c) => (counts[c] ?? 0) > 0) ?? "safe", counts };
+  const counts2 = { breaking: 0, unknown: 0, warning: 0, safe: 0 };
+  for (const c of changes) counts2[c.class] = (counts2[c.class] ?? 0) + 1;
+  return { class: CLASS_ORDER.find((c) => (counts2[c] ?? 0) > 0) ?? "safe", counts: counts2 };
 }
 
 // src/content.ts
@@ -8531,6 +8531,8 @@ var COPIED = "A clone field may already save a value under that name";
 var isCopied = (name, known) => known.copies === void 0 || known.copies.some((c) => saved(name) === c || saved(name).endsWith(`_${c}`));
 var hasClone = (fields) => allFields(fields).some((f) => f.facts.type?.[1] === "clone");
 var demands = (f) => f.facts.required?.[1] ? f : f.facts.type?.[1] === "group" ? (f.kids ?? []).map(demands).find(Boolean) : void 0;
+var counts = (f) => !["number", "range"].includes(f.facts.type?.[1] ?? "") && f.facts.many?.[1] === true && Number(f.facts.limits.min?.value ?? 0) > 0 || f.facts.type?.[1] === "group" && (f.kids ?? []).some(counts);
+var COUNTS = "It asks for at least some entries, and content saved before has none";
 function addedField(g, siblings, of) {
   const { item, known, add } = of;
   const owner = `${item.noun} ${show(item.label)}`;
@@ -8540,6 +8542,7 @@ function addedField(g, siblings, of) {
   if (needed) return add("CM011", g.at, `${it} was added to ${owner} ${needed === g ? "as required" : `with the required field ${show(needed.path)}`}, so content saved before without a value fails on the next save.`);
   const why = (() => {
     if (known.blind) return BLIND;
+    if (counts(g) || g.facts.type?.[1] === "dynamiczone" && g.facts.limits.min?.value !== void 0) return COUNTS;
     if (item.system === "strapi") {
       if (item.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
       if (ownAttribute(g.name, item)) return "Strapi keeps that name for itself or does not take it";
@@ -8635,6 +8638,7 @@ function addedItem(n, known, newBundle, add) {
     if (n.system === "strapi" && typeof table === "string" && known.tables.some((t) => touches(table, t))) return "Another table has, or may get, the name of its table";
     if (n.system === "drupal" && n.id.startsWith("field.storage.") && !freeInDrupal(n.id)) return "Drupal or a module may keep that name for itself";
     if (n.system === "acf" && n.fields.some((f) => f.name.startsWith("_"))) return UNDERSCORE;
+    if (n.system === "acf" && n.fields.some(counts)) return COUNTS;
     if (n.system === "acf" && hasClone(n.fields)) return CLONES;
     if (n.system === "acf" && metaNames(n.fields).some(([x]) => isCopied(x, known))) return COPIED;
     if (n.system === "acf" && metaNames(n.fields).some(([x]) => known.meta.has(saved(x)))) return "ACF already saves a value under the name of one of its fields";
@@ -8668,6 +8672,7 @@ function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed = fals
         if (newBundle && n.rank === "field") continue;
         if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);
       } else if (n && w) {
+        if (n.scope !== w.scope) add("CM900", "", `${cap(what)} moved here from ${w.file}. Another app, theme or module may have it now, and the tool cannot tell which one is used.`);
         if (diffThing(n.system, w, n, what, "", add)) diffFields(w.fields, n.fields, { item: n, known, add, meta: "", around: [] });
         if (canon(numbers(oldFiles[w.file], w.file).sort()) !== canon(numbers(newFiles[n.file], n.file).sort())) add("CM900", "", `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
       }
@@ -9050,10 +9055,10 @@ function diffSettings(was, now, what, model, handled, at, add, says) {
     if (nullsA.has(key) === nullsB.has(key) || a.has(key) || b.has(key) || STORAGE.has(key)) continue;
     add("DBT901", at + (nullsB.get(key) ?? nullsA.get(key)), `${key} of ${what} ${nullsB.has(key) ? "is now stated as null" : "was stated as null and is now not stated"}. That is not the same as to say nothing, and the tool cannot say what it means.`);
   }
-  const counts = (key, s) => s !== void 0 && (READ_AT_TOP.has(key) || s.at.startsWith("/config/"));
+  const counts2 = (key, s) => s !== void 0 && (READ_AT_TOP.has(key) || s.at.startsWith("/config/"));
   for (const key of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) {
     const [x, y] = [a.get(key), b.get(key)];
-    if (x?.all === y?.all && (model === void 0 || STORAGE.has(key) || counts(key, x) === counts(key, y))) continue;
+    if (x?.all === y?.all && (model === void 0 || STORAGE.has(key) || counts2(key, x) === counts2(key, y))) continue;
     const where = at + (y ?? x).at;
     const went = `${key} of ${what} went from ${x ? show(x.value) : "not stated"} to ${y ? show(y.value) : "not stated"}`;
     const unknown = () => add("DBT901", where, `${went}. The tool cannot say what this means for readers.`);
@@ -9063,7 +9068,7 @@ function diffSettings(was, now, what, model, handled, at, add, says) {
       else if (says(key)) add("DBT901", where, `${went}. dbt_project.yml may say something else when the model says nothing.`);
     };
     if (x?.all === y?.all) {
-      add("DBT901", where, `${key} of ${what} moved ${counts(key, y) ? "into" : "out of"} config. dbt may not read it at the top level.`);
+      add("DBT901", where, `${key} of ${what} moved ${counts2(key, y) ? "into" : "out of"} config. dbt may not read it at the top level.`);
     } else if (model === void 0 || canon(x?.value) === canon(y?.value)) {
       unknown();
     } else if (key === "alias" && versions) {
@@ -9091,7 +9096,7 @@ function diffSettings(was, now, what, model, handled, at, add, says) {
     } else if (key === "materialized" && String(y?.value).toLowerCase() === "ephemeral") {
       add("DBT018", where, `${went}, so its table or view is no longer built.`);
     } else if (key === "materialized") {
-      if (counts(key, y) && BUILT.has(String(y?.value))) add("DBT017", where, `${went}.`, "same relation");
+      if (counts2(key, y) && BUILT.has(String(y?.value))) add("DBT017", where, `${went}.`, "same relation");
       else unknown();
     } else if (key === "group" && [a, b].some((m) => m.has("access") && !ACCESS.includes(String(m.get("access")?.value).toLowerCase()))) {
       unknown();

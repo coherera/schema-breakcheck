@@ -691,6 +691,10 @@ const hasClone = (fields: Field[]): boolean => allFields(fields).some((f) => f.f
 /** Would an editor of existing content have to fill in something? Rows of a repeater or a layout do not exist yet. */
 const demands = (f: Field): Field | undefined => (f.facts.required?.[1] ? f : f.facts.type?.[1] === 'group' ? (f.kids ?? []).map(demands).find(Boolean) : undefined);
 
+/** A field that asks for a number of entries also when it is not required. An editor may fill that in, or refuse to save. */
+const counts = (f: Field): boolean => (!['number', 'range'].includes(f.facts.type?.[1] ?? '') && f.facts.many?.[1] === true && Number(f.facts.limits.min?.value ?? 0) > 0) || (f.facts.type?.[1] === 'group' && (f.kids ?? []).some(counts));
+const COUNTS = 'It asks for at least some entries, and content saved before has none';
+
 // ---- Comparing fields
 
 interface Of {
@@ -711,6 +715,7 @@ function addedField(g: Field, siblings: Field[], of: Of): void {
   if (needed) return add('CM011', g.at, `${it} was added to ${owner} ${needed === g ? 'as required' : `with the required field ${show(needed.path)}`}, so content saved before without a value fails on the next save.`);
   const why = ((): string | undefined => {
     if (known.blind) return BLIND;
+    if (counts(g) || (g.facts.type?.[1] === 'dynamiczone' && g.facts.limits.min?.value !== undefined)) return COUNTS;
     if (item.system === 'strapi') {
       if (item.file.match(STRAPI_TYPE)?.[2] === 'extensions') return EXTENDS;
       if (ownAttribute(g.name, item)) return 'Strapi keeps that name for itself or does not take it';
@@ -825,6 +830,7 @@ function addedItem(n: Item, known: Before, newBundle: boolean, add: Add): void {
     if (n.system === 'strapi' && typeof table === 'string' && known.tables.some((t) => touches(table, t))) return 'Another table has, or may get, the name of its table';
     if (n.system === 'drupal' && n.id.startsWith('field.storage.') && !freeInDrupal(n.id)) return 'Drupal or a module may keep that name for itself';
     if (n.system === 'acf' && n.fields.some((f) => f.name.startsWith('_'))) return UNDERSCORE;
+    if (n.system === 'acf' && n.fields.some(counts)) return COUNTS;
     if (n.system === 'acf' && hasClone(n.fields)) return CLONES;
     if (n.system === 'acf' && metaNames(n.fields).some(([x]) => isCopied(x, known))) return COPIED;
     if (n.system === 'acf' && metaNames(n.fields).some(([x]) => known.meta.has(saved(x)))) return 'ACF already saves a value under the name of one of its fields';
@@ -874,6 +880,7 @@ export function diffContent(oldFiles: Record<string, string>, newFiles: Record<s
         if (newBundle && n.rank === 'field') continue;
         if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);
       } else if (n && w) {
+        if (n.scope !== w.scope) add('CM900', '', `${cap(what)} moved here from ${w.file}. Another app, theme or module may have it now, and the tool cannot tell which one is used.`);
         if (diffThing(n.system, w, n, what, '', add)) diffFields(w.fields, n.fields, { item: n, known, add, meta: '', around: [] });
         if (canon(numbers(oldFiles[w.file] as string, w.file).sort()) !== canon(numbers(newFiles[n.file] as string, n.file).sort())) add('CM900', '', `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
       }

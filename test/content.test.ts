@@ -269,6 +269,26 @@ describe('Advanced Custom Fields', () => {
     expect(both({ show_in_graphql: 1, graphql_field_name: 'x' })).toEqual(['CM019 safe /title']);
   });
 
+  it('a new field that asks for some entries is not surely harmless', () => {
+    const rows = (type: string, min: number): object => ({ key: 'field_r', name: 'rows', type, min });
+    for (const t of ['repeater', 'gallery', 'relationship', 'flexible_content']) {
+      expect(brief(acf([], [rows(t, 1)]))).toEqual(['CM900 unknown /fields/rows']);
+      expect(brief(acf([], [rows(t, 0)]))).toEqual(['CM004 safe /fields/rows']);
+    }
+    expect(brief(acf([], [rows('number', 1)]))).toEqual(['CM004 safe /fields/rows']);
+    expect(brief(acf([], [{ key: 'field_g', name: 'g', type: 'group', sub_fields: [rows('repeater', 1)] }]))).toEqual(['CM900 unknown /fields/g']);
+    expect(brief(diff({}, { [ACF]: group([rows('gallery', 2)]) }))).toEqual(['CM900 unknown']);
+    expect(brief(st({}, { c: { type: 'component', component: 'a.b', repeatable: true, min: 1 } }))).toEqual(['CM900 unknown /attributes/c']);
+    expect(brief(st({}, { c: { type: 'dynamiczone', components: ['a.b'], min: 1 } }))).toEqual(['CM900 unknown /attributes/c']);
+  });
+
+  it('a model that moved to another place may belong to another app', () => {
+    expect(brief(diff({ [`a/${API}`]: strapi({}) }, { [`b/${API}`]: strapi({}) }))).toEqual(['CM900 unknown']);
+    expect(brief(diff({ 'x/acf-json/group_1.json': group([]) }, { 'y/acf-json/group_1.json': group([]) }))).toEqual(['CM900 unknown']);
+    // The name of an ACF file means nothing.
+    expect(brief(diff({ [ACF]: group([]) }, { 'acf-json/hero.json': group([]) }))).toEqual([]);
+  });
+
   it('a new block may be new to content too, and it may not', () => {
     const on = (value: string): object => ({ location: [[{ param: 'block', operator: '==', value }]] });
     const added = { 'acf-json/group_2.json': group([{ ...text, required: 1 }], { key: 'group_2', ...on('acf/card') }) };
