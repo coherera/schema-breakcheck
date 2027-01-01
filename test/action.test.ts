@@ -219,3 +219,19 @@ it('a shallow clone exits 3 and names fetch-depth: 0', async () => {
   expect(got.out).toMatch(/^::error::.*fetch-depth: 0/m);
   expect(got.outputs).toBe('result=error\n');
 });
+
+it('ignore-keywords treats named keywords as JS017 and rejects JSON Schema keywords', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', { 'x-internal': '1', 'x-mcp-header': 'a' }).commit();
+  r.write('a.schema.json', { 'x-internal': '2', 'x-mcp-header': 'b' }).commit();
+  const gh = await github();
+  const ok = await act(r, base, gh.url, { 'INPUT_IGNORE-KEYWORDS': 'x-internal\nx-mcp-header\n' });
+  expect(ok.code).toBe(0);
+  expect(ok.outputs).toBe('result=safe\nbreaking=0\nwarnings=0\nunknown=0\n');
+  expect(ok.summary).toContain('JS017');
+  expect(ok.summary).toContain('Ignored because you asked for it.');
+
+  const bad = await act(r, base, gh.url, { 'INPUT_IGNORE-KEYWORDS': 'title' });
+  expect(bad.code).toBe(3);
+  expect(bad.out).toMatch(/^::error::.*Cannot ignore JSON Schema keyword "title"/m);
+});

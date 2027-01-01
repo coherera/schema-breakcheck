@@ -17,7 +17,7 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 
 | Proof | What it says | Rules |
 |---|---|---|
-| `annotation` | the keyword is on the list in JS017, and validators ignore those | JS017 |
+| `annotation` | the keyword is on the list in JS017, or named with `--ignore-keyword`, and validators ignore those | JS017 |
 | `not allowed before` | the object did not allow the property at all, and nothing around the object turns that answer around | JS002 |
 | `accepts all that was accepted` | the new schema was compared with every schema that judged the property until now and does not reject more, and nothing around the object turns that answer around | JS002 |
 | `convention` | the old schema treats the property like every other one that it does not name: see [The convention](#the-convention) | JS002 |
@@ -58,7 +58,7 @@ Draft 6 is read like draft 7. In the drafts before 6 a schema can be named by `i
 | JS014 | `additionalProperties` becomes `false`, or goes from absent or `true` to a schema. When it is added beside `unevaluatedProperties`, it is compared with that one, or is JS900 when the two cannot be compared | breaking |
 | JS015 | `additionalProperties` loosened | warning |
 | JS016 | schema file removed, and git finds no file it moved to | breaking |
-| JS017 | `title`, `description`, `examples`, `default`, `$comment`, `deprecated`, `readOnly`/`writeOnly`, `markdownDescription`, or a keyword of an editor that begins with `x-intellij`, `x-taplo` or `x-tombi` changed (editors and generators read these, validators do not). Any other `x-` keyword is JS900: some programs enforce theirs, as the Kubernetes API server does with `x-kubernetes-` | safe |
+| JS017 | `title`, `description`, `examples`, `default`, `$comment`, `deprecated`, `readOnly`/`writeOnly`, `markdownDescription`, or a keyword of an editor that begins with `x-intellij`, `x-taplo` or `x-tombi` changed (editors and generators read these, validators do not). Any other `x-` keyword is JS900: some programs enforce theirs, as the Kubernetes API server does with `x-kubernetes-`. A non-standard keyword named with `--ignore-keyword` (or the Action's `ignore-keywords` input) is also reported as JS017, and the message says it was ignored because you asked for it. Naming a keyword defined by JSON Schema is a usage error | safe |
 | JS018 | `patternProperties`. A pattern kept in both revisions is compared like a property. A pattern added is breaking (data under it is now constrained), or a warning when the old `additionalProperties` was `false` (or `unevaluatedProperties` was, with nothing else that evaluates properties) and no declared property and no existing pattern can match the same names. A pattern removed is a warning, or breaking when `additionalProperties` is now `false` or a schema; JS900 is added when the schema uses `unevaluatedProperties` or `unevaluatedItems` | as stated |
 | JS019 | `anyOf`: branches only added | warning |
 | JS020 | `anyOf` or `allOf` where exactly one branch differs, in the same place, and every change inside it is `safe` or `warning`; `oneOf` where exactly one branch differs, in the same place, and only in JS017 keywords (a branch that accepts more can make data match twice) | the class of those changes |

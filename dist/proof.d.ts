@@ -1,6 +1,6 @@
 import type { Node } from './json-schema.js';
 export declare const isAnnotation: (k: string) => boolean;
-export declare const evaluatesKnown: (k: string) => boolean;
+export declare const evaluatesKnown: (k: string, ignored?: ReadonlySet<string>) => boolean;
 type Answer = {
     proof: Proof;
 } | {
@@ -10,6 +10,7 @@ export type Proof = 'annotation' | 'not allowed before' | 'accepts all that was 
 export declare class Prover {
     private roots;
     private unevaluated;
+    private ignored;
     /** By object, and not by the meaning it has in one place: a property that is added to an alias is added in all of them. */
     private places;
     private seen;
@@ -18,8 +19,9 @@ export declare class Prover {
     private steps;
     /** Why no added property can be proven safe in this schema. */
     private lost;
+    private ignores;
     /** `unevaluated`: does the schema use unevaluatedProperties or unevaluatedItems anywhere? */
-    constructor(roots: Node[], unevaluated: () => boolean);
+    constructor(roots: Node[], unevaluated: () => boolean, ignored?: ReadonlySet<string>);
     /**
      * May a property with this name be added to `site`, an object of the old schema? `how` says what is known about the
      * object itself: `closed`, it did not allow the name; `included`, every value it allowed under the name is still

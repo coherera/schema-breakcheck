@@ -30,6 +30,9 @@ interface Doc {
     /** An `$id` in it starts from the top of the repository, as in `/b.json`. */
     slashed?: boolean;
 }
+/** Keywords defined by JSON Schema drafts (01 through 2020-12, plus hyper-schema schema-level keywords). These cannot be ignored. */
+export declare const JSON_SCHEMA_KEYWORDS: ReadonlySet<string>;
+export declare const isJsonSchemaKeyword: (keyword: string) => boolean;
 /** How to find files of one revision. */
 export interface Finder {
     resolve?: RefResolver | undefined;
@@ -52,6 +55,7 @@ export interface Finder {
 }
 declare class Side {
     readonly finder: Finder;
+    readonly ignored: ReadonlySet<string>;
     private docs;
     /** All that was read, in the order of explore. */
     readonly files: Doc[];
@@ -77,7 +81,8 @@ declare class Side {
     /** By two paths: do these files, which have the same text, mean the same? */
     private copied;
     /** `inherited`: the draft for a file that names none itself. */
-    constructor(schema: unknown, file: string, finder: Finder, inherited?: string);
+    constructor(schema: unknown, file: string, finder: Finder, inherited?: string, ignored?: ReadonlySet<string>);
+    readonly ignores: (k: string) => boolean;
     private number;
     /**
      * The key for all that is remembered about a schema. The object alone is not enough: an alias in a YAML file is one
@@ -141,6 +146,8 @@ export interface SchemaDiffOptions {
     now?: Finder;
     /** Name printed in the result, when it differs from the path used to resolve `$ref`. */
     label?: string;
+    /** Non-standard keywords to treat like annotations (JS017). JSON Schema keywords are rejected. */
+    ignoreKeywords?: readonly string[] | undefined;
 }
 /**
  * Every URL a document is known by. `hidden`: those of schemas in it that the tool does not find there by name. `top`:
@@ -158,5 +165,6 @@ export declare function diffJsonSchema(oldSchema: unknown, newSchema: unknown, o
     file?: string;
     resolveOld?: RefResolver;
     resolveNew?: RefResolver;
+    ignoreKeywords?: readonly string[];
 }): Change[];
 export {};

@@ -19,6 +19,9 @@ inputs:
   dbt:
     description: Globs for dbt property files, one per line, relative to working-directory. Replaces the default search.
     required: false
+  ignore-keywords:
+    description: Non-standard JSON Schema keywords to treat like annotations (JS017), one per line. JSON Schema keywords cannot be ignored.
+    required: false
   comment:
     description: Keep one comment on the pull request. It is posted when there is something to look at, and updated after that.
     required: false
