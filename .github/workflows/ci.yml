@@ -157,6 +157,7 @@ jobs:
 
   # The random generators of test/fuzz/. Each prints what is wrong and ends with an error.
   fuzz:
+    name: fuzz (${{ matrix.generator }})
     needs: classify
     if: needs.classify.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
