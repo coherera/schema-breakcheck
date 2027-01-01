@@ -119,7 +119,8 @@ it('coremodels-link: false leaves the line out', async () => {
   expect(gh.comments[0]?.body).toContain('JS001');
   expect(gh.comments[0]?.body).not.toContain('CoreModels');
   await act(r, base, gh.url);
-  expect(gh.comments[0]?.body.trimEnd().endsWith('(CoreModels is made by the company behind this tool.)')).toBe(true);
+  expect(gh.comments[0]?.body.trimEnd().endsWith('(Both are made by the company behind this tool.)')).toBe(true);
+  expect(gh.comments[0]?.body).toContain('](https://www.schematica.io/app/json-schema-visualizer?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment)');
 });
 
 it('a refused comment leaves the result unchanged', async () => {

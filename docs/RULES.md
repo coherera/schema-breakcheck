@@ -21,8 +21,8 @@ schema-breakcheck compares two revisions of a schema and puts each change in one
 | `not allowed before` | the object did not allow the property at all, and nothing around the object turns that answer around | JS002 |
 | `accepts all that was accepted` | the new schema was compared with every schema that judged the property until now and does not reject more, and nothing around the object turns that answer around | JS002 |
 | `convention` | the old schema treats the property like every other one that it does not name: see [The convention](#the-convention) | JS002 |
-| `documentation` | dbt does not use the text to build or name anything. A tag is more than text to the jobs around dbt: they may select models by tag, and the tool does not see them | DBT011 |
-| `new name` | the model had no file, or the column was not in the YAML, so nobody could rely on it from there | DBT011 |
+| `documentation` | dbt does not use the text to build or name anything. A tag is more than text to the jobs around dbt: they may select models by tag, and the tool does not see them. In a content model: the system shows the setting to editors and does not use it to store, check or give out content, see the lists under [Content models](#content-models) | DBT011, CM019 |
+| `new name` | the model had no file, or the column was not in the YAML, so nobody could rely on it from there. For a content model: the old revision had no type or field under that name, and [nothing stands in the way](#when-something-added-is-new) | DBT011, CM002, CM004 |
 | `stricter check` | every check that was there is still there, or one that is as strict in its place | DBT010, DBT012 |
 | `same type` | the type is made of plain words and numbers, and only case, spaces or a known second name differ | DBT011 |
 | `same relation` | something with the same name is still built, and only how it is built or stored differs | DBT017 |
@@ -67,6 +67,7 @@ Draft 6 is read like draft 7. In the drafts before 6 a schema can be named by `i
 | JS903 | `exclusiveMinimum` or `exclusiveMaximum` written as a boolean (draft 4), when it or its limit changed | unknown |
 | JS901 | a `$ref` that cannot be resolved inside the repository, when its text changed or only one revision can resolve it; a `$ref` to something in the repository that changed and cannot be read, or whose `$id` several different files have; a `$ref` that matches the name of a file only when case, or the way an accent is written, is ignored, when that file changed | unknown |
 | JS902 | a file that cannot be parsed, or a symbolic link that changed and cannot be followed inside the repository | unknown |
+| JS904 | a YAML file with something that JSON cannot hold or that YAML readers take in different ways, see [Schema files written in YAML](#schema-files-written-in-yaml); or a file that is a JSON Schema in one revision and a dbt file in the other | unknown |
 
 **JS900 is also reported when**
 
@@ -193,9 +194,91 @@ References, `$id`s and the paths of files are compared as addresses and not as t
 
 In the path of a file no character has a meaning of its own, so `b%40c.json` is `b@c.json`, and a query after it may be meant for that file. The second to fourth rows, and the sixth, count only for a reference that leads to nothing by the first.
 
-**What is not seen.** A schema file is read as JSON. One that is written in YAML and that you name with `--schemas` is listed as skipped, or is JS902 when its own text changed. When its text did not change but the target of a `$ref` in it did, nothing is reported apart from the line that it was skipped. YAML is read only as the target of a `$ref` in a JSON schema.
+### Schema files written in YAML
+
+A `*.schema.yaml` or `*.schema.yml` file, and a YAML file that `--schemas` matches, is compared like a JSON file: the same rules, the same classes, the same exit code. Which files are read as YAML goes by their name, `.yaml` or `.yml`. A `config/schema/*.schema.yml` file in which every entry is one of Drupal's own types is not a JSON Schema and is left out, unless `--schemas` matches it.
+
+- **dbt files stay dbt files.** A file with a top-level `models:` in a dbt project is compared by the DBT rules. Below a dbt project, a file with no other top-level keys than those of dbt property files (`version`, `sources`, `seeds`, `snapshots`, `macros`, `exposures`, `metrics`, `semantic_models`, `analyses`, `groups`, `saved_queries`, `unit_tests`) is not read. When such a file has the name of a schema file and changed, a note says how many there are. `dbt_project.yml` is never a schema.
+- **A file that cannot be read** is JS902 when its text changed: no YAML, more than one document, a key twice, an empty file, more aliases than the parser expands, or an alias inside its own anchor.
+- **JS904** is reported when a file, or a YAML file that its `$ref` leads to, holds one of these, and either that file or what the tool found changed: a date or time without quotes; `yes`, `no`, `on`, `off` without quotes, and `true`, `false`, `null` in capitals that YAML does not name, such as `tRue`; `y` or `n` without quotes as a value; a number that YAML 1.1 and 1.2 do not both read as JSON would (`012`, `1_000`, `1,000`, `1:30`, `0x1F`, `+1`, `.5`, `1e3`, `.inf`, `.nan`); text that starts with `:`; a key that is not text, such as `200:`; a tag of its own, such as `!Ref` or `!!binary`; a merge key `<<`; a `%YAML` directive; or the characters U+0085, U+2028 and U+2029.
+- Beside JS904, what is `breaking` or a `warning` is still listed, as the tool's own reading of the file has it. **Nothing is `safe` there.**
+- `y` and `n` as keys are read as text, as most readers do. A key that gains or loses quotes there is JS904, also in a YAML file that a `$ref` leads to.
+
+**What is not seen.** A YAML file that has another name, and that `--schemas` does not match, is read only as the target of a `$ref`. A `$schema` inside it does not change that. A file that cannot be parsed and has the same text in both revisions is listed as skipped, also when the target of a `$ref` in it changed.
 
 **Symbolic links.** A link to a file or a folder in the repository is followed, and what it leads to is compared, for schemas and for dbt files. A relative `$ref` in a linked schema is looked up next to the link and next to the file. A link that leads out of the repository, into a submodule or nowhere is listed as skipped, and is JS902 or DBT902 when it changed.
+
+## Content models
+
+Strapi, WordPress Advanced Custom Fields (ACF) and Drupal configuration. Only `check` reads them.
+
+**Whose point of view.** Editors write content into a model and applications read it, so a change is `breaking` when saved content no longer fits or a reader loses what it had.
+
+**Which files.** A file is taken by its place and then by its content. A file with a `$schema` of json-schema.org is never taken. One that is nested more than 200 levels deep is not read (CM902).
+
+| System | Place | Content |
+|---|---|---|
+| Strapi 4 and 5 | `src/api/*/content-types/*/schema.json`, `src/extensions/*/content-types/*/schema.json` | an `attributes` object |
+| | `src/components/*/*.json` | an `attributes` object, and `info` or `collectionName` |
+| ACF | `acf-json/*.json` | a `key` that begins with `group_` and a list of `fields`, or a list of such groups |
+| Drupal | `field.storage.*.yml`, `field.field.*.yml`, `node.type.*.yml`, `media.type.*.yml`, `block_content.type.*.yml`, `paragraphs.paragraphs_type.*.yml`, `taxonomy.vocabulary.*.yml` | the keys that Drupal writes in such a file |
+
+Not taken: anything inside `node_modules`, `target`, `dbt_packages` or `dist`; ACF and Drupal files inside `vendor`, `contrib` or `core/modules`, `core/profiles`, `core/themes` and `core/recipes`; Drupal translations (`language/<code>/`).
+
+A type, field group or vocabulary is known by its id, not by its path. When two folders have the same id, they are compared folder by folder. One that moved to another app, theme, module or folder is compared, and the move is CM900.
+
+| Rule | Change | Class |
+|---|---|---|
+| CM001 | content type, component, field group, vocabulary, or media, block or paragraph type removed | breaking |
+| CM002 | one of those added, with the proof `new name` | safe |
+| CM003 | field, layout or Drupal field storage removed; a Strapi field made `private`; an ACF group no longer in the REST API | breaking |
+| CM004 | field or Drupal storage added, not required, with the proof `new name` | safe |
+| CM005 | ACF field renamed: the same `key` under another name | breaking |
+| CM006 | type changed, and it is not CM007 or CM008 | breaking |
+| CM007 | type changed to one that takes all the old one took: Strapi `email`, `uid`, `enumeration` to `string` or `text`, `string` to `text`, `integer` to `float`; ACF `email`, `url` to `text` or `textarea`, `text` to `textarea` | warning |
+| CM008 | ACF `select`, `radio` and `button_group` swapped, with one value. The stored value is the same, and editors and some APIs behave differently | warning |
+| CM009 | allowed value removed, or a list put on a field that took any value | breaking |
+| CM010 | allowed value added, or the list taken away; an ACF layout added | warning |
+| CM011 | optional to required; a new required field; an ACF field or group added to content that is there already, with a required field directly in it or in its groups (a new field group that is only for blocks that had none is CM900 instead); ACF `allow_null` turned off | breaking |
+| CM012 | required to optional; `allow_null` turned on | warning |
+| CM013 | one value to many, or back: Strapi `repeatable`, `multiple`, the kind of a relation, `kind`; ACF `multiple`, taxonomy `field_type`; Drupal `cardinality` | breaking |
+| CM014 | the target of a relation, component or reference changed | breaking |
+| CM015 | limit added or tightened; `pattern` or `step` added or changed; `unique` turned on | breaking |
+| CM016 | limit loosened or removed | warning |
+| CM017 | Strapi `singularName` or `pluralName` changed. The address of the API is built from them | breaking |
+| CM018 | ACF `return_format` or `new_lines` changed, so readers get the value in another form | breaking |
+| CM019 | only settings that editors see changed, with the proof `documentation` | safe |
+| CM020 | default changed: Strapi `default`, ACF and Drupal `default_value`; another first choice in an ACF `select`, `radio` or `button_group` with one value, no `default_value` and no `allow_null` | warning |
+| CM021 | label changed where readers may get it: of an ACF choice with the `return_format` `label` or `array`, of a Drupal field, type or vocabulary, and of Drupal `allowed_values` | warning |
+| CM022 | a Strapi field no longer `private`, or an ACF group now in the REST API | warning |
+| CM900 | any other change, and anything added that cannot be proven new. The message names the keys | unknown |
+| CM901 | type changed and one of the two is not a type of the system itself, such as a plugin type or a Strapi `customField` | unknown |
+| CM902 | a file that cannot be read in the place of a content model, or one that no longer looks like one; a symbolic link that changed | unknown |
+
+**Every key has an answer.** A key of a type or field that changed and that no rule above speaks about is CM900, or CM019 when it is on this list:
+
+- Strapi: `description`, `configurable`, `info.displayName`, `info.description`, `info.icon`.
+- ACF: `label`, `title`, `instructions`, `description`, `placeholder`, `prepend`, `append`, `wrapper`, `aria-label`, `collapsed`, `ui`, `ui_on_text`, `ui_off_text`, `layout` except on a clone field, `display` of a layout, `button_label`, `display_format`, `first_day`, `toolbar`, `media_upload`, `tabs`, `delay`, `rows`, `preview_size`, `message`, `rows_per_page`, `ajax`, `elements`, `multi_expand`, `open`, `placement`, `toggle`, `custom_choice_button_text`, `menu_order`, `position`, `style`, `label_placement`, `instruction_placement`, `hide_on_screen`, `display_title`, and the labels of `choices` where readers get the stored value.
+- Drupal: `description`, `help`, `weight`.
+
+The `title` of an ACF group is CM900 where WPGraphQL makes a name from it: `show_in_graphql` is on and there is no `graphql_field_name`.
+
+A label is safe in the sense of the JSON Schema `title`: the tool does not judge what the words mean.
+
+**Drupal YAML** is read as YAML 1.2. When a file has something that other YAML readers take in another way, as listed under [Schema files written in YAML](#schema-files-written-in-yaml), such as a date without quotes, a change to it is also CM900 and nothing in that file is `safe`.
+
+**Not compared.** `modified`, `local`, `local_file` and `parent_repeater` in ACF, `_core` and the order of `dependencies` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields, but for two Strapi relations of a type with itself that both have `inversedBy` (CM900). The order of ACF choices counts only for the default, and cannot be seen when the values are whole numbers. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple`, `show_in_rest` and `pagination`, and `0` is "no limit" except on number and range fields.
+
+### When something added is new
+
+CM002 and CM004 need the proof `new name`, which is about the files in the repository: a field or type that only exists in a database or in code is not seen. The answer is CM900 when any of these holds.
+
+- A content model of the old revision cannot be read or followed.
+- The field, or a layout in it, has a `min` number of entries.
+- Strapi: the file is in `src/extensions`, where it takes the place of a plugin's own; another attribute differs only in case, `_` or `-`; the API name or table was in use; it is a name that Strapi or a plugin that comes with it keeps for itself, such as `id`, `locale` or `users`; another table begins with the name of this one, so that one of them may be the table of a relation.
+- ACF: a value is saved already under the name (`group_field`, `repeater_0_field`), in capitals or not; the name begins with `_`; a key was in use; a `clone` field copies the group or a field around the new one, or may save a value under its name; the new one is or holds a `clone` field.
+- Drupal: the name of a field storage does not begin with `field_`, or is longer than 32 characters. `body` and `comment` are fine.
+- Any: another folder had the same id.
 
 ## dbt (property YAML only: no dbt install, no manifest, no warehouse)
 

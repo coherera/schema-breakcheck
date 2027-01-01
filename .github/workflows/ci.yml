@@ -1,23 +1,116 @@
+# What runs when (CONTRIBUTING.md says the same to contributors):
+#   a pull request that changes documentation only: docs, node-20
+#   any other pull request, and every push to main:  test, node-20, fuzz with a fixed seed
+#   every night, by hand, and before a release:      test, node-20, fuzz with 60,000 pairs and the date as seed
+# "gate" runs every time. It is the one check to require.
 name: CI
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed for the fuzzers, to run a night again. Today's date when empty.
+        required: false
+      pairs:
+        description: Pairs for each fuzzer.
+        required: false
+        default: '60000'
+  workflow_call:
+    inputs:
+      long:
+        description: Fuzz as the nightly run does.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# Only a newer push to a pull request cancels a run. Every push to main and every night is run to the end.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs-only: ${{ steps.diff.outputs.docs-only }}
+      long: ${{ steps.fuzz.outputs.long }}
+      seed: ${{ steps.fuzz.outputs.seed }}
+      pairs: ${{ steps.fuzz.outputs.pairs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # The classifier is read from the base branch, so a change cannot decide for itself. No classifier there means code.
+      - name: Is this change documentation only?
+        id: diff
+        shell: bash
+        run: |
+          docs=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git show HEAD^1:scripts/classify.mjs > "$RUNNER_TEMP/classify.mjs"; then
+            git rev-parse --verify --quiet HEAD^2 > /dev/null
+            docs=$(git diff --raw -z --no-renames HEAD^1 HEAD | node "$RUNNER_TEMP/classify.mjs")
+          fi
+          echo "docs-only=$docs" | tee -a "$GITHUB_OUTPUT"
+      - name: Which seed and how many pairs
+        id: fuzz
+        env:
+          LONG: ${{ inputs.long == true || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          SEED: ${{ inputs.seed }}
+          PAIRS: ${{ inputs.pairs }}
+        run: |
+          seed=1
+          pairs=
+          if [ "$LONG" = true ]; then
+            seed=${SEED:-$(date -u +%Y%m%d)}
+            pairs=${PAIRS:-60000}
+            [[ $seed =~ ^[0-9]{1,9}$ && $pairs =~ ^[1-9][0-9]{0,6}$ ]]
+          fi
+          printf 'long=%s\nseed=%s\npairs=%s\n' "$LONG" "$seed" "$pairs" | tee -a "$GITHUB_OUTPUT"
+          echo "Fuzz seed: $seed" >> "$GITHUB_STEP_SUMMARY"
+
+  # Documentation only: the example in the README is what the tool prints, and the package holds the listed files.
+  docs:
+    needs: classify
+    if: needs.classify.outputs.docs-only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --omit=dev
+      - run: npm run demo
+      - run: node scripts/check-pack.mjs
+      - name: The README example is up to date
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  # The whole suite, in two halves that run side by side. Half "a" is the files named here; half "b" is every other
+  # test file, so a new file is run without being listed.
   test:
+    needs: classify
+    if: needs.classify.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         node: [22, 24]
+        half: [a, b]
+    env:
+      HALF_A: test/names-random.test.ts test/oracle.test.ts test/review.test.ts test/cli.test.ts test/schemes.test.ts test/text.test.ts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,9 +120,21 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+        if: matrix.half == 'a'
+      - run: npm run build
+      - name: Tests
+        env:
+          HALF: ${{ matrix.half }}
+        run: |
+          if [ "$HALF" = a ]; then
+            npx vitest run $HALF_A
+          else
+            npx vitest run $(printf -- '--exclude %s ' $HALF_A)
+          fi
       - run: npm run demo
+        if: matrix.half == 'a'
       - run: node scripts/check-pack.mjs
+        if: matrix.half == 'a'
       - name: dist/ and the README example are up to date
         run: |
           git status --porcelain
@@ -49,3 +154,54 @@ jobs:
       - run: npm ci --omit=dev
       - run: npm run demo
       - run: git diff --exit-code README.md
+
+  # The random generators of test/fuzz/. Each prints what is wrong and ends with an error.
+  fuzz:
+    needs: classify
+    if: needs.classify.outputs.docs-only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        generator: [run, names, readers, dbt]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - name: Fuzz
+        env:
+          GENERATOR: ${{ matrix.generator }}
+          # Empty for the short run.
+          PAIRS: ${{ needs.classify.outputs.pairs }}
+          SEED: ${{ needs.classify.outputs.seed }}
+        run: |
+          if [ -z "$PAIRS" ]; then
+            PAIRS=10000
+            if [ "$GENERATOR" = run ]; then PAIRS=20000; fi
+          fi
+          echo "To run this again: npm run build && node test/fuzz/$GENERATOR.mjs --pairs $PAIRS --seed $SEED --workers 4"
+          node "test/fuzz/$GENERATOR.mjs" --pairs "$PAIRS" --seed "$SEED" --workers 4
+
+  # Fails when a job failed or was cancelled, and when a job was skipped that this kind of change needs.
+  gate:
+    needs: [classify, docs, test, node-20, fuzz]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job that had to run passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          DOCS_ONLY: ${{ needs.classify.outputs.docs-only }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e --arg docs "$DOCS_ONLY" '
+            (if $docs == "true" then ["test", "fuzz"] else ["docs"] end) as $skip
+            | to_entries
+            | all(.value.result == (if .key as $job | $skip | index($job) then "skipped" else "success" end))' <<< "$NEEDS"

@@ -1,5 +1,6 @@
 # Publishes to npm when a version tag is pushed. Nothing is published unless the tag matches package.json, the tagged
 # commit is on main, every check passes, and the package holds exactly the files in scripts/package-files.txt.
+# First every job of CI runs on the tagged commit, with the long fuzz. Then "check" builds the package.
 name: Publish
 on:
   push:
@@ -12,7 +13,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+    with:
+      long: true
+
+  # After "ci", so that no other job that runs repository code is still going when the package is handed on.
   check:
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

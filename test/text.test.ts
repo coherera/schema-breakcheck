@@ -87,7 +87,7 @@ it('big numbers in YAML are found by the parser', () => {
   const big = (text: string): string[] => {
     const t = new Targets((p) => (p === 'n.yaml' ? text : undefined), () => []);
     t.resolve('n.yaml');
-    return t.takeBigNumbers();
+    return t.take().bigNumbers;
   };
   expect(big('a: 5" pipe\nmaximum: 9007199254740993\nb: 6" pipe\n')).toEqual(['9007199254740993']);
   expect(big('maximum: 0x20000000000001\n')).toEqual(['0x20000000000001']);

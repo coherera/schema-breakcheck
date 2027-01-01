@@ -120,7 +120,12 @@ function read(files) {
     }
     return side;
 }
+/** Both sides are maps from a file path to its text. Anything else is refused: no finding would read as `safe`. */
 export function diffDbt(oldFiles, newFiles) {
+    for (const files of [oldFiles, newFiles]) {
+        if (typeof files !== 'object' || files === null || Array.isArray(files))
+            throw new TypeError('diffDbt takes two objects that map a file path to the text of that file.');
+    }
     const old = read(oldFiles);
     const now = read(newFiles);
     const out = [];

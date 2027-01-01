@@ -1,5 +1,5 @@
 name: schema-breakcheck
-description: Report breaking changes in JSON Schema files and dbt property YAML on a pull request.
+description: Report breaking changes in JSON Schema files, dbt property YAML and content models on a pull request.
 author: ARAMAI
 branding:
   icon: git-pull-request
@@ -24,7 +24,7 @@ inputs:
     required: false
     default: 'true'
   coremodels-link:
-    description: End the comment with one line about CoreModels, made by the company behind this tool, when something is breaking.
+    description: End the comment with one line about a free schema visualizer and CoreModels, made by the company behind this tool, when something is breaking.
     required: false
     default: 'true'
   github-token:

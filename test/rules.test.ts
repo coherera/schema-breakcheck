@@ -4,9 +4,9 @@ import { expect, it } from 'vitest';
 import { change, classFor, RULES } from '../src/types.js';
 import { ROOT } from './helpers.js';
 
-const documented = Object.fromEntries([...readFileSync(join(ROOT, 'docs/RULES.md'), 'utf8').matchAll(/^\| ((?:JS|DBT)\d+) \|.*\| (\w+) \|$/gm)].map((m) => [m[1], m[2]]));
+const documented = Object.fromEntries([...readFileSync(join(ROOT, 'docs/RULES.md'), 'utf8').matchAll(/^\| ((?:JS|DBT|CM)\d+) \|.*\| (\w+) \|$/gm)].map((m) => [m[1], m[2]]));
 
-const ids = [...readFileSync(join(ROOT, 'docs/RULES.md'), 'utf8').matchAll(/^\| ((?:JS|DBT)\d+) \|/gm)].map((m) => m[1] as string);
+const ids = [...readFileSync(join(ROOT, 'docs/RULES.md'), 'utf8').matchAll(/^\| ((?:JS|DBT|CM)\d+) \|/gm)].map((m) => m[1] as string);
 
 it('the rules in the code are the rules in docs/RULES.md, with the same class', () => expect(RULES).toEqual(documented));
 
@@ -19,6 +19,6 @@ it('no rule is safe without a proof', () => {
 });
 
 it('every rule has a test', () => {
-  const tests = ['json-schema', 'dbt', 'cli', 'review'].map((f) => readFileSync(join(ROOT, `test/${f}.test.ts`), 'utf8')).join('\n');
+  const tests = ['json-schema', 'dbt', 'cli', 'review', 'content'].map((f) => readFileSync(join(ROOT, `test/${f}.test.ts`), 'utf8')).join('\n');
   expect(ids.filter((id) => !tests.includes(id))).toEqual([]);
 });
