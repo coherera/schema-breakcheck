@@ -52,7 +52,7 @@ function parseTarget(text, path) {
     if (json.ok || !isYaml(path))
         return json;
     const y = parseSchemaYaml(text);
-    return y.ok ? { ok: true, value: y.value, bigNumbers: inexactScalars(y.doc), odd: y.odd } : y;
+    return y.ok ? { ok: true, value: y.value, bigNumbers: inexactScalars(y.doc), odd: y.odd, short: y.short } : y;
 }
 /** A schema file, by its name: YAML, or else JSON. */
 export function parseSchema(text, path) {
@@ -203,8 +203,15 @@ export class Targets {
     /** Numbers JavaScript would round, and what is odd, in the files read since the last call. */
     take() {
         const read = [...this.used].map((path) => this.get(path));
+        const short = new Map();
+        for (const path of this.used) {
+            const p = this.get(path);
+            if (p?.ok)
+                for (const [key, plain] of p.short ?? [])
+                    short.set(JSON.stringify([path, key]), plain);
+        }
         this.used.clear();
-        return { bigNumbers: read.flatMap((p) => (p.ok ? p.bigNumbers : [])), odd: read.flatMap(oddness) };
+        return { bigNumbers: read.flatMap((p) => (p.ok ? p.bigNumbers : [])), odd: read.flatMap(oddness), short };
     }
 }
 function finish(changes, found, skipped, notes) {
@@ -233,7 +240,8 @@ function compareSchema(oldText, newText, opts) {
         changes.push(change('JS900', opts.label, '', 'Numbers with more than 15 digits changed. The tool cannot compare them exactly.'));
     const [was, is] = [sorted(oddness(o), before.odd), sorted(oddness(n), after.odd)];
     // A key `y` or `n` that stays in its place and gains or loses its quotes.
-    const requoted = [...(n.short ?? [])].some(([key, plain]) => (o.short?.get(key) ?? plain) !== plain);
+    const gained = (was, is) => [...(is ?? [])].some(([key, plain]) => (was?.get(key) ?? plain) !== plain);
+    const requoted = gained(o.short, n.short) || gained(before.short, after.short);
     if (requoted || ((was !== '[]' || is !== '[]') && (was !== is || changes.length > 0))) {
         // A proof holds for one reading of the files, and there are several.
         return { changes: [...changes.filter((c) => c.class !== 'safe'), change('JS904', opts.label, '', ODD)] };

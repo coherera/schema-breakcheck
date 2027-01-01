@@ -78,6 +78,7 @@ export declare class Targets implements Finder {
     take(): {
         bigNumbers: string[];
         odd: string[];
+        short: Map<string, boolean>;
     };
 }
 export declare function runCheck(opts: CheckOptions): Report;

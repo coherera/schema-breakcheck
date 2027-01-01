@@ -99,6 +99,17 @@ describe('what JSON cannot hold, or YAML readers take in different ways, is neve
   it('a coordinate named y is a name like any other', () => {
     expect(rules(S(A), S(`${A}  y: {type: number}\n`))).toBe('safe JS002');
   });
+  it('a key y that loses its quotes in the target of a $ref', async () => {
+    const r = new Repo();
+    const defs = (y: string): string => `props:\n  type: object\n  properties:\n    ${y}: {type: string}\n`;
+    const schema = (more: string): string => `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"p":{"$ref":"defs.yaml#/props"}${more}}}`;
+    r.write('a.schema.json', schema('')).write('defs.yaml', defs('"y"'));
+    const base = r.commit();
+    r.write('defs.yaml', defs('y'));
+    expect((await check(r.dir, '--base', base)).rules).toEqual(['JS904 a.schema.json']);
+    r.write('a.schema.json', schema(',"q":{"type":"string"}'));
+    expect((await check(r.dir, '--base', base)).rules).toEqual(['JS904 a.schema.json']);
+  });
   it('what breaks is still reported', () => {
     expect(rules(S(`  a: {type: string, default: yes}\n  b: {}\n`), S(`  a: {type: string, default: yes}\n`))).toBe('breaking JS001, unknown JS904');
   });

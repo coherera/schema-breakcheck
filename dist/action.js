@@ -10239,7 +10239,7 @@ function parseTarget(text, path) {
   const json = parseJson(text);
   if (json.ok || !isYaml(path)) return json;
   const y = parseSchemaYaml(text);
-  return y.ok ? { ok: true, value: y.value, bigNumbers: inexactScalars(y.doc), odd: y.odd } : y;
+  return y.ok ? { ok: true, value: y.value, bigNumbers: inexactScalars(y.doc), odd: y.odd, short: y.short } : y;
 }
 function parseSchema(text, path) {
   if (!isYaml(path)) return parseJson(text);
@@ -10367,8 +10367,13 @@ var Targets = class {
   /** Numbers JavaScript would round, and what is odd, in the files read since the last call. */
   take() {
     const read2 = [...this.used].map((path) => this.get(path));
+    const short = /* @__PURE__ */ new Map();
+    for (const path of this.used) {
+      const p = this.get(path);
+      if (p?.ok) for (const [key, plain2] of p.short ?? []) short.set(JSON.stringify([path, key]), plain2);
+    }
     this.used.clear();
-    return { bigNumbers: read2.flatMap((p) => p.ok ? p.bigNumbers : []), odd: read2.flatMap(oddness) };
+    return { bigNumbers: read2.flatMap((p) => p.ok ? p.bigNumbers : []), odd: read2.flatMap(oddness), short };
   }
 };
 function finish(changes, found, skipped, notes) {
@@ -10392,7 +10397,8 @@ function compareSchema(oldText, newText, opts) {
   const sorted = (a, b) => JSON.stringify([...a, ...b].sort());
   if (sorted(o.bigNumbers, before.bigNumbers) !== sorted(n.bigNumbers, after.bigNumbers)) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));
   const [was, is] = [sorted(oddness(o), before.odd), sorted(oddness(n), after.odd)];
-  const requoted = [...n.short ?? []].some(([key, plain2]) => (o.short?.get(key) ?? plain2) !== plain2);
+  const gained = (was2, is2) => [...is2 ?? []].some(([key, plain2]) => (was2?.get(key) ?? plain2) !== plain2);
+  const requoted = gained(o.short, n.short) || gained(before.short, after.short);
   if (requoted || (was !== "[]" || is !== "[]") && (was !== is || changes.length > 0)) {
     return { changes: [...changes.filter((c) => c.class !== "safe"), change("JS904", opts.label, "", ODD)] };
   }
