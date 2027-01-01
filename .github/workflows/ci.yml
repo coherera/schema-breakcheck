@@ -157,7 +157,6 @@ jobs:
 
   # The random generators of test/fuzz/. Each prints what is wrong and ends with an error.
   fuzz:
-    name: fuzz (${{ matrix.generator }})
     needs: classify
     if: needs.classify.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
@@ -165,11 +164,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { generator: run, short: 20000 }
-          - { generator: names, short: 10000 }
-          - { generator: readers, short: 10000 }
-          - { generator: dbt, short: 10000 }
+        generator: [run, names, readers, dbt]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -182,9 +177,14 @@ jobs:
       - name: Fuzz
         env:
           GENERATOR: ${{ matrix.generator }}
-          PAIRS: ${{ needs.classify.outputs.pairs || matrix.short }}
+          # Empty for the short run.
+          PAIRS: ${{ needs.classify.outputs.pairs }}
           SEED: ${{ needs.classify.outputs.seed }}
         run: |
+          if [ -z "$PAIRS" ]; then
+            PAIRS=10000
+            if [ "$GENERATOR" = run ]; then PAIRS=20000; fi
+          fi
           echo "To run this again: npm run build && node test/fuzz/$GENERATOR.mjs --pairs $PAIRS --seed $SEED --workers 4"
           node "test/fuzz/$GENERATOR.mjs" --pairs "$PAIRS" --seed "$SEED" --workers 4
 
