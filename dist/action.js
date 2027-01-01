@@ -7998,6 +7998,9 @@ function read(files) {
   return side;
 }
 function diffDbt(oldFiles, newFiles) {
+  for (const files of [oldFiles, newFiles]) {
+    if (typeof files !== "object" || files === null || Array.isArray(files)) throw new TypeError("diffDbt takes two objects that map a file path to the text of that file.");
+  }
   const old = read(oldFiles);
   const now = read(newFiles);
   const out = [];
@@ -10525,7 +10528,7 @@ function exitCode(r, strict) {
 // src/format.ts
 var MARKER = "<!-- schema-breakcheck -->";
 var COMMENT_LIMIT = 6e4;
-var COREMODELS_LINE = "Meant to make this change? [CoreModels](https://www.coremodels.io/?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment) keeps a schema's version history, with review and approval on team plans. (CoreModels is made by the company behind this tool.)";
+var COREMODELS_LINE = "Meant to make this change? You can see a JSON Schema as a diagram in the free [schema visualizer](https://www.schematica.io/app/json-schema-visualizer?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment). CoreModels keeps a schema's version history, with review and approval on team plans. (Both are made by the company behind this tool.)";
 var hex = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
 function visible(s) {
   return s.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g, hex).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "�");
