@@ -2,7 +2,7 @@
 
 A change to what a rule means, or to its class, is a major version. [MAINTAINERS.md](MAINTAINERS.md) says what the other numbers mean.
 
-## 0.2.0 (not released)
+## 0.2.0
 
 - Content models are checked: Strapi schema files, WordPress ACF JSON and Drupal configuration exports, under new rules CM001 to CM902 in [docs/RULES.md](docs/RULES.md#content-models). A repository with such files, where 0.1.0 had no answer for them, may now fail a pull request.
 - Drupal's own type files, `config/schema/*.schema.yml`, are not JSON Schema and are left out. `--schemas` brings them back.

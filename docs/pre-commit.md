@@ -14,7 +14,7 @@ repos:
         name: schema-breakcheck
         entry: schema-breakcheck check
         language: node
-        additional_dependencies: ["schema-breakcheck@0.1.0"]
+        additional_dependencies: ["schema-breakcheck@0.2.0"]
         pass_filenames: false
         files: \.(json|ya?ml)$
 ```

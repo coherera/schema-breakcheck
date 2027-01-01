@@ -1,6 +1,6 @@
 {
   "name": "schema-breakcheck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Report breaking changes in JSON Schema files, dbt property YAML and content models between two git revisions.",
   "license": "Apache-2.0",
   "author": "ARAMAI (https://aramai.net)",

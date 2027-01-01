@@ -47,7 +47,7 @@ $ echo $?
 
 ## Try it
 
-Needs Node 20 or newer, and git. In a repository with JSON Schema files or a dbt project:
+Needs Node 20 or newer, and git. In a repository with JSON Schema files, a dbt project or content models:
 
 ```sh
 npx schema-breakcheck check
@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the base commit has to be there
-      - uses: coherera/schema-breakcheck@v0.1.0
+      - uses: coherera/schema-breakcheck@v0.2.0
 ```
 
 The job fails when something is breaking. **`unknown` does not fail the job:** it passes with a warning annotation, and the comment says what could not be judged. The command line tool exits with 2 there. Set `strict: true` to fail on warnings and on `unknown`.
