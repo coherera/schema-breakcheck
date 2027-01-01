@@ -6,7 +6,7 @@ A pull request changes two lines of a schema. What does it break?
 
 It calls a change `safe` only when it has a proof. When it cannot decide, it says `unknown` and does not guess.
 
-**Whose side it takes.** A change to a JSON Schema is `breaking` when data that was valid is now rejected, or when a property that readers may use is gone. When it starts to allow another enum value, another type or a property that is missing, the senders are fine and a reader may not be: that is a `warning`, and `--strict` fails on it.
+**Whose side it takes.** A change to a JSON Schema is `breaking` when data that was valid is now rejected, or when a property that readers may use is gone. When it allows another enum value or another type, or no longer requires a property, the senders are fine and a reader may not be: that is a `warning`, and `--strict` fails on it.
 
 <!-- demo:start (written by scripts/make-demo.sh, do not edit) -->
 
