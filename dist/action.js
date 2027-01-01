@@ -9437,7 +9437,7 @@ var SAME_FOR_OBJECTS = /* @__PURE__ */ new Set([
   ...EDITOR
 ]);
 var EVALUATES_KNOWN = /* @__PURE__ */ new Set([...SAME_FOR_OBJECTS, "properties", "patternProperties", "additionalProperties", "unevaluatedProperties", "required", "dependentRequired", "propertyNames", "minProperties", "maxProperties", "const", "enum", "not"]);
-var evaluatesKnown = (k) => EVALUATES_KNOWN.has(k) || isAnnotation(k);
+var evaluatesKnown = (k, ignored) => EVALUATES_KNOWN.has(k) || isAnnotation(k) || (ignored?.has(k) ?? false);
 var ALLOWED = /* @__PURE__ */ new Set([...SAME_FOR_OBJECTS, "$ref", "allOf", "anyOf", "oneOf", "properties", "required", "additionalProperties"]);
 var WAY = /* @__PURE__ */ new Set(["$ref", "allOf", "anyOf", "oneOf", "properties", "patternProperties", "additionalProperties", "items", "prefixItems", "additionalItems"]);
 var FOLLOWED = /* @__PURE__ */ new Set([
@@ -9472,17 +9472,20 @@ var FOLLOWED = /* @__PURE__ */ new Set([
 var COMBINED = ["allOf", "anyOf", "oneOf"];
 var MAX_STEPS = 4e5;
 var list = (v) => Array.isArray(v) ? v : [];
-function anything(v) {
-  return v === true || isObj(v) && Object.keys(v).every(isAnnotation);
+function anything(v, ignores) {
+  return v === true || isObj(v) && Object.keys(v).every(ignores);
 }
 var Prover = class {
   /** `unevaluated`: does the schema use unevaluatedProperties or unevaluatedItems anywhere? */
-  constructor(roots, unevaluated) {
+  constructor(roots, unevaluated, ignored = /* @__PURE__ */ new Set()) {
     this.roots = roots;
     this.unevaluated = unevaluated;
+    this.ignored = ignored;
+    this.ignores = (k) => isAnnotation(k) || this.ignored.has(k);
   }
   roots;
   unevaluated;
+  ignored;
   /** By object, and not by the meaning it has in one place: a property that is added to an alias is added in all of them. */
   places = /* @__PURE__ */ new Map();
   seen = /* @__PURE__ */ new Set();
@@ -9491,6 +9494,7 @@ var Prover = class {
   steps = 0;
   /** Why no added property can be proven safe in this schema. */
   lost;
+  ignores;
   /**
    * May a property with this name be added to `site`, an object of the old schema? `how` says what is known about the
    * object itself: `closed`, it did not allow the name; `included`, every value it allowed under the name is still
@@ -9540,7 +9544,7 @@ var Prover = class {
   /** The first keyword of this one schema that the walk cannot evaluate. */
   unreadable(n) {
     for (const [k, x] of Object.entries(n.v)) {
-      if (SAME_FOR_OBJECTS.has(k) && !FOLLOWED.has(k) || isAnnotation(k)) continue;
+      if (SAME_FOR_OBJECTS.has(k) && !FOLLOWED.has(k) || this.ignores(k)) continue;
       if (!FOLLOWED.has(k)) return `The tool does not know whether ${show(k)} says something about it`;
       const form = k === "$ref" ? typeof x === "string" : ["properties", "patternProperties", "dependentSchemas", "dependencies", "dependentRequired"].includes(k) ? isObj(x) : [...COMBINED, "prefixItems", "required", "enum"].includes(k) ? Array.isArray(x) : k === "items" ? isObj(x) || Array.isArray(x) || typeof x === "boolean" : k === "uniqueItems" ? typeof x === "boolean" : k === "minProperties" || k === "maxProperties" ? typeof x === "number" : k === "const" || isObj(x) || typeof x === "boolean";
       if (!form) return `${k} does not have the form it should have`;
@@ -9686,7 +9690,7 @@ var Prover = class {
       }
       const v = j.schema.v;
       if (own(own(v, "properties"), name) !== void 0 || list(own(v, "required")).includes(name)) return "Another part of the schema that applies to the same object already declares or requires the added property";
-      const k = Object.keys(v).find((x) => !(ALLOWED.has(x) || isAnnotation(x)) || x === "additionalProperties" && !anything(v[x]));
+      const k = Object.keys(v).find((x) => !(ALLOWED.has(x) || this.ignores(x)) || x === "additionalProperties" && !anything(v[x], this.ignores));
       if (k !== void 0) return `${show(k)} also applies to that object, and it can treat one undeclared property differently from another`;
     }
     return void 0;
@@ -9736,6 +9740,86 @@ var ATOMS = {
   number: ["integer", "number that is not an integer"]
 };
 var ALL_ATOMS = new Set(Object.values(ATOMS).flat());
+var JSON_SCHEMA_KEYWORDS = /* @__PURE__ */ new Set([
+  "$anchor",
+  "$comment",
+  "$defs",
+  "$dynamicAnchor",
+  "$dynamicRef",
+  "$id",
+  "$recursiveAnchor",
+  "$recursiveRef",
+  "$ref",
+  "$schema",
+  "$vocabulary",
+  "additionalItems",
+  "additionalProperties",
+  "allOf",
+  "anyOf",
+  "base",
+  "const",
+  "contains",
+  "contentEncoding",
+  "contentMediaType",
+  "contentSchema",
+  "default",
+  "definitions",
+  "dependencies",
+  "dependentRequired",
+  "dependentSchemas",
+  "deprecated",
+  "description",
+  "disallow",
+  "divisibleBy",
+  "else",
+  "enum",
+  "examples",
+  "exclusiveMaximum",
+  "exclusiveMinimum",
+  "extends",
+  "format",
+  "fragmentResolution",
+  "id",
+  "identity",
+  "if",
+  "items",
+  "links",
+  "maxContains",
+  "maxDecimal",
+  "maxItems",
+  "maxLength",
+  "maxProperties",
+  "maximum",
+  "media",
+  "minContains",
+  "minItems",
+  "minLength",
+  "minProperties",
+  "minimum",
+  "multipleOf",
+  "not",
+  "oneOf",
+  "optional",
+  "pathStart",
+  "pattern",
+  "patternProperties",
+  "prefixItems",
+  "properties",
+  "propertyDependencies",
+  "propertyNames",
+  "readOnly",
+  "readonly",
+  "required",
+  "requires",
+  "then",
+  "title",
+  "type",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+  "uniqueItems",
+  "writeOnly"
+]);
+var isJsonSchemaKeyword = (keyword) => JSON_SCHEMA_KEYWORDS.has(keyword);
 var MAX_FOUND = 5e3;
 var keyOf = (file) => isUrl(file) ? file : posix4.normalize(file);
 function* subschemas(v, withDefs) {
@@ -9767,12 +9851,15 @@ var split = (ref) => {
 };
 var Side = class _Side {
   /** `inherited`: the draft for a file that names none itself. */
-  constructor(schema, file, finder, inherited = "") {
+  constructor(schema, file, finder, inherited = "", ignored = /* @__PURE__ */ new Set()) {
     this.finder = finder;
+    this.ignored = ignored;
+    this.ignores = (k) => isAnnotation(k) || this.ignored.has(k);
     this.rootDoc = this.index(schema, file, inherited);
     this.docs.set(keyOf(file), this.rootDoc);
   }
   finder;
+  ignored;
   docs = /* @__PURE__ */ new Map();
   /** All that was read, in the order of explore. */
   files = [];
@@ -9797,6 +9884,7 @@ var Side = class _Side {
   alone = /* @__PURE__ */ new Map();
   /** By two paths: do these files, which have the same text, mean the same? */
   copied = /* @__PURE__ */ new Map();
+  ignores;
   number(v) {
     let nr = this.numbers.get(v);
     if (nr === void 0) this.numbers.set(v, nr = this.numbers.size);
@@ -9881,7 +9969,7 @@ var Side = class _Side {
       doc.known.add(at);
       if (Object.hasOwn(n.v, "unevaluatedProperties") || Object.hasOwn(n.v, "unevaluatedItems")) this.unevaluated = true;
       if (isOld(n.ctx.draft) || !isModern(n.ctx.draft) && typeof own(n.v, "id") === "string") this.doubt ??= BEFORE_6;
-      if (n.ctx.draft.startsWith("not known") && typeof own(n.v, "$ref") === "string" && besidesRef(n.v, true).some((k) => !IDENTITY.has(k))) {
+      if (n.ctx.draft.startsWith("not known") && typeof own(n.v, "$ref") === "string" && besidesRef(n.v, true, this.ignores).some((k) => !IDENTITY.has(k))) {
         this.doubt ??= "The $schema names a draft that the tool does not know, and drafts do not agree on keywords next to a $ref, so it cannot say that this is safe.";
       }
       if (n.ctx.root === n.v && !doc.ids.has(n.ctx.base)) doc.ids.set(n.ctx.base, n);
@@ -9973,7 +10061,7 @@ var Side = class _Side {
         }
         const subs = [...located(n.v, n.ctx.file === this.rootDoc.root.ctx.file)].map(([sub, at]) => [ptr(...at), sub]).sort(([a], [b]) => a < b ? -1 : 1);
         for (const [, sub] of subs) stack.push(this.enter(sub, n.ctx));
-        for (const k of Object.keys(n.v).sort()) if (isOpaque(k)) stack.push(...refsIn({ v: n.v[k], ctx: n.ctx }));
+        for (const k of Object.keys(n.v).sort()) if (isOpaque(k, this.ignores)) stack.push(...refsIn({ v: n.v[k], ctx: n.ctx }));
       }
     };
     visit3();
@@ -10076,7 +10164,7 @@ var Side = class _Side {
   apart(n) {
     const doc = this.docOf(n);
     let side = this.alone.get(n.ctx.file);
-    if (!side) this.alone.set(n.ctx.file, side = new _Side(doc.root.v, n.ctx.file, this.finder, doc.root.ctx.draft));
+    if (!side) this.alone.set(n.ctx.file, side = new _Side(doc.root.v, n.ctx.file, this.finder, doc.root.ctx.draft, this.ignored));
     return { v: n.v, ctx: { ...n.ctx, side } };
   }
   sameCopy(doc, path) {
@@ -10085,7 +10173,7 @@ var Side = class _Side {
     let same = this.copied.get(key);
     if (same === void 0) {
       const value = this.finder.resolve?.(path, file);
-      same = value !== void 0 && this.alike(this.apart(doc.root), new _Side(value, path, this.finder, draft).rootDoc.root);
+      same = value !== void 0 && this.alike(this.apart(doc.root), new _Side(value, path, this.finder, draft, this.ignored).rootDoc.root);
       this.copied.set(key, same);
     }
     return same;
@@ -10209,7 +10297,7 @@ function sameFiles(x, y) {
 }
 var placeOf = (n) => n.ctx.side.place(n);
 var LISTED = /* @__PURE__ */ new Set([...SCHEMA_MAPS, ...SCHEMA_LISTS, ...SCHEMA_VALUES, ...IDENTITY, "$ref", "$dynamicRef", "$recursiveRef", "enum", "const"]);
-var isOpaque = (k) => !LISTED.has(k) && !isAnnotation(k);
+var isOpaque = (k, ignores = isAnnotation) => !LISTED.has(k) && !ignores(k);
 function refsIn(node) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
@@ -10244,7 +10332,7 @@ function expand(node, seen = /* @__PURE__ */ new Set()) {
   const to = expand(target, seen);
   const notes = [];
   const asserts = [];
-  for (const e of kw) (isAnnotation(e[0]) || IDENTITY.has(e[0]) ? notes : asserts).push(e);
+  for (const e of kw) (ctx.side.ignores(e[0]) || IDENTITY.has(e[0]) ? notes : asserts).push(e);
   const assertObj = Object.fromEntries(asserts.map(([k, n]) => [k, n.v]));
   if (to.kind === "bad") return to;
   if (asserts.length > 0 && !isLegacy(ctx.draft) && !(to.kind === "schema" && mergeable(to.kw, asserts))) {
@@ -10280,7 +10368,7 @@ function siblingNode(node) {
 function standsAlone(node) {
   const n = node.ctx.side.enter(node.v, node.ctx);
   const e = expand(n);
-  return !isLegacy(n.ctx.draft) && e.kind === "schema" && !(isObj(n.v) && besideRef.has(n.v)) && [...e.kw.keys()].every(evaluatesKnown);
+  return !isLegacy(n.ctx.draft) && e.kind === "schema" && !(isObj(n.v) && besideRef.has(n.v)) && [...e.kw.keys()].every((k) => evaluatesKnown(k, n.ctx.side.ignored));
 }
 function sites(node) {
   const beside = isObj(node.v) ? besideRef.get(node.v) : void 0;
@@ -10299,10 +10387,14 @@ function sites(node) {
   return declaring.length > 0 ? declaring : chain;
 }
 var Differ = class {
-  constructor(prover) {
+  constructor(prover, ignored = /* @__PURE__ */ new Set()) {
     this.prover = prover;
+    this.ignored = ignored;
+    this.ignores = (k) => isAnnotation(k) || this.ignored.has(k);
   }
   prover;
+  ignored;
+  ignores;
   cache = /* @__PURE__ */ new Map();
   active = /* @__PURE__ */ new Set();
   /** Pairs `same` has settled, so each part of a large schema is walked once and not once per `anyOf`. */
@@ -10411,7 +10503,7 @@ var Differ = class {
     };
     const say2 = (what, at, into) => add("JS900", at, `${what} moved ${into ? "into" : "out of"} ${changed.join(", ")}. The tool cannot say whether the result accepts the same data.`);
     for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) {
-      if (IN_PLACE.includes(k) || isAnnotation(k) || IDENTITY.has(k)) continue;
+      if (IN_PLACE.includes(k) || this.ignores(k) || IDENTITY.has(k)) continue;
       if (!moved(a.has(k), b.has(k), (m) => m.has(k))) continue;
       say2(k, ptr(k), a.has(k));
       na.delete(k);
@@ -10666,9 +10758,12 @@ var Differ = class {
       } else odd(k, found);
     }
     for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) {
-      if (!isAnnotation(k)) continue;
+      if (!this.ignores(k)) continue;
       take(k);
-      if (a.has(k) !== b.has(k) || !deepEqual(val(a, k), val(b, k))) out.push({ rule: "JS017", pointer: ptr(k), message: `${k} was ${!a.has(k) ? "added" : !b.has(k) ? "removed" : "changed"}.`, proof: "annotation" });
+      if (a.has(k) !== b.has(k) || !deepEqual(val(a, k), val(b, k))) {
+        const asked = this.ignored.has(k) ? " Ignored because you asked for it." : "";
+        out.push({ rule: "JS017", pointer: ptr(k), message: `${k} was ${!a.has(k) ? "added" : !b.has(k) ? "removed" : "changed"}.${asked}`, proof: "annotation" });
+      }
     }
     for (const k of /* @__PURE__ */ new Set([...a.keys(), ...b.keys()])) if (!done.has(k) && !(DYNAMIC.includes(k) && val(a, k) === val(b, k))) odd(k);
     for (const k of DYNAMIC) {
@@ -10735,7 +10830,7 @@ var Differ = class {
       else if (ta || tb || ra !== rb || a.ctx.side.stamp(ra, a.ctx) !== b.ctx.side.stamp(rb, b.ctx)) return false;
     } else if (!isObj(a.v) || !isObj(b.v) || !deepEqual(ra, rb)) return deepEqual(a.v, b.v);
     const [va, vb] = [constForm(a.v), constForm(b.v)];
-    const [ka, kb] = [besidesRef(va, loose), besidesRef(vb, loose)];
+    const [ka, kb] = [besidesRef(va, loose, this.ignores), besidesRef(vb, loose, this.ignores)];
     return ka.length === kb.length && ka.every((k) => Object.hasOwn(vb, k) && this.sameKeyword(k, { v: va[k], ctx: a.ctx }, { v: vb[k], ctx: b.ctx }, later));
   }
   sameKeyword(k, x, y, later) {
@@ -10753,7 +10848,7 @@ var Differ = class {
     if (SCHEMA_LISTS.has(k) && Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => sub(v, b[i]));
     if (SCHEMA_VALUES.has(k) && !Array.isArray(a) && !Array.isArray(b)) return sub(a, b);
     if (!deepEqual(a, b)) return false;
-    if (!isOpaque(k)) return true;
+    if (!isOpaque(k, this.ignores)) return true;
     const [p, q] = [refsIn(x), refsIn(y)];
     return p.length === q.length && p.every((n, i) => later(n, q[i]));
   }
@@ -10763,11 +10858,11 @@ function constForm(v) {
   if (!Array.isArray(e) || e.length !== 1 || Object.hasOwn(v, "const")) return v;
   return Object.fromEntries([...Object.entries(v).filter(([k]) => k !== "enum"), ["const", e[0]]]);
 }
-var besidesRef = (o, loose) => Object.keys(o).filter((k) => k !== "$ref" && !DEFS.includes(k) && !(loose && isAnnotation(k)));
+var besidesRef = (o, loose, ignores = isAnnotation) => Object.keys(o).filter((k) => k !== "$ref" && !DEFS.includes(k) && !(loose && ignores(k)));
 function follow(node, loose) {
   const seen = /* @__PURE__ */ new Set();
   let n = node.ctx.side.enter(node.v, node.ctx);
-  while (isObj(n.v) && typeof n.v.$ref === "string" && besidesRef(n.v, loose).length === 0) {
+  while (isObj(n.v) && typeof n.v.$ref === "string" && besidesRef(n.v, loose, n.ctx.side.ignores).length === 0) {
     const at = placeOf(n);
     if (seen.has(at)) return void 0;
     seen.add(at);
@@ -10799,7 +10894,7 @@ function openness(node) {
   const e = expand(node.ctx.side.enter(node.v, node.ctx));
   if (e.kind === "false") return "closed";
   if (e.kind === "bad") return "bad";
-  if (e.kind === "schema" && !e.ignored && [...e.kw.keys()].every(isAnnotation)) return "open";
+  if (e.kind === "schema" && !e.ignored && [...e.kw.keys()].every(node.ctx.side.ignores)) return "open";
   return "schema";
 }
 function closure(nodes) {
@@ -10893,18 +10988,24 @@ function idsOf(schema, file) {
   };
 }
 function diffSchemas(oldSchema, newSchema, opts = {}) {
+  const ignored = /* @__PURE__ */ new Set();
+  for (const k of opts.ignoreKeywords ?? []) {
+    if (k.trim() === "") throw new Error("Ignored keyword cannot be empty.");
+    if (isJsonSchemaKeyword(k)) throw new Error(`Cannot ignore JSON Schema keyword ${JSON.stringify(k)}.`);
+    ignored.add(k);
+  }
   const file = opts.file ?? "";
   const label = opts.label ?? file;
   if (oldSchema === void 0) return [];
   if (newSchema === void 0) return [change("JS016", label, "", "The schema file was removed.")];
   try {
     if (selfContained(oldSchema) && selfContained(newSchema) && deepEqual(oldSchema, newSchema)) return [];
-    const old = new Side(oldSchema, opts.oldFile ?? file, opts.old ?? {}).rootDoc.root;
-    const now = new Side(newSchema, file, opts.now ?? {}).rootDoc.root;
+    const old = new Side(oldSchema, opts.oldFile ?? file, opts.old ?? {}, "", ignored).rootDoc.root;
+    const now = new Side(newSchema, file, opts.now ?? {}, "", ignored).rootDoc.root;
     for (const { ctx } of [old, now]) ctx.side.explore();
     const used = reached(old);
     const unused = definitions(old).filter((d) => !used.has(placeOf(d.node)));
-    const differ = new Differ(new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated));
+    const differ = new Differ(new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated, ignored), ignored);
     let found = [...differ.diff(old, now)];
     for (const { node, path } of unused) {
       const at = ptr(...path);
@@ -10928,7 +11029,110 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
   }
 }
 
+// src/format.ts
+var MARKER = "<!-- schema-breakcheck -->";
+var COMMENT_LIMIT = 6e4;
+var COREMODELS_LINE = "Meant to make this change? You can see a JSON Schema as a diagram in the free [schema visualizer](https://www.schematica.io/app/json-schema-visualizer?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment). CoreModels keeps a schema's version history, with review and approval on team plans. (Both are made by the company behind this tool.)";
+var hex = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+function visible(s) {
+  return s.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g, hex).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "�");
+}
+function plain(s) {
+  return visible(s).replaceAll("##[", "##\\[").replaceAll("::", ":\\:");
+}
+function code(s, max = 400) {
+  const t = visible(clip(s, max));
+  const longest = Math.max(0, ...[...t.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = "`".repeat(longest + 1);
+  const pad = t.startsWith("`") || t.endsWith("`") || t.startsWith(" ") && t.endsWith(" ") ? " " : "";
+  return `${fence}${pad}${t === "" ? "(empty)" : t}${pad}${fence}`;
+}
+function headline(r) {
+  if (r.found === 0 && r.changes.length === 0) return "No JSON Schema or dbt property files were found. Nothing was checked.";
+  const n = (c) => r.counts[c] ?? 0;
+  const parts2 = `${n("breaking")} breaking, ${n("unknown")} unknown, ${n("warning")} warning, ${n("safe")} safe`;
+  if (n("breaking") > 0) return `Breaking changes found: ${parts2}.`;
+  if (n("unknown") > 0) return `Some changes could not be judged: ${parts2}.`;
+  if (r.checked === 0) return "Files were found, but none could be checked.";
+  const scope = r.skipped.length > 0 ? " in the files that could be checked" : "";
+  return r.changes.length === 0 ? `No schema changes${scope}.` : `No breaking changes${scope}: ${parts2}.`;
+}
+var tally = (r) => `checked ${r.checked} of ${r.found} files`;
+function toText(r) {
+  const out = [];
+  for (const c of r.changes) out.push(`${c.class.padEnd(8)} ${c.rule.padEnd(6)} ${plain(c.file)} ${plain(c.pointer)}`.trimEnd(), `         ${plain(c.message)}${c.proof ? ` Proof: ${c.proof}.` : ""}`);
+  if (out.length > 0) out.push("");
+  out.push(headline(r), ...r.notes);
+  if (r.skipped.length > 0) out.push("Skipped:", ...r.skipped.map((s) => `  ${plain(s.file)}: ${plain(s.reason)}`));
+  out.push(tally(r));
+  return `${out.join("\n")}
+`;
+}
+function toMarkdown(r, limit2 = COMMENT_LIMIT) {
+  const line = (c) => `- **${c.rule}** ${code(c.file)}${c.pointer === "" ? "" : ` ${code(c.pointer)}`}<br>${code(c.message, 600)}`;
+  const tail = r.notes.flatMap((n) => ["", n]);
+  if (r.skipped.length > 0) {
+    const most = limit2 === Infinity ? r.skipped.length : 20;
+    tail.push("", "**Skipped**", "", ...r.skipped.slice(0, most).map((s) => `- ${code(s.file, 200)}: ${code(s.reason, 200)}`));
+    if (r.skipped.length > most) tail.push(`- and ${r.skipped.length - most} more skipped files, not listed here`);
+  }
+  tail.push("", tally(r));
+  const head = ["### schema-breakcheck", "", headline(r)];
+  let room = limit2 - [...head, ...tail].join("\n").length - 500;
+  const body = [];
+  let shown2 = 0;
+  for (const cls of CLASS_ORDER) {
+    const lines2 = [];
+    for (const c of r.changes.filter((x) => x.class === cls)) {
+      const l = line(c);
+      if (room < l.length + 1) {
+        room = 0;
+        break;
+      }
+      room -= l.length + 1;
+      lines2.push(l);
+    }
+    shown2 += lines2.length;
+    if (lines2.length === 0) continue;
+    if (cls === "safe") body.push("", "<details><summary>safe</summary>", "", ...lines2, "", "</details>");
+    else body.push("", `**${cls}**`, "", ...lines2);
+  }
+  if (shown2 < r.changes.length) {
+    body.push("", `...and ${r.changes.length - shown2} more (${r.changes.length} changes in all). The most serious ones are listed first. Run schema-breakcheck check to see all of them.`);
+  }
+  return `${[...head, ...body, ...tail].join("\n")}
+`;
+}
+function worthAComment(r) {
+  return r.result !== "safe" && r.result !== "no-files";
+}
+function toComment(r, coremodelsLink = true) {
+  if (!worthAComment(r)) return `${MARKER}
+The changes reported here earlier are gone.
+
+${toMarkdown(r, COMMENT_LIMIT - 200)}`;
+  const extra = coremodelsLink && (r.counts.breaking ?? 0) > 0 ? `
+${COREMODELS_LINE}
+` : "";
+  return `${MARKER}
+${toMarkdown(r, COMMENT_LIMIT - MARKER.length - extra.length - 2)}${extra}`;
+}
+
 // src/check.ts
+function validateIgnoreKeywords(keywords) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const k of keywords ?? []) {
+    if (k.trim() === "") throw new UserError("--ignore-keyword cannot be empty.");
+    if (isJsonSchemaKeyword(k)) throw new UserError(`Cannot ignore JSON Schema keyword ${JSON.stringify(k)}.`);
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(k);
+    }
+  }
+  return out;
+}
+var ignoredNote = (keywords) => `Ignored keywords (asked for): ${keywords.map((k) => plain(show(k))).join(", ")}.`;
 var MAX_JSON = 20 * 1024 * 1024;
 function parseJson(text) {
   try {
@@ -11152,9 +11356,10 @@ function saysSchema(text) {
   return /"\$schema"\s*:\s*"[^"]*json-schema\.org/i.test(text.replace(/\\u([0-9a-f]{4})/gi, (_, hex2) => String.fromCharCode(parseInt(hex2, 16))));
 }
 function runCheck(opts) {
+  const ignoreKeywords = validateIgnoreKeywords(opts.ignoreKeywords);
   const git = new Git(opts.cwd);
   try {
-    return checkRepo(git, opts);
+    return checkRepo(git, { ...opts, ignoreKeywords });
   } finally {
     git.close();
   }
@@ -11325,7 +11530,7 @@ function checkRepo(git, opts) {
       }
       continue;
     }
-    const compare = (oldFile, file) => compareSchema(text(old) ?? "", text(now), { file, oldFile, label, old: oldTargets, now: newTargets });
+    const compare = (oldFile, file) => compareSchema(text(old) ?? "", text(now), { file, oldFile, label, old: oldTargets, now: newTargets, ignoreKeywords: opts.ignoreKeywords });
     const r = compare(old.path, now?.path ?? old.path);
     changes.push(...r.changes);
     if (now && (old.real ?? now.real) !== void 0) {
@@ -11388,6 +11593,7 @@ function checkRepo(git, opts) {
   changes.push(...diffDbt(Object.fromEntries(oldFiles), Object.fromEntries(newFiles)).filter((c) => !isProjectFile(c.file) || governs(c.file)));
   const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && SCHEMA_NAME.test(p)).length;
   if (ignored > 0) notes.push(`Not looked at: ${ignored} schema file(s) (*.schema.json, *.schema.yaml, *.schema.yml) inside node_modules, target, dbt_packages or dist.`);
+  if (opts.ignoreKeywords && opts.ignoreKeywords.length > 0) notes.push(ignoredNote([...opts.ignoreKeywords]));
   if (unreadDbt > 0) notes.push(`Not looked at: ${unreadDbt} changed dbt property file(s) without models: that have the name of a schema file.`);
   if (described > 0 && described === found) notes.push("No JSON Schema or dbt model files were found, only dbt_project.yml.");
   if (git.treeId(mergeBase) === git.treeId(headTree)) notes.push("The base and the head have the same content, so there was nothing to compare.");
@@ -11396,95 +11602,6 @@ function checkRepo(git, opts) {
 function exitCode(r, strict) {
   if ((r.counts.breaking ?? 0) > 0 || strict && (r.counts.warning ?? 0) > 0) return 1;
   return (r.counts.unknown ?? 0) > 0 ? 2 : 0;
-}
-
-// src/format.ts
-var MARKER = "<!-- schema-breakcheck -->";
-var COMMENT_LIMIT = 6e4;
-var COREMODELS_LINE = "Meant to make this change? You can see a JSON Schema as a diagram in the free [schema visualizer](https://www.schematica.io/app/json-schema-visualizer?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment). CoreModels keeps a schema's version history, with review and approval on team plans. (Both are made by the company behind this tool.)";
-var hex = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
-function visible(s) {
-  return s.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g, hex).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "�");
-}
-function plain(s) {
-  return visible(s).replaceAll("##[", "##\\[").replaceAll("::", ":\\:");
-}
-function code(s, max = 400) {
-  const t = visible(clip(s, max));
-  const longest = Math.max(0, ...[...t.matchAll(/`+/g)].map((m) => m[0].length));
-  const fence = "`".repeat(longest + 1);
-  const pad = t.startsWith("`") || t.endsWith("`") || t.startsWith(" ") && t.endsWith(" ") ? " " : "";
-  return `${fence}${pad}${t === "" ? "(empty)" : t}${pad}${fence}`;
-}
-function headline(r) {
-  if (r.found === 0 && r.changes.length === 0) return "No JSON Schema or dbt property files were found. Nothing was checked.";
-  const n = (c) => r.counts[c] ?? 0;
-  const parts2 = `${n("breaking")} breaking, ${n("unknown")} unknown, ${n("warning")} warning, ${n("safe")} safe`;
-  if (n("breaking") > 0) return `Breaking changes found: ${parts2}.`;
-  if (n("unknown") > 0) return `Some changes could not be judged: ${parts2}.`;
-  if (r.checked === 0) return "Files were found, but none could be checked.";
-  const scope = r.skipped.length > 0 ? " in the files that could be checked" : "";
-  return r.changes.length === 0 ? `No schema changes${scope}.` : `No breaking changes${scope}: ${parts2}.`;
-}
-var tally = (r) => `checked ${r.checked} of ${r.found} files`;
-function toText(r) {
-  const out = [];
-  for (const c of r.changes) out.push(`${c.class.padEnd(8)} ${c.rule.padEnd(6)} ${plain(c.file)} ${plain(c.pointer)}`.trimEnd(), `         ${plain(c.message)}${c.proof ? ` Proof: ${c.proof}.` : ""}`);
-  if (out.length > 0) out.push("");
-  out.push(headline(r), ...r.notes);
-  if (r.skipped.length > 0) out.push("Skipped:", ...r.skipped.map((s) => `  ${plain(s.file)}: ${plain(s.reason)}`));
-  out.push(tally(r));
-  return `${out.join("\n")}
-`;
-}
-function toMarkdown(r, limit2 = COMMENT_LIMIT) {
-  const line = (c) => `- **${c.rule}** ${code(c.file)}${c.pointer === "" ? "" : ` ${code(c.pointer)}`}<br>${code(c.message, 600)}`;
-  const tail = r.notes.flatMap((n) => ["", n]);
-  if (r.skipped.length > 0) {
-    const most = limit2 === Infinity ? r.skipped.length : 20;
-    tail.push("", "**Skipped**", "", ...r.skipped.slice(0, most).map((s) => `- ${code(s.file, 200)}: ${code(s.reason, 200)}`));
-    if (r.skipped.length > most) tail.push(`- and ${r.skipped.length - most} more skipped files, not listed here`);
-  }
-  tail.push("", tally(r));
-  const head = ["### schema-breakcheck", "", headline(r)];
-  let room = limit2 - [...head, ...tail].join("\n").length - 500;
-  const body = [];
-  let shown2 = 0;
-  for (const cls of CLASS_ORDER) {
-    const lines2 = [];
-    for (const c of r.changes.filter((x) => x.class === cls)) {
-      const l = line(c);
-      if (room < l.length + 1) {
-        room = 0;
-        break;
-      }
-      room -= l.length + 1;
-      lines2.push(l);
-    }
-    shown2 += lines2.length;
-    if (lines2.length === 0) continue;
-    if (cls === "safe") body.push("", "<details><summary>safe</summary>", "", ...lines2, "", "</details>");
-    else body.push("", `**${cls}**`, "", ...lines2);
-  }
-  if (shown2 < r.changes.length) {
-    body.push("", `...and ${r.changes.length - shown2} more (${r.changes.length} changes in all). The most serious ones are listed first. Run schema-breakcheck check to see all of them.`);
-  }
-  return `${[...head, ...body, ...tail].join("\n")}
-`;
-}
-function worthAComment(r) {
-  return r.result !== "safe" && r.result !== "no-files";
-}
-function toComment(r, coremodelsLink = true) {
-  if (!worthAComment(r)) return `${MARKER}
-The changes reported here earlier are gone.
-
-${toMarkdown(r, COMMENT_LIMIT - 200)}`;
-  const extra = coremodelsLink && (r.counts.breaking ?? 0) > 0 ? `
-${COREMODELS_LINE}
-` : "";
-  return `${MARKER}
-${toMarkdown(r, COMMENT_LIMIT - MARKER.length - extra.length - 2)}${extra}`;
 }
 
 // src/action.ts
@@ -11561,7 +11678,8 @@ async function main() {
     cwd: resolve3(env.GITHUB_WORKSPACE || ".", input("working-directory") || "."),
     base: input("base") || event.pull_request?.base?.sha,
     schemas: lines("schemas"),
-    dbt: lines("dbt")
+    dbt: lines("dbt"),
+    ignoreKeywords: lines("ignore-keywords")
   });
   process.stdout.write(toText(report));
   output({ result: report.result, breaking: report.counts.breaking ?? 0, warnings: report.counts.warning ?? 0, unknown: report.counts.unknown ?? 0 });

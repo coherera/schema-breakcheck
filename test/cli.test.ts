@@ -185,3 +185,31 @@ it('is JS904 when a YAML schema has a value that JSON cannot hold', async () => 
   const got = await check(r.dir, '--base', 'HEAD~1');
   expect([got.rules, got.code]).toEqual([['JS904 a.schema.yaml'], 2]);
 });
+
+it('ignores named non-standard keywords via repeatable --ignore-keyword and rejects JSON Schema keywords', async () => {
+  const r = new Repo();
+  r.write('a.schema.json', { type: 'object', 'x-internal': '1', 'x-mcp-header': 'a' });
+  const base = r.commit();
+  r.write('a.schema.json', { type: 'object', 'x-internal': '2', 'x-mcp-header': 'b' });
+  expect((await cli(r.dir, 'check', '--base', base)).code).toBe(2);
+  const ok = await cli(r.dir, 'check', '--base', base, '--ignore-keyword', 'x-internal', '--ignore-keyword', 'x-mcp-header');
+  expect(ok.code).toBe(0);
+  expect(ok.out).toContain('JS017');
+  expect(ok.out).toContain('Ignored because you asked for it.');
+  expect(ok.out).toContain('Ignored keywords (asked for): "x-internal", "x-mcp-header".');
+
+  r.write('a.schema.json', { type: 'object', 'x-internal': '2', 'x-mcp-header': 'b', 'x-other': 'z' });
+  const partial = await cli(r.dir, 'check', '--base', base, '--ignore-keyword', 'x-internal', '--ignore-keyword', 'x-mcp-header');
+  expect(partial.code).toBe(2);
+  expect(partial.out).toContain('JS900');
+
+  r.write('old.json', { 'x-internal': 1 }).write('new.json', { 'x-internal': 2 });
+  const d = await cli(r.dir, 'diff', 'old.json', 'new.json', '--ignore-keyword', 'x-internal');
+  expect(d.code).toBe(0);
+  expect(d.out).toContain('JS017');
+
+  for (const bad of ['description', 'type', 'divisibleBy', '']) {
+    const err = await cli(r.dir, 'check', '--base', base, '--ignore-keyword', bad);
+    expect(err.code).toBe(3);
+  }
+});

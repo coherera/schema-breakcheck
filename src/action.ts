@@ -97,6 +97,7 @@ async function main(): Promise<number> {
     base: input('base') || event.pull_request?.base?.sha,
     schemas: lines('schemas'),
     dbt: lines('dbt'),
+    ignoreKeywords: lines('ignore-keywords'),
   });
   process.stdout.write(toText(report));
   output({ result: report.result, breaking: report.counts.breaking ?? 0, warnings: report.counts.warning ?? 0, unknown: report.counts.unknown ?? 0 });

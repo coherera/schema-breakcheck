@@ -18,6 +18,7 @@ export interface CheckOptions {
     head?: string | undefined;
     schemas?: string[] | undefined;
     dbt?: string[] | undefined;
+    ignoreKeywords?: readonly string[] | undefined;
 }
 type Parsed = {
     ok: true;
@@ -83,6 +84,6 @@ export declare class Targets implements Finder {
 }
 export declare function runCheck(opts: CheckOptions): Report;
 /** Two files on disk, outside git. */
-export declare function runDiff(oldPath: string, newPath: string, cwd: string): Report;
+export declare function runDiff(oldPath: string, newPath: string, cwd: string, ignoreKeywords?: readonly string[]): Report;
 export declare function exitCode(r: Report, strict: boolean): 0 | 1 | 2;
 export {};

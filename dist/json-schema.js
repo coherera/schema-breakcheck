@@ -38,6 +38,18 @@ const ATOMS = {
     number: ['integer', 'number that is not an integer'],
 };
 const ALL_ATOMS = new Set(Object.values(ATOMS).flat());
+/** Keywords defined by JSON Schema drafts (01 through 2020-12, plus hyper-schema schema-level keywords). These cannot be ignored. */
+export const JSON_SCHEMA_KEYWORDS = new Set([
+    '$anchor', '$comment', '$defs', '$dynamicAnchor', '$dynamicRef', '$id', '$recursiveAnchor', '$recursiveRef', '$ref', '$schema', '$vocabulary',
+    'additionalItems', 'additionalProperties', 'allOf', 'anyOf', 'base', 'const', 'contains', 'contentEncoding', 'contentMediaType', 'contentSchema',
+    'default', 'definitions', 'dependencies', 'dependentRequired', 'dependentSchemas', 'deprecated', 'description', 'disallow', 'divisibleBy',
+    'else', 'enum', 'examples', 'exclusiveMaximum', 'exclusiveMinimum', 'extends', 'format', 'fragmentResolution', 'id', 'identity', 'if', 'items',
+    'links', 'maxContains', 'maxDecimal', 'maxItems', 'maxLength', 'maxProperties', 'maximum', 'media', 'minContains', 'minItems', 'minLength',
+    'minProperties', 'minimum', 'multipleOf', 'not', 'oneOf', 'optional', 'pathStart', 'pattern', 'patternProperties', 'prefixItems', 'properties',
+    'propertyDependencies', 'propertyNames', 'readOnly', 'readonly', 'required', 'requires', 'then', 'title', 'type', 'unevaluatedItems',
+    'unevaluatedProperties', 'uniqueItems', 'writeOnly',
+]);
+export const isJsonSchemaKeyword = (keyword) => JSON_SCHEMA_KEYWORDS.has(keyword);
 const MAX_FOUND = 5000;
 const keyOf = (file) => (isUrl(file) ? file : posix.normalize(file));
 /** Direct subschemas, by keyword. Never looks inside `enum`, `const`, `default` or unlisted keywords. */
@@ -84,6 +96,7 @@ const split = (ref) => {
 };
 class Side {
     finder;
+    ignored;
     docs = new Map();
     /** All that was read, in the order of explore. */
     files = [];
@@ -109,11 +122,14 @@ class Side {
     /** By two paths: do these files, which have the same text, mean the same? */
     copied = new Map();
     /** `inherited`: the draft for a file that names none itself. */
-    constructor(schema, file, finder, inherited = '') {
+    constructor(schema, file, finder, inherited = '', ignored = new Set()) {
         this.finder = finder;
+        this.ignored = ignored;
+        this.ignores = (k) => isAnnotation(k) || this.ignored.has(k);
         this.rootDoc = this.index(schema, file, inherited);
         this.docs.set(keyOf(file), this.rootDoc);
     }
+    ignores;
     number(v) {
         let nr = this.numbers.get(v);
         if (nr === undefined)
@@ -214,7 +230,7 @@ class Side {
                 this.unevaluated = true;
             if (isOld(n.ctx.draft) || (!isModern(n.ctx.draft) && typeof own(n.v, 'id') === 'string'))
                 this.doubt ??= BEFORE_6;
-            if (n.ctx.draft.startsWith('not known') && typeof own(n.v, '$ref') === 'string' && besidesRef(n.v, true).some((k) => !IDENTITY.has(k))) {
+            if (n.ctx.draft.startsWith('not known') && typeof own(n.v, '$ref') === 'string' && besidesRef(n.v, true, this.ignores).some((k) => !IDENTITY.has(k))) {
                 this.doubt ??= 'The $schema names a draft that the tool does not know, and drafts do not agree on keywords next to a $ref, so it cannot say that this is safe.';
             }
             if (n.ctx.root === n.v && !doc.ids.has(n.ctx.base))
@@ -334,7 +350,7 @@ class Side {
                 for (const [, sub] of subs)
                     stack.push(this.enter(sub, n.ctx));
                 for (const k of Object.keys(n.v).sort())
-                    if (isOpaque(k))
+                    if (isOpaque(k, this.ignores))
                         stack.push(...refsIn({ v: n.v[k], ctx: n.ctx }));
             }
         };
@@ -477,7 +493,7 @@ class Side {
         const doc = this.docOf(n);
         let side = this.alone.get(n.ctx.file);
         if (!side)
-            this.alone.set(n.ctx.file, (side = new Side(doc.root.v, n.ctx.file, this.finder, doc.root.ctx.draft)));
+            this.alone.set(n.ctx.file, (side = new Side(doc.root.v, n.ctx.file, this.finder, doc.root.ctx.draft, this.ignored)));
         return { v: n.v, ctx: { ...n.ctx, side } };
     }
     sameCopy(doc, path) {
@@ -486,7 +502,7 @@ class Side {
         let same = this.copied.get(key);
         if (same === undefined) {
             const value = this.finder.resolve?.(path, file);
-            same = value !== undefined && this.alike(this.apart(doc.root), new Side(value, path, this.finder, draft).rootDoc.root);
+            same = value !== undefined && this.alike(this.apart(doc.root), new Side(value, path, this.finder, draft, this.ignored).rootDoc.root);
             this.copied.set(key, same);
         }
         return same;
@@ -642,7 +658,7 @@ const placeOf = (n) => n.ctx.side.place(n);
 /** Keywords that hold a schema, schemas, a name or a value to compare. */
 export const LISTED = new Set([...SCHEMA_MAPS, ...SCHEMA_LISTS, ...SCHEMA_VALUES, ...IDENTITY, '$ref', '$dynamicRef', '$recursiveRef', 'enum', 'const']);
 /** A keyword in which the tool does not know what is a schema. */
-const isOpaque = (k) => !LISTED.has(k) && !isAnnotation(k);
+const isOpaque = (k, ignores = isAnnotation) => !LISTED.has(k) && !ignores(k);
 /** Every object in there that has a `$ref`. */
 function refsIn(node) {
     const out = [];
@@ -692,7 +708,7 @@ function expand(node, seen = new Set()) {
     const notes = [];
     const asserts = [];
     for (const e of kw)
-        (isAnnotation(e[0]) || IDENTITY.has(e[0]) ? notes : asserts).push(e);
+        (ctx.side.ignores(e[0]) || IDENTITY.has(e[0]) ? notes : asserts).push(e);
     const assertObj = Object.fromEntries(asserts.map(([k, n]) => [k, n.v]));
     if (to.kind === 'bad')
         return to;
@@ -744,7 +760,7 @@ function siblingNode(node) {
 function standsAlone(node) {
     const n = node.ctx.side.enter(node.v, node.ctx);
     const e = expand(n);
-    return !isLegacy(n.ctx.draft) && e.kind === 'schema' && !(isObj(n.v) && besideRef.has(n.v)) && [...e.kw.keys()].every(evaluatesKnown);
+    return !isLegacy(n.ctx.draft) && e.kind === 'schema' && !(isObj(n.v) && besideRef.has(n.v)) && [...e.kw.keys()].every((k) => evaluatesKnown(k, n.ctx.side.ignored));
 }
 /** The objects of the file that this schema is written in: where a property that is added to it can have been added. */
 function sites(node) {
@@ -766,8 +782,12 @@ function sites(node) {
 }
 class Differ {
     prover;
-    constructor(prover) {
+    ignored;
+    ignores;
+    constructor(prover, ignored = new Set()) {
         this.prover = prover;
+        this.ignored = ignored;
+        this.ignores = (k) => isAnnotation(k) || this.ignored.has(k);
     }
     cache = new Map();
     active = new Set();
@@ -897,7 +917,7 @@ class Differ {
         };
         const say = (what, at, into) => add('JS900', at, `${what} moved ${into ? 'into' : 'out of'} ${changed.join(', ')}. The tool cannot say whether the result accepts the same data.`);
         for (const k of new Set([...a.keys(), ...b.keys()])) {
-            if (IN_PLACE.includes(k) || isAnnotation(k) || IDENTITY.has(k))
+            if (IN_PLACE.includes(k) || this.ignores(k) || IDENTITY.has(k))
                 continue;
             if (!moved(a.has(k), b.has(k), (m) => m.has(k)))
                 continue;
@@ -1230,11 +1250,13 @@ class Differ {
                 odd(k, found);
         }
         for (const k of new Set([...a.keys(), ...b.keys()])) {
-            if (!isAnnotation(k))
+            if (!this.ignores(k))
                 continue;
             take(k);
-            if (a.has(k) !== b.has(k) || !deepEqual(val(a, k), val(b, k)))
-                out.push({ rule: 'JS017', pointer: ptr(k), message: `${k} was ${!a.has(k) ? 'added' : !b.has(k) ? 'removed' : 'changed'}.`, proof: 'annotation' });
+            if (a.has(k) !== b.has(k) || !deepEqual(val(a, k), val(b, k))) {
+                const asked = this.ignored.has(k) ? ' Ignored because you asked for it.' : '';
+                out.push({ rule: 'JS017', pointer: ptr(k), message: `${k} was ${!a.has(k) ? 'added' : !b.has(k) ? 'removed' : 'changed'}.${asked}`, proof: 'annotation' });
+            }
         }
         for (const k of new Set([...a.keys(), ...b.keys()]))
             if (!done.has(k) && !(DYNAMIC.includes(k) && val(a, k) === val(b, k)))
@@ -1321,7 +1343,7 @@ class Differ {
         else if (!isObj(a.v) || !isObj(b.v) || !deepEqual(ra, rb))
             return deepEqual(a.v, b.v);
         const [va, vb] = [constForm(a.v), constForm(b.v)];
-        const [ka, kb] = [besidesRef(va, loose), besidesRef(vb, loose)];
+        const [ka, kb] = [besidesRef(va, loose, this.ignores), besidesRef(vb, loose, this.ignores)];
         return ka.length === kb.length && ka.every((k) => Object.hasOwn(vb, k) && this.sameKeyword(k, { v: va[k], ctx: a.ctx }, { v: vb[k], ctx: b.ctx }, later));
     }
     sameKeyword(k, x, y, later) {
@@ -1346,7 +1368,7 @@ class Differ {
         if (!deepEqual(a, b))
             return false;
         // The text is the same, and what a $ref in it leads to may not be.
-        if (!isOpaque(k))
+        if (!isOpaque(k, this.ignores))
             return true;
         const [p, q] = [refsIn(x), refsIn(y)];
         return p.length === q.length && p.every((n, i) => later(n, q[i]));
@@ -1359,12 +1381,12 @@ function constForm(v) {
         return v;
     return Object.fromEntries([...Object.entries(v).filter(([k]) => k !== 'enum'), ['const', e[0]]]);
 }
-const besidesRef = (o, loose) => Object.keys(o).filter((k) => k !== '$ref' && !DEFS.includes(k) && !(loose && isAnnotation(k)));
+const besidesRef = (o, loose, ignores = isAnnotation) => Object.keys(o).filter((k) => k !== '$ref' && !DEFS.includes(k) && !(loose && ignores(k)));
 /** The schema behind a `$ref` that stands alone. Undefined when such `$ref`s only lead back to each other: that means nothing. */
 function follow(node, loose) {
     const seen = new Set();
     let n = node.ctx.side.enter(node.v, node.ctx);
-    while (isObj(n.v) && typeof n.v.$ref === 'string' && besidesRef(n.v, loose).length === 0) {
+    while (isObj(n.v) && typeof n.v.$ref === 'string' && besidesRef(n.v, loose, n.ctx.side.ignores).length === 0) {
         const at = placeOf(n);
         if (seen.has(at))
             return undefined;
@@ -1406,7 +1428,7 @@ function openness(node) {
         return 'closed';
     if (e.kind === 'bad')
         return 'bad';
-    if (e.kind === 'schema' && !e.ignored && [...e.kw.keys()].every(isAnnotation))
+    if (e.kind === 'schema' && !e.ignored && [...e.kw.keys()].every(node.ctx.side.ignores))
         return 'open';
     return 'schema';
 }
@@ -1527,6 +1549,14 @@ export function idsOf(schema, file) {
     };
 }
 export function diffSchemas(oldSchema, newSchema, opts = {}) {
+    const ignored = new Set();
+    for (const k of opts.ignoreKeywords ?? []) {
+        if (k.trim() === '')
+            throw new Error('Ignored keyword cannot be empty.');
+        if (isJsonSchemaKeyword(k))
+            throw new Error(`Cannot ignore JSON Schema keyword ${JSON.stringify(k)}.`);
+        ignored.add(k);
+    }
     const file = opts.file ?? '';
     const label = opts.label ?? file;
     if (oldSchema === undefined)
@@ -1536,14 +1566,14 @@ export function diffSchemas(oldSchema, newSchema, opts = {}) {
     try {
         if (selfContained(oldSchema) && selfContained(newSchema) && deepEqual(oldSchema, newSchema))
             return [];
-        const old = new Side(oldSchema, opts.oldFile ?? file, opts.old ?? {}).rootDoc.root;
-        const now = new Side(newSchema, file, opts.now ?? {}).rootDoc.root;
+        const old = new Side(oldSchema, opts.oldFile ?? file, opts.old ?? {}, '', ignored).rootDoc.root;
+        const now = new Side(newSchema, file, opts.now ?? {}, '', ignored).rootDoc.root;
         for (const { ctx } of [old, now])
             ctx.side.explore();
         // Definitions nothing in this file uses may still be used from outside it.
         const used = reached(old);
         const unused = definitions(old).filter((d) => !used.has(placeOf(d.node)));
-        const differ = new Differ(new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated));
+        const differ = new Differ(new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated, ignored), ignored);
         let found = [...differ.diff(old, now)];
         for (const { node, path } of unused) {
             const at = ptr(...path);
@@ -1573,5 +1603,10 @@ export function diffSchemas(oldSchema, newSchema, opts = {}) {
     }
 }
 export function diffJsonSchema(oldSchema, newSchema, opts = {}) {
-    return diffSchemas(oldSchema, newSchema, { ...(opts.file === undefined ? {} : { file: opts.file }), old: { resolve: opts.resolveOld }, now: { resolve: opts.resolveNew } });
+    return diffSchemas(oldSchema, newSchema, {
+        ...(opts.file === undefined ? {} : { file: opts.file }),
+        old: { resolve: opts.resolveOld },
+        now: { resolve: opts.resolveNew },
+        ...(opts.ignoreKeywords === undefined ? {} : { ignoreKeywords: opts.ignoreKeywords }),
+    });
 }

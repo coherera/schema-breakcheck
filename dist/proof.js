@@ -37,7 +37,7 @@ const SAME_FOR_OBJECTS = new Set([
 ]);
 /** May stand beside unevaluatedProperties or unevaluatedItems when these are compared: they evaluate nothing, or what they evaluate is known. */
 const EVALUATES_KNOWN = new Set([...SAME_FOR_OBJECTS, 'properties', 'patternProperties', 'additionalProperties', 'unevaluatedProperties', 'required', 'dependentRequired', 'propertyNames', 'minProperties', 'maxProperties', 'const', 'enum', 'not']);
-export const evaluatesKnown = (k) => EVALUATES_KNOWN.has(k) || isAnnotation(k);
+export const evaluatesKnown = (k, ignored) => EVALUATES_KNOWN.has(k) || isAnnotation(k) || (ignored?.has(k) ?? false);
 /**
  * What may apply to an object that a property is added to. `properties` and `required` only when they do not have the
  * name, `additionalProperties` only when it allows everything. The others here pass on what other schemas say, and
@@ -57,12 +57,13 @@ const COMBINED = ['allOf', 'anyOf', 'oneOf'];
 const MAX_STEPS = 400_000;
 const list = (v) => (Array.isArray(v) ? v : []);
 /** `true`, or a schema that only has annotations. */
-function anything(v) {
-    return v === true || (isObj(v) && Object.keys(v).every(isAnnotation));
+function anything(v, ignores) {
+    return v === true || (isObj(v) && Object.keys(v).every(ignores));
 }
 export class Prover {
     roots;
     unevaluated;
+    ignored;
     /** By object, and not by the meaning it has in one place: a property that is added to an alias is added in all of them. */
     places = new Map();
     seen = new Set();
@@ -71,10 +72,13 @@ export class Prover {
     steps = 0;
     /** Why no added property can be proven safe in this schema. */
     lost;
+    ignores;
     /** `unevaluated`: does the schema use unevaluatedProperties or unevaluatedItems anywhere? */
-    constructor(roots, unevaluated) {
+    constructor(roots, unevaluated, ignored = new Set()) {
         this.roots = roots;
         this.unevaluated = unevaluated;
+        this.ignored = ignored;
+        this.ignores = (k) => isAnnotation(k) || this.ignored.has(k);
     }
     /**
      * May a property with this name be added to `site`, an object of the old schema? `how` says what is known about the
@@ -146,7 +150,7 @@ export class Prover {
     /** The first keyword of this one schema that the walk cannot evaluate. */
     unreadable(n) {
         for (const [k, x] of Object.entries(n.v)) {
-            if ((SAME_FOR_OBJECTS.has(k) && !FOLLOWED.has(k)) || isAnnotation(k))
+            if ((SAME_FOR_OBJECTS.has(k) && !FOLLOWED.has(k)) || this.ignores(k))
                 continue;
             if (!FOLLOWED.has(k))
                 return `The tool does not know whether ${show(k)} says something about it`;
@@ -344,7 +348,7 @@ export class Prover {
             const v = j.schema.v;
             if (own(own(v, 'properties'), name) !== undefined || list(own(v, 'required')).includes(name))
                 return 'Another part of the schema that applies to the same object already declares or requires the added property';
-            const k = Object.keys(v).find((x) => !(ALLOWED.has(x) || isAnnotation(x)) || (x === 'additionalProperties' && !anything(v[x])));
+            const k = Object.keys(v).find((x) => !(ALLOWED.has(x) || this.ignores(x)) || (x === 'additionalProperties' && !anything(v[x], this.ignores)));
             if (k !== undefined)
                 return `${show(k)} also applies to that object, and it can treat one undeclared property differently from another`;
         }

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import { diffJsonSchema, summarize, type Change } from '../src/index.js';
 
@@ -364,4 +365,53 @@ it('a reference back to the whole schema, inside a keyword that can turn the ans
   // The other schema with the anchor changed, and something else uses it too.
   const anchors = (b: object): object => ({ $schema: 'https://json-schema.org/draft/2020-12/schema', properties: { q: { $ref: '#/$defs/b' } }, not: { $dynamicRef: '#x' }, $defs: { a: { $dynamicAnchor: 'x' }, b: { $dynamicAnchor: 'x', ...b } } });
   expect(diffJsonSchema(anchors({ type: 'object' }), anchors({ type: ['object', 'null'] })).map((c) => c.class)).toEqual(['warning', 'unknown']);
+});
+
+describe('ignoreKeywords', () => {
+  it('treats a named non-standard keyword as JS017 while keeping unnamed ones JS900', () => {
+    const old = { type: 'object', 'x-internal': 'a', 'x-other': '1' };
+    const now = { type: 'object', 'x-internal': 'b', 'x-other': '2' };
+    expect(brief(diffJsonSchema(old, now))).toEqual(['JS900 /x-internal', 'JS900 /x-other']);
+    const cs = diffJsonSchema(old, now, { ignoreKeywords: ['x-internal'] });
+    expect(cs.map((c) => [c.rule, c.pointer, c.class, c.proof])).toEqual([
+      ['JS017', '/x-internal', 'safe', 'annotation'],
+      ['JS900', '/x-other', 'unknown', undefined],
+    ]);
+    expect(cs[0]?.message).toContain('Ignored because you asked for it.');
+    // Added and removed values behave the same, and property names are unaffected.
+    expect(diffJsonSchema({}, { 'x-internal': true }, { ignoreKeywords: ['x-internal'] }).map((c) => c.rule)).toEqual(['JS017']);
+    expect(diffJsonSchema({ 'x-internal': true }, {}, { ignoreKeywords: ['x-internal'] }).map((c) => c.rule)).toEqual(['JS017']);
+    expect(diffJsonSchema(props({ 'x-internal': str }), props({}), { ignoreKeywords: ['x-internal'] }).map((c) => c.rule)).toEqual(['JS001']);
+  });
+
+  it('treats named keywords as annotations in oneOf, unused $defs, convention proofs and draft-7 $ref siblings', () => {
+    const opts = { ignoreKeywords: ['x-internal'] };
+    expect(diffJsonSchema({ oneOf: [{ 'x-internal': 1 }, str] }, { oneOf: [{ 'x-internal': 2 }, str] }, opts).map((c) => [c.rule, c.class, c.proof])).toEqual([['JS020', 'safe', 'annotation']]);
+    expect(diffJsonSchema({ $defs: { d: { 'x-internal': 1 } } }, { $defs: { d: { 'x-internal': 2 } } }, opts).map((c) => [c.rule, c.class])).toEqual([['JS017', 'safe']]);
+    const added = diffJsonSchema(
+      { type: 'object', 'x-internal': true, additionalProperties: { 'x-internal': true }, properties: { a: str } },
+      { type: 'object', 'x-internal': true, additionalProperties: { 'x-internal': true }, properties: { a: str, b: str } },
+      opts,
+    );
+    expect(added.map((c) => [c.rule, c.class])).toEqual([['JS002', 'safe']]);
+    const draft7 = 'http://json-schema.org/draft-07/schema#';
+    const d7 = (x: number): S => ({ $schema: draft7, $defs: { d: str }, properties: { a: { $ref: '#/$defs/d', 'x-internal': x } } });
+    expect(diffJsonSchema(d7(1), d7(2), opts).map((c) => [c.rule, c.class])).toEqual([['JS017', 'safe']]);
+  });
+
+  it('rejects empty keywords and every keyword defined by JSON Schema drafts', () => {
+    const req = createRequire(import.meta.url);
+    const keys = (p: string): string[] => Object.keys((req(p) as { properties?: Record<string, unknown> }).properties ?? {});
+    const meta = (draft: string, ns: string[]): string[] => ns.flatMap((n) => keys(`ajv/dist/refs/json-schema-${draft}/meta/${n}.json`));
+    const all = new Set([
+      ...keys('ajv-draft-04/dist/refs/json-schema-draft-04.json'),
+      ...keys('ajv/dist/refs/json-schema-draft-06.json'),
+      ...keys('ajv/dist/refs/json-schema-draft-07.json'),
+      ...meta('2019-09', ['core', 'applicator', 'validation', 'meta-data', 'format', 'content']),
+      ...meta('2020-12', ['core', 'applicator', 'unevaluated', 'validation', 'meta-data', 'format-annotation', 'content']),
+      'base', 'disallow', 'divisibleBy', 'extends', 'fragmentResolution', 'identity', 'links', 'maxDecimal', 'media', 'optional', 'pathStart', 'propertyDependencies', 'readonly', 'requires',
+    ]);
+    for (const k of all) expect(() => diffJsonSchema({}, {}, { ignoreKeywords: [k] }), k).toThrow(/Cannot ignore JSON Schema keyword/);
+    for (const k of ['', '   ']) expect(() => diffJsonSchema({}, {}, { ignoreKeywords: [k] })).toThrow(/empty/);
+  });
 });
