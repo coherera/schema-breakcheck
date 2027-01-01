@@ -1,10 +1,12 @@
 # schema-breakcheck
 
-A pull request changes two lines of a schema. Who does it break?
+A pull request changes two lines of a schema. What does it break?
 
-**schema-breakcheck** compares JSON Schema files (JSON or YAML), dbt model YAML and [content models](#content-models) between two git revisions, and calls each change `breaking`, `warning`, `safe` or `unknown`. It runs as a command line tool or as a GitHub Action. There is no account, no key and no telemetry.
+**schema-breakcheck** compares JSON Schema files (JSON or YAML), dbt model YAML and [content models](#content-models) between two git revisions, and calls each change `breaking`, `warning`, `safe` or `unknown`. It runs as a command line tool or as a GitHub Action. It runs on its own: no account, no key, no telemetry, and no other tool of ours.
 
 It calls a change `safe` only when it has a proof. When it cannot decide, it says `unknown` and does not guess.
+
+**Whose side it takes.** A change to a JSON Schema is `breaking` when data that was valid is now rejected, or when a property that readers may use is gone. When it starts to allow another enum value, another type or a property that is missing, the senders are fine and a reader may not be: that is a `warning`, and `--strict` fails on it.
 
 <!-- demo:start (written by scripts/make-demo.sh, do not edit) -->
 
@@ -26,7 +28,7 @@ diff --git a/schemas/common.json b/schemas/common.json
 +    "currency": { "enum": ["EUR", "USD"] }
 ```
 
-**With it**, the reviewer sees who is affected:
+**With it**, the reviewer sees what breaks. Nobody edited the invoice and refund schemas; they take the currency from `common.json` through a `$ref`:
 
 ```console
 $ schema-breakcheck check --base main
