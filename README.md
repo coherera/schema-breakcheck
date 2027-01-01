@@ -26,7 +26,7 @@ diff --git a/schemas/common.json b/schemas/common.json
 +    "currency": { "enum": ["EUR", "USD"] }
 ```
 
-**With it**, the reviewer sees who is affected:
+**With it**, the reviewer sees who is affected (edited by hand, as a test):
 
 ```console
 $ schema-breakcheck check --base main
