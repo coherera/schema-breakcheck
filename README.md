@@ -2,7 +2,7 @@
 
 A pull request changes two lines of a schema. Who does it break?
 
-**schema-breakcheck** compares JSON Schema files (JSON or YAML) and dbt model YAML between two git revisions, and calls each change `breaking`, `warning`, `safe` or `unknown`. It runs as a command line tool or as a GitHub Action. There is no account, no key and no telemetry.
+**schema-breakcheck** compares JSON Schema files (JSON or YAML), dbt model YAML and [content models](#content-models) between two git revisions, and calls each change `breaking`, `warning`, `safe` or `unknown`. It runs as a command line tool or as a GitHub Action. There is no account, no key and no telemetry.
 
 It calls a change `safe` only when it has a proof. When it cannot decide, it says `unknown` and does not guess.
 
@@ -103,6 +103,12 @@ The JSON output names the proof behind every `safe`. One convention is part of t
 
 Only a contract stated on the model itself counts. One that is inherited from `dbt_project.yml` is not seen. When something in that file changes that can reach a model, such as `models`, `vars` or `data_tests`, the result is `unknown` and names the changed keys. The same goes for a model whose file moves to a folder that has other settings there.
 
+## Content models
+
+`check` also compares the content models of three systems: Strapi 4 and 5 (`schema.json` and `src/components`), WordPress Advanced Custom Fields (`acf-json`) and Drupal configuration exports (content types, vocabularies, fields). They are found by their place and content; there is nothing to set up. A removed or renamed field, another type or a new required field is `breaking`; a setting the tool cannot judge is `unknown`. [docs/RULES.md](docs/RULES.md#content-models) has every rule.
+
+It sees only what is in these files. It does not read content types, fields or field groups made in code (Strapi plugins, ACF in PHP, Drupal modules), ACF post types and taxonomies, other Drupal configuration such as views, Strapi 3, or ACF JSON kept in a folder with another name.
+
 ## What it does not do
 
 - A YAML schema file with another name is checked only when `--schemas` matches it, or where a `$ref` leads to it. A `$schema` inside it does not change that.
@@ -129,6 +135,7 @@ Only a contract stated on the model itself counts. One that is inherited from `d
 - `.yml` and `.yaml` files with a top-level `models:`, in or below a folder that has a `dbt_project.yml`
 - the `dbt_project.yml` that applies to them
 - any file in the repository that a `$ref` in those schemas leads to, wherever it is
+- the [content model](#content-models) files
 - otherwise nothing inside `node_modules`, `target`, `dbt_packages` or `dist`
 
 `--schemas '<glob>'` and `--dbt '<glob>'` replace the first and second line. Both can be repeated. A YAML file that `--schemas` matches is read as a schema. A file with a top-level `models:` in a dbt project stays a dbt file. Run `schema-breakcheck --help` for the rest.

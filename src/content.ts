@@ -676,11 +676,11 @@ function pair(a: Item[], b: Item[]): [Item | undefined, Item | undefined][] {
   return out;
 }
 
-function addedItem(n: Item, known: Before, add: Add): void {
+/** `newBundle`: the content type or vocabulary that the field is on was added too, so no content exists there. */
+function addedItem(n: Item, known: Before, newBundle: boolean, add: Add): void {
   const what = `${n.noun} ${show(n.label)}`;
   const Is = cap(what);
-  const parentIsNew = n.under.some((u) => !known.ids.has(u));
-  if (n.facts.required?.[1] && !parentIsNew) return add('CM011', '', `${Is} was added as required, so content saved before without a value fails on the next save.`);
+  if (n.facts.required?.[1] && !newBundle) return add('CM011', '', `${Is} was added as required, so content saved before without a value fails on the next save.`);
   // A field group joins content that is there already. A new content type or component has none.
   const needed = n.system === 'acf' ? n.fields.map(demands).find(Boolean) : undefined;
   if (needed) return add('CM011', needed.at, `${Is} was added with the required field ${show(needed.path)}, so content saved before without a value fails on the next save.`);
@@ -731,8 +731,10 @@ export function diffContent(oldFiles: Record<string, string>, newFiles: Record<s
         else add(w.rank === 'type' ? 'CM001' : 'CM003', '', `${cap(what)} was removed.`);
       } else if (n && !w) {
         // A new content type or vocabulary says enough about its new fields.
-        if (n.rank === 'field' && n.under.some((u) => /^(?:node\.type|taxonomy\.vocabulary)\./.test(u) && !old.items.has(u) && now.items.has(u))) continue;
-        if (!old.broken.has(n.file)) addedItem(n, known, add);
+        const newBundle = n.under.some((u) => /^(?:node\.type|taxonomy\.vocabulary)\./.test(u) && !old.items.has(u) && now.items.has(u));
+        // A new content type or vocabulary says enough about its new fields.
+        if (newBundle && n.rank === 'field') continue;
+        if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);
       } else if (n && w) {
         if (diffThing(n.system, w, n, what, '', add)) diffFields(w.fields, n.fields, { item: n, known, add, meta: '', around: [] });
         if (canon(numbers(oldFiles[w.file] as string)) !== canon(numbers(newFiles[n.file] as string))) add('CM900', '', `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);

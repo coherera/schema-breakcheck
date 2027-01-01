@@ -4,6 +4,9 @@ A change to what a rule means, or to its class, is a major version. [MAINTAINERS
 
 ## 0.2.0 (not released)
 
+- Content models are checked: Strapi schema files, WordPress ACF JSON and Drupal configuration exports, under new rules CM001 to CM902 in [docs/RULES.md](docs/RULES.md#content-models). A repository with such files, where 0.1.0 had no answer for them, may now fail a pull request.
+- The proofs `new name` and `documentation` cover content models too. No JSON Schema or dbt rule changed.
+- The library has `diffContent`.
 - JSON Schema files written in YAML are checked: `*.schema.yaml`, `*.schema.yml` and YAML files that `--schemas` matches. They get the same rules, classes and exit codes as their JSON twin. 0.1.0 passed over them.
 - New rule JS904: `unknown` for YAML with something that JSON cannot hold, or that YAML readers take in different ways. This holds for a YAML file that a `$ref` leads to as well, so a repository that had an answer there may now get `unknown`.
 

@@ -6,6 +6,8 @@ dist/check.d.ts
 dist/check.js
 dist/cli.d.ts
 dist/cli.js
+dist/content.d.ts
+dist/content.js
 dist/dbt.d.ts
 dist/dbt.js
 dist/format.d.ts

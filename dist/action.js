@@ -1164,16 +1164,16 @@ var require_stringifyString = __commonJS({
     function lineLengthOverLimit(str, lineWidth, indentLength) {
       if (!lineWidth || lineWidth < 0)
         return false;
-      const limit = lineWidth - indentLength;
+      const limit2 = lineWidth - indentLength;
       const strLen = str.length;
-      if (strLen <= limit)
+      if (strLen <= limit2)
         return false;
       for (let i = 0, start = 0; i < strLen; ++i) {
         if (str[i] === "\n") {
-          if (i - start > limit)
+          if (i - start > limit2)
             return true;
           start = i + 1;
-          if (strLen - start <= limit)
+          if (strLen - start <= limit2)
             return false;
         }
       }
@@ -1863,8 +1863,8 @@ var require_Pair = __commonJS({
         return new _Pair(key, value);
       }
       toJSON(_, ctx) {
-        const pair = ctx?.mapAsMap ? /* @__PURE__ */ new Map() : {};
-        return addPairToJSMap.addPairToJSMap(ctx, pair, this);
+        const pair2 = ctx?.mapAsMap ? /* @__PURE__ */ new Map() : {};
+        return addPairToJSMap.addPairToJSMap(ctx, pair2, this);
       }
       toString(ctx, onComment, onChompKeep) {
         return ctx?.doc ? stringifyPair.stringifyPair(this, ctx, onComment, onChompKeep) : JSON.stringify(this);
@@ -2089,14 +2089,14 @@ var require_YAMLMap = __commonJS({
        * @param overwrite - If not set `true`, using a key that is already in the
        *   collection will throw. Otherwise, overwrites the previous value.
        */
-      add(pair, overwrite) {
+      add(pair2, overwrite) {
         let _pair;
-        if (identity.isPair(pair))
-          _pair = pair;
-        else if (!pair || typeof pair !== "object" || !("key" in pair)) {
-          _pair = new Pair.Pair(pair, pair?.value);
+        if (identity.isPair(pair2))
+          _pair = pair2;
+        else if (!pair2 || typeof pair2 !== "object" || !("key" in pair2)) {
+          _pair = new Pair.Pair(pair2, pair2?.value);
         } else
-          _pair = new Pair.Pair(pair.key, pair.value);
+          _pair = new Pair.Pair(pair2.key, pair2.value);
         const prev = findPair(this.items, _pair.key);
         const sortEntries = this.schema?.sortMapEntries;
         if (prev) {
@@ -2398,9 +2398,9 @@ var require_stringifyNumber = __commonJS({
     function stringifyNumber({ format, minFractionDigits, tag, value }) {
       if (typeof value === "bigint")
         return String(value);
-      const num = typeof value === "number" ? value : Number(value);
-      if (!isFinite(num))
-        return isNaN(num) ? ".nan" : num < 0 ? "-.inf" : ".inf";
+      const num2 = typeof value === "number" ? value : Number(value);
+      if (!isFinite(num2))
+        return isNaN(num2) ? ".nan" : num2 < 0 ? "-.inf" : ".inf";
       let n = Object.is(value, -0) ? "-0" : JSON.stringify(value);
       if (!format && minFractionDigits && (!tag || tag === "tag:yaml.org,2002:float") && /^-?\d/.test(n) && !n.includes("e")) {
         let i = n.indexOf(".");
@@ -2440,8 +2440,8 @@ var require_float = __commonJS({
       test: /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$/,
       resolve: (str) => parseFloat(str),
       stringify(node) {
-        const num = Number(node.value);
-        return isFinite(num) ? num.toExponential() : stringifyNumber.stringifyNumber(node);
+        const num2 = Number(node.value);
+        return isFinite(num2) ? num2.toExponential() : stringifyNumber.stringifyNumber(node);
       }
     };
     var float = {
@@ -2687,16 +2687,16 @@ var require_pairs = __commonJS({
           else if (identity.isMap(item)) {
             if (item.items.length > 1)
               onError("Each pair must have its own sequence indicator");
-            const pair = item.items[0] || new Pair.Pair(new Scalar.Scalar(null));
+            const pair2 = item.items[0] || new Pair.Pair(new Scalar.Scalar(null));
             if (item.commentBefore)
-              pair.key.commentBefore = pair.key.commentBefore ? `${item.commentBefore}
-${pair.key.commentBefore}` : item.commentBefore;
+              pair2.key.commentBefore = pair2.key.commentBefore ? `${item.commentBefore}
+${pair2.key.commentBefore}` : item.commentBefore;
             if (item.comment) {
-              const cn = pair.value ?? pair.key;
+              const cn = pair2.value ?? pair2.key;
               cn.comment = cn.comment ? `${item.comment}
 ${cn.comment}` : item.comment;
             }
-            item = pair;
+            item = pair2;
           }
           seq.items[i] = identity.isPair(item) ? item : new Pair.Pair(item);
         }
@@ -2777,13 +2777,13 @@ var require_omap = __commonJS({
         const map = /* @__PURE__ */ new Map();
         if (ctx?.onCreate)
           ctx.onCreate(map);
-        for (const pair of this.items) {
+        for (const pair2 of this.items) {
           let key, value;
-          if (identity.isPair(pair)) {
-            key = toJS.toJS(pair.key, "", ctx);
-            value = toJS.toJS(pair.value, key, ctx);
+          if (identity.isPair(pair2)) {
+            key = toJS.toJS(pair2.key, "", ctx);
+            value = toJS.toJS(pair2.value, key, ctx);
           } else {
-            key = toJS.toJS(pair, "", ctx);
+            key = toJS.toJS(pair2, "", ctx);
           }
           if (map.has(key))
             throw new Error("Ordered maps must not include duplicate keys");
@@ -2880,8 +2880,8 @@ var require_float2 = __commonJS({
       test: /^[-+]?(?:[0-9][0-9_]*)?(?:\.[0-9_]*)?[eE][-+]?[0-9]+$/,
       resolve: (str) => parseFloat(str.replace(/_/g, "")),
       stringify(node) {
-        const num = Number(node.value);
-        return isFinite(num) ? num.toExponential() : stringifyNumber.stringifyNumber(node);
+        const num2 = Number(node.value);
+        return isFinite(num2) ? num2.toExponential() : stringifyNumber.stringifyNumber(node);
       }
     };
     var float = {
@@ -2999,24 +2999,24 @@ var require_set = __commonJS({
         this.tag = _YAMLSet.tag;
       }
       add(key) {
-        let pair;
+        let pair2;
         if (identity.isPair(key))
-          pair = key;
+          pair2 = key;
         else if (key && typeof key === "object" && "key" in key && "value" in key && key.value === null)
-          pair = new Pair.Pair(key.key, null);
+          pair2 = new Pair.Pair(key.key, null);
         else
-          pair = new Pair.Pair(key, null);
-        const prev = YAMLMap.findPair(this.items, pair.key);
+          pair2 = new Pair.Pair(key, null);
+        const prev = YAMLMap.findPair(this.items, pair2.key);
         if (!prev)
-          this.items.push(pair);
+          this.items.push(pair2);
       }
       /**
        * If `keepPair` is `true`, returns the Pair matching `key`.
        * Otherwise, returns the value of that Pair's key.
        */
       get(key, keepPair) {
-        const pair = YAMLMap.findPair(this.items, key);
-        return !keepPair && identity.isPair(pair) ? identity.isScalar(pair.key) ? pair.key.value : pair.key : pair;
+        const pair2 = YAMLMap.findPair(this.items, key);
+        return !keepPair && identity.isPair(pair2) ? identity.isScalar(pair2.key) ? pair2.key.value : pair2.key : pair2;
       }
       set(key, value) {
         if (typeof value !== "boolean")
@@ -3083,23 +3083,23 @@ var require_timestamp = __commonJS({
     function parseSexagesimal(str, asBigInt) {
       const sign = str[0];
       const parts2 = sign === "-" || sign === "+" ? str.substring(1) : str;
-      const num = (n) => asBigInt ? BigInt(n) : Number(n);
-      const res = parts2.replace(/_/g, "").split(":").reduce((res2, p) => res2 * num(60) + num(p), num(0));
-      return sign === "-" ? num(-1) * res : res;
+      const num2 = (n) => asBigInt ? BigInt(n) : Number(n);
+      const res = parts2.replace(/_/g, "").split(":").reduce((res2, p) => res2 * num2(60) + num2(p), num2(0));
+      return sign === "-" ? num2(-1) * res : res;
     }
     function stringifySexagesimal(node) {
       let { value } = node;
-      let num = (n) => n;
+      let num2 = (n) => n;
       if (typeof value === "bigint")
-        num = (n) => BigInt(n);
+        num2 = (n) => BigInt(n);
       else if (isNaN(value) || !isFinite(value))
         return stringifyNumber.stringifyNumber(node);
       let sign = "";
       if (value < 0) {
         sign = "-";
-        value *= num(-1);
+        value *= num2(-1);
       }
-      const _60 = num(60);
+      const _60 = num2(60);
       const parts2 = [value % _60];
       if (value < 60) {
         parts2.unshift(0);
@@ -3772,11 +3772,11 @@ var require_errors = __commonJS({
         if (end?.line === line && end.col > col) {
           count = Math.max(1, Math.min(end.col - col, 80 - ci));
         }
-        const pointer = " ".repeat(ci) + "^".repeat(count);
+        const pointer2 = " ".repeat(ci) + "^".repeat(count);
         error.message += `:
 
 ${lineStr}
-${pointer}
+${pointer2}
 `;
       }
     };
@@ -3991,7 +3991,7 @@ var require_util_map_includes = __commonJS({
       if (uniqueKeys === false)
         return false;
       const isEqual = typeof uniqueKeys === "function" ? uniqueKeys : (a, b) => a === b || identity.isScalar(a) && identity.isScalar(b) && a.value === b.value;
-      return items.some((pair) => isEqual(pair.key, search));
+      return items.some((pair2) => isEqual(pair2.key, search));
     }
     exports.mapIncludes = mapIncludes;
   }
@@ -4077,10 +4077,10 @@ var require_resolve_block_map = __commonJS({
           if (ctx.schema.compat)
             utilFlowIndentCheck.flowIndentCheck(bm.indent, value, onError);
           offset = valueNode.range[2];
-          const pair = new Pair.Pair(keyNode, valueNode);
+          const pair2 = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
-            pair.srcToken = collItem;
-          map.items.push(pair);
+            pair2.srcToken = collItem;
+          map.items.push(pair2);
         } else {
           if (implicitKey)
             onError(keyNode.range, "MISSING_CHAR", "Implicit map keys need to be followed by map values");
@@ -4090,10 +4090,10 @@ var require_resolve_block_map = __commonJS({
             else
               keyNode.comment = valueProps.comment;
           }
-          const pair = new Pair.Pair(keyNode);
+          const pair2 = new Pair.Pair(keyNode);
           if (ctx.options.keepSourceTokens)
-            pair.srcToken = collItem;
-          map.items.push(pair);
+            pair2.srcToken = collItem;
+          map.items.push(pair2);
         }
       }
       if (commentEnd && commentEnd < offset)
@@ -4344,18 +4344,18 @@ var require_resolve_flow_collection = __commonJS({
             else
               keyNode.comment = valueProps.comment;
           }
-          const pair = new Pair.Pair(keyNode, valueNode);
+          const pair2 = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
-            pair.srcToken = collItem;
+            pair2.srcToken = collItem;
           if (isMap2) {
             const map = coll;
             if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
-            map.items.push(pair);
+            map.items.push(pair2);
           } else {
             const map = new YAMLMap.YAMLMap(ctx.schema);
             map.flow = true;
-            map.items.push(pair);
+            map.items.push(pair2);
             const endRange = (valueNode ?? keyNode).range;
             map.range = [keyNode.range[0], endRange[1], endRange[2]];
             coll.items.push(map);
@@ -4947,11 +4947,11 @@ var require_compose_scalar = __commonJS({
 var require_util_empty_scalar_position = __commonJS({
   "node_modules/yaml/dist/compose/util-empty-scalar-position.js"(exports) {
     "use strict";
-    function emptyScalarPosition(offset, before, pos) {
-      if (before) {
-        pos ?? (pos = before.length);
+    function emptyScalarPosition(offset, before2, pos) {
+      if (before2) {
+        pos ?? (pos = before2.length);
         for (let i = pos - 1; i >= 0; --i) {
-          let st = before[i];
+          let st = before2[i];
           switch (st.type) {
             case "space":
             case "comment":
@@ -4959,10 +4959,10 @@ var require_util_empty_scalar_position = __commonJS({
               offset -= st.source.length;
               continue;
           }
-          st = before[++i];
+          st = before2[++i];
           while (st?.type === "space") {
             offset += st.source.length;
-            st = before[++i];
+            st = before2[++i];
           }
           break;
         }
@@ -5040,10 +5040,10 @@ var require_compose_node = __commonJS({
         node.srcToken = token;
       return node;
     }
-    function composeEmptyNode(ctx, offset, before, pos, { spaceBefore, comment: comment2, anchor, tag, end }, onError) {
+    function composeEmptyNode(ctx, offset, before2, pos, { spaceBefore, comment: comment2, anchor, tag, end }, onError) {
       const token = {
         type: "scalar",
-        offset: utilEmptyScalarPosition.emptyScalarPosition(offset, before, pos),
+        offset: utilEmptyScalarPosition.emptyScalarPosition(offset, before2, pos),
         indent: -1,
         source: ""
       };
@@ -7390,7 +7390,7 @@ import { resolve as resolve3 } from "node:path";
 // src/check.ts
 import { createHash } from "node:crypto";
 var import_yaml3 = __toESM(require_dist(), 1);
-import { isAbsolute, posix as posix4, resolve as resolve2, sep } from "node:path";
+import { isAbsolute, posix as posix5, resolve as resolve2, sep } from "node:path";
 
 // src/links.ts
 import { posix } from "node:path";
@@ -7602,9 +7602,9 @@ function clip(s, max) {
 function show(v) {
   return clip(typeof v === "string" ? JSON.stringify(v) : canon(v), 100);
 }
-function showList(values) {
-  const head = values.slice(0, 10).map(show).join(", ");
-  return values.length > 10 ? `${head} and ${values.length - 10} more` : head;
+function showList(values2) {
+  const head = values2.slice(0, 10).map(show).join(", ");
+  return values2.length > 10 ? `${head} and ${values2.length - 10} more` : head;
 }
 function ptr(...parts2) {
   return parts2.map((p) => `/${p.replaceAll("~", "~0").replaceAll("/", "~1")}`).join("");
@@ -7869,10 +7869,10 @@ function parseSchemaYaml(text) {
       Node: (_, node, path) => {
         if (!(0, import_yaml.isAlias)(node) && node.tag !== void 0 && !CORE_TAGS.has(node.tag)) note(`tag ${node.tag}`, path);
       },
-      Pair: (_, pair, path) => {
-        const key = (0, import_yaml.isAlias)(pair.key) ? pair.key.resolve(doc) : pair.key;
+      Pair: (_, pair2, path) => {
+        const key = (0, import_yaml.isAlias)(pair2.key) ? pair2.key.resolve(doc) : pair2.key;
         const name = (0, import_yaml.isScalar)(key) ? key.value : key;
-        if ((0, import_yaml.isScalar)(key) && key.type === "PLAIN" && key.source === "<<") note("merge key", [...path, pair]);
+        if ((0, import_yaml.isScalar)(key) && key.type === "PLAIN" && key.source === "<<") note("merge key", [...path, pair2]);
         else if (typeof name !== "string") note(`key that is not text: ${(0, import_yaml.isScalar)(key) ? String(key.source) : (0, import_yaml.isMap)(key) ? "a map" : "a list"}`, path);
       },
       Scalar: (position, node, path) => {
@@ -7893,6 +7893,9 @@ function asJson(value) {
     return { ok: false, reason: "an alias refers to itself, or the file is too large" };
   }
 }
+
+// src/content.ts
+import { posix as posix3 } from "node:path";
 
 // src/dbt.ts
 var import_yaml2 = __toESM(require_dist(), 1);
@@ -7948,14 +7951,39 @@ var RULES = {
   DBT021: "warning",
   DBT900: "unknown",
   DBT901: "unknown",
-  DBT902: "unknown"
+  DBT902: "unknown",
+  CM001: "breaking",
+  CM002: "safe",
+  CM003: "breaking",
+  CM004: "safe",
+  CM005: "breaking",
+  CM006: "breaking",
+  CM007: "warning",
+  CM008: "warning",
+  CM009: "breaking",
+  CM010: "warning",
+  CM011: "breaking",
+  CM012: "warning",
+  CM013: "breaking",
+  CM014: "breaking",
+  CM015: "breaking",
+  CM016: "warning",
+  CM017: "breaking",
+  CM018: "breaking",
+  CM019: "safe",
+  CM020: "warning",
+  CM021: "warning",
+  CM022: "warning",
+  CM900: "unknown",
+  CM901: "unknown",
+  CM902: "unknown"
 };
 function classFor(rule, proof, cls = RULES[rule]) {
   return cls === void 0 || cls === "safe" && proof === void 0 ? "unknown" : cls;
 }
-function change(rule, file, pointer, message, proof, cls) {
+function change(rule, file, pointer2, message, proof, cls) {
   const is = classFor(rule, proof, cls);
-  return { rule, class: is, file, pointer, message, ...is === "safe" ? { proof } : {} };
+  return { rule, class: is, file, pointer: pointer2, message, ...is === "safe" ? { proof } : {} };
 }
 function summarize(changes) {
   const counts = { breaking: 0, unknown: 0, warning: 0, safe: 0 };
@@ -8154,22 +8182,22 @@ function folderSettings(model, side) {
 var STORAGE = /* @__PURE__ */ new Set(["docs", "persist_docs", "indexes", "cluster_by", "clustered_by", "automatic_clustering", "liquid_clustered_by", "auto_liquid_cluster", "buckets"]);
 var BUILT = /* @__PURE__ */ new Set(["table", "view", "incremental", "materialized_view", "dynamic_table", "streaming_table"]);
 function projectSays(was, next, old, now) {
-  const values = [old.projects.get(was.root), now.projects.get(next.root)].map((p) => p?.value);
+  const values2 = [old.projects.get(was.root), now.projects.get(next.root)].map((p) => p?.value);
   const has = (v, key) => {
     if (Array.isArray(v)) return v.some((x) => has(x, key));
     return isObj(v) && Object.entries(v).some(([k, x]) => canonicalKey(k.replace(/^\+/, "")) === key || has(x, key));
   };
-  return (key, section = "models") => values.some((v) => !v?.ok || (section === "models" ? ["models"] : ["tests", "data_tests"]).some((s) => has(own(v.value, s), key)));
+  return (key, section = "models") => values2.some((v) => !v?.ok || (section === "models" ? ["models"] : ["tests", "data_tests"]).some((s) => has(own(v.value, s), key)));
 }
 function otherFolder(was, next, old, now) {
   const all = (m, s) => own(s.projects.get(m.root)?.value?.value, "models");
   if (canon(all(was, old)) !== canon(all(next, now))) return [];
-  const [before, after] = [folderSettings(was, old), folderSettings(next, now)];
-  if (before.length === 0 || after.length === 0) return [];
-  const keys = new Set([...before, ...after].flatMap((o) => Object.keys(o)));
+  const [before2, after] = [folderSettings(was, old), folderSettings(next, now)];
+  if (before2.length === 0 || after.length === 0) return [];
+  const keys = new Set([...before2, ...after].flatMap((o) => Object.keys(o)));
   return [...keys].filter((k) => {
     if (["tags", "meta"].includes(k) || STORAGE.has(k)) return false;
-    const [x, y] = [before, after].map((list2) => list2.map((o) => own(o, k)));
+    const [x, y] = [before2, after].map((list2) => list2.map((o) => own(o, k)));
     if (canon(x) === canon(y)) return false;
     return k !== "materialized" || y.some((v) => !BUILT.has(String(v)));
   });
@@ -8226,8 +8254,8 @@ function diffProjects(old, now, out) {
     const others = [...new Set([a, b].flatMap((v) => isObj(v) ? Object.keys(v) : []))].filter((k) => !NOT_FOR_MODELS.has(k) && k !== "model-paths" && k !== "source-paths");
     const keys = [...changedKeys(modelPaths(a), modelPaths(b), "model-paths"), ...others.flatMap((k) => changedKeys(own(a, k) ?? void 0, own(b, k) ?? void 0, k))];
     if (keys.length === 0) continue;
-    const named = keys.slice(0, 20).map((k) => clip(k, 100)).join(", ");
-    out.push(change("DBT019", next.file, "", `Changed for all models it applies to: ${named}${keys.length > 20 ? ` and ${keys.length - 20} more` : ""}. The tool does not work out which models that reaches.`));
+    const named2 = keys.slice(0, 20).map((k) => clip(k, 100)).join(", ");
+    out.push(change("DBT019", next.file, "", `Changed for all models it applies to: ${named2}${keys.length > 20 ? ` and ${keys.length - 20} more` : ""}. The tool does not work out which models that reaches.`));
   }
 }
 function contractValue(def) {
@@ -8252,19 +8280,19 @@ var oddContract = (def) => contractParts(def).some((c) => {
 });
 function columns(def) {
   const cols = own(def, "columns");
-  const named = /* @__PURE__ */ new Map();
+  const named2 = /* @__PURE__ */ new Map();
   const odd = [];
   if (cols !== void 0 && cols !== null && !Array.isArray(cols)) odd.push({ columns: cols });
   for (const c of Array.isArray(cols) ? cols : []) {
     const name = own(c, "name");
     if (!isObj(c) || name === void 0 || name === null) odd.push(c);
     else {
-      const before = named.get(String(name));
-      if (before) odd.push(before);
-      named.set(String(name), c);
+      const before2 = named2.get(String(name));
+      if (before2) odd.push(before2);
+      named2.set(String(name), c);
     }
   }
-  return { named, odd };
+  return { named: named2, odd };
 }
 var filled = (v) => v !== void 0 && v !== null;
 function docs(def) {
@@ -8294,8 +8322,8 @@ function settings(def, extraHandled) {
       if (value === null) nulls.set(name, at);
       return;
     }
-    const before = out.get(name);
-    const all = before && before.all !== canon(value) ? `${before.all}|${canon(value)}` : canon(value);
+    const before2 = out.get(name);
+    const all = before2 && before2.all !== canon(value) ? `${before2.all}|${canon(value)}` : canon(value);
     out.set(name, { value, at, all });
   };
   for (const [k, v] of Object.entries(def)) if (!TOP_HANDLED.has(k) && !extraHandled.includes(k)) put(k, v, ptr(k));
@@ -8395,7 +8423,7 @@ function sameType(stated) {
 var PLAIN_TYPE = /^[a-z][a-z0-9_ ]*(\([\d,]*\)[a-z ]*)?(\[\])*$/;
 function diffModel(was, now, out, says) {
   const at = ptr("models", now.name);
-  const add = (rule, pointer, message, proof) => void out.push(change(rule, now.file, at + pointer, message, proof));
+  const add = (rule, pointer2, message, proof) => void out.push(change(rule, now.file, at + pointer2, message, proof));
   const model = show(now.name);
   const same = (key) => canon(own(was.def, key) ?? void 0) === canon(own(now.def, key) ?? void 0);
   const versioned = filled(own(was.def, "versions")) || filled(own(now.def, "versions"));
@@ -8404,30 +8432,30 @@ function diffModel(was, now, out, says) {
     if (versioned) add("DBT900", "/latest_version", `latest_version of model ${model} changed, so an unpinned ref now reads another version.`);
     else add("DBT901", "/latest_version", `latest_version of model ${model} changed, but the model has no versions.`);
   }
-  const [before, after] = [contract(was.def), contract(now.def)];
+  const [before2, after] = [contract(was.def), contract(now.def)];
   if ((oddContract(was.def) || oddContract(now.def)) && canon(contractParts(was.def)) !== canon(contractParts(now.def))) {
     add("DBT901", "/config/contract", `The contract of model ${model} changed, and the tool cannot read it.`);
-  } else if (before === "on" && after !== "on") {
+  } else if (before2 === "on" && after !== "on") {
     add("DBT007", "/config/contract", `The contract of model ${model} is no longer ${after === "off" ? "enforced" : "stated as enforced here"}.`);
-  } else if (before === "absent" && isJinja(contractValue(now.def))) {
+  } else if (before2 === "absent" && isJinja(contractValue(now.def))) {
     add("DBT901", "/config/contract", `An expression now decides whether the contract of model ${model} is enforced. Until now dbt_project.yml could decide it.`);
-  } else if (before !== "on" && after === "on") add("DBT021", "/config/contract", `The contract of model ${model} is now enforced. From now on dbt builds the columns in the order of the YAML, which may not be the order of the SQL, and it can round a numeric column whose type states no precision. The tool does not read the SQL.`);
-  else if (before !== after) {
-    add("DBT901", "/config/contract", `The contract of model ${model} was ${before === "off" ? "stated as not enforced and is now not stated" : "not stated and is now stated as not enforced"}. dbt_project.yml decides when nothing is stated, and the tool does not read it.`);
-  } else if (before === "on" && (isJinja(contractValue(was.def)) || isJinja(contractValue(now.def))) && canon(contractValue(was.def)) !== canon(contractValue(now.def))) {
+  } else if (before2 !== "on" && after === "on") add("DBT021", "/config/contract", `The contract of model ${model} is now enforced. From now on dbt builds the columns in the order of the YAML, which may not be the order of the SQL, and it can round a numeric column whose type states no precision. The tool does not read the SQL.`);
+  else if (before2 !== after) {
+    add("DBT901", "/config/contract", `The contract of model ${model} was ${before2 === "off" ? "stated as not enforced and is now not stated" : "not stated and is now stated as not enforced"}. dbt_project.yml decides when nothing is stated, and the tool does not read it.`);
+  } else if (before2 === "on" && (isJinja(contractValue(was.def)) || isJinja(contractValue(now.def))) && canon(contractValue(was.def)) !== canon(contractValue(now.def))) {
     add("DBT901", "/config/contract", `The expression that enforces the contract of model ${model} changed.`);
-  } else if (before === "on" && filled(own(own(was.def, "config"), "contract")) !== filled(own(own(now.def, "config"), "contract"))) {
+  } else if (before2 === "on" && filled(own(own(was.def, "config"), "contract")) !== filled(own(own(now.def, "config"), "contract"))) {
     add("DBT901", "/config/contract", `The contract of model ${model} moved into or out of config. dbt may not read it at the top level.`);
   }
   const rawContract = (def) => [own(own(def, "config"), "contract"), own(def, "contract")];
   const contractRest = (def) => canon([own(def, "contract"), own(own(def, "config"), "contract")].filter(isObj).map((c) => Object.entries(c).filter(([k, v]) => k !== "enforced" && filled(v))).flat().map(canon).sort());
   if (contractRest(was.def) !== contractRest(now.def)) add("DBT901", "/config/contract", `A contract setting other than enforced changed on model ${model}.`);
-  else if (before === "absent" && after === "absent" && canon(rawContract(was.def)) !== canon(rawContract(now.def))) {
+  else if (before2 === "absent" && after === "absent" && canon(rawContract(was.def)) !== canon(rawContract(now.def))) {
     add("DBT901", "/config/contract", `What the contract of model ${model} states changed, and it does not say whether it is enforced.`);
   }
-  const enforced = before === "on";
-  const inherited = before === "absent" && says("contract");
-  const note = before === "absent" ? "contract: not stated here" : "contract: stated as not enforced";
+  const enforced = before2 === "on";
+  const inherited = before2 === "absent" && says("contract");
+  const note = before2 === "absent" ? "contract: not stated here" : "contract: stated as not enforced";
   const [docsA, docsB] = [docs(was.def), docs(now.def)];
   for (const what of Object.keys(docsA)) if (docsA[what] !== docsB[what]) add("DBT011", ptr(what), `The ${what} of model ${model} changed.${what === "tags" ? " A job that selects models by tag may now run other ones." : ""}`, "documentation");
   diffSettings(was.def, now.def, `model ${model}`, now.name, [], "", add, says);
@@ -8468,7 +8496,7 @@ function diffModel(was, now, out, says) {
     if (!enforced) columnSettings(name, {}, b);
   }
   const order = (m, other) => canon([...m.keys()].filter((k) => other.has(k)));
-  if (before !== "on" && after === "on") {
+  if (before2 !== "on" && after === "on") {
   } else if ((enforced || inherited) && order(ca, cb) !== order(cb, ca)) add("DBT901", "/columns", `The order of the columns of model ${model} changed. With an enforced contract, dbt builds them in that order.`);
   else if ((enforced || inherited) && [...cb.keys()].slice(0, [...ca.keys()].filter((k) => cb.has(k)).length).some((k) => !ca.has(k))) add("DBT901", "/columns", `A column was added to model ${model} before one that was there. With an enforced contract, dbt builds the columns in that order, and some queries read them by position.`);
   const built = (cols) => canon([...cols].map(([name, c]) => [name, own(c, "data_type") ?? void 0]));
@@ -8486,16 +8514,16 @@ var KNOWN = /* @__PURE__ */ new Set(["not_null", "unique", "accepted_values"]);
 function checks(def) {
   const list2 = [];
   const odd = [];
-  const scan = (owner, column) => {
+  const scan = (owner, column2) => {
     for (const key of ["tests", "data_tests", "constraints"]) {
       const entries = own(owner, key);
-      if (filled(entries) && !Array.isArray(entries)) odd.push([column, key, entries]);
+      if (filled(entries) && !Array.isArray(entries)) odd.push([column2, key, entries]);
       for (const entry of Array.isArray(entries) ? entries : []) {
         let kind;
         let args = {};
         if (typeof entry === "string") kind = entry;
         else if (!isObj(entry) || Object.keys(entry).length === 0) {
-          odd.push([column, key, entry]);
+          odd.push([column2, key, entry]);
           continue;
         } else if (key === "constraints") {
           kind = String(entry.type ?? "");
@@ -8509,8 +8537,8 @@ function checks(def) {
           args = Object.fromEntries([...Object.entries(entry).slice(1), ...isObj(inner) ? Object.entries(inner) : filled(inner) ? [["", inner]] : []]);
         }
         kind = kind.trim().replace(/^dbt\./, "").toLowerCase();
-        const { config, arguments: named, ...rest } = args;
-        const given = { ...rest, ...isObj(named) ? named : filled(named) ? { arguments: named } : {} };
+        const { config, arguments: named2, ...rest } = args;
+        const given = { ...rest, ...isObj(named2) ? named2 : filled(named2) ? { arguments: named2 } : {} };
         const setting = { ...isObj(config) ? config : filled(config) ? { config } : {} };
         for (const k of [...LIMITS, ...CHECK_NOTES, ...CHECK_SETTINGS]) {
           if (!Object.hasOwn(given, k)) continue;
@@ -8539,8 +8567,8 @@ function checks(def) {
         const notes = take(setting, CHECK_NOTES);
         const { columns: many, column_name: single } = take(given, ["columns", "column_name"]);
         const on = many ?? single;
-        const cols = (on === void 0 ? column === void 0 ? [] : [column] : [on].flat().map((c) => isObj(c) ? canon(c) : String(c))).sort();
-        const values = kind === "accepted_values" ? [take(given, ["values"]).values].flat().map((v) => isObj(v) ? canon(v) : String(v)) : [];
+        const cols = (on === void 0 ? column2 === void 0 ? [] : [column2] : [on].flat().map((c) => isObj(c) ? canon(c) : String(c))).sort();
+        const values2 = kind === "accepted_values" ? [take(given, ["values"]).values].flat().map((v) => isObj(v) ? canon(v) : String(v)) : [];
         const isKnown = KNOWN.has(kind) || kind === "primary_key";
         const left = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => filled(v)));
         const text = (o) => Object.keys(o).length > 0 ? canon(o) : "";
@@ -8549,7 +8577,7 @@ function checks(def) {
           cols,
           core: isKnown ? "" : text(left(given)),
           limits: text(limits),
-          values,
+          values: values2,
           notes: text(notes),
           extra: text(left(isKnown ? { ...setting, ...given } : setting)),
           off,
@@ -8633,8 +8661,610 @@ function diffChecks(was, now, ca, cb, addAny, says) {
   }
 }
 
+// src/content.ts
+var STRAPI_TYPE = /^(.*?)(?:^|\/)src\/(api|extensions)\/([^/]+)\/content-types\/([^/]+)\/schema\.json$/;
+var STRAPI_PART = /^(.*?)(?:^|\/)src\/components\/([^/]+)\/([^/]+)\.json$/;
+var ACF_FILE = /(?:^|\/)acf-json\/[^/]+\.json$/;
+var DRUPAL_FILE = /(?:^|\/)(?:field\.storage\.[^./]+\.[^./]+|field\.field\.[^./]+\.[^./]+\.[^./]+|node\.type\.[^./]+|taxonomy\.vocabulary\.[^./]+)\.ya?ml$/;
+var NOT_OURS = /(?:^|\/)(?:vendor|contrib)\//;
+var TRANSLATION = /(?:^|\/)language\/[^/]+\/[^/]+$/;
+function contentPlace(path) {
+  if (STRAPI_TYPE.test(path) || STRAPI_PART.test(path)) return "strapi";
+  if (NOT_OURS.test(path)) return void 0;
+  if (ACF_FILE.test(path)) return "acf";
+  return DRUPAL_FILE.test(path) && !TRANSLATION.test(path) ? "drupal" : void 0;
+}
+var isGroup = (v) => Array.isArray(v) ? v.length > 0 && v.every(isGroup) : isObj(v) && typeof v.key === "string" && v.key.startsWith("group_") && Array.isArray(v.fields);
+var ACF_OTHER = /^(?:post_type|taxonomy|ui_options_page)_/;
+function looksLikeDrupal(id, v) {
+  if (id.startsWith("field.storage.")) return typeof v.type === "string" && (v.field_name !== void 0 || v.entity_type !== void 0);
+  if (id.startsWith("field.field.")) return v.field_name !== void 0 && v.bundle !== void 0;
+  return id.startsWith("node.type.") ? typeof v.type === "string" : typeof v.vid === "string";
+}
+function readFile(path, text) {
+  const system = contentPlace(path);
+  if (!system) return void 0;
+  const sure = !STRAPI_PART.test(path);
+  let v;
+  if (system === "drupal") {
+    const y = parseYaml(text);
+    if (!y.ok) return { broken: "it is not valid YAML", sure };
+    v = y.value;
+  } else {
+    try {
+      v = JSON.parse(text.replace(/^\ufeff/, ""));
+    } catch {
+      return { broken: text.trim() === "" ? "the file is empty" : "it is not valid JSON", sure };
+    }
+  }
+  if (isObj(v) && v.$schema !== void 0) return void 0;
+  try {
+    if (system === "strapi") {
+      if (isObj(v) && isObj(v.attributes) && (sure || isObj(v.info) || v.collectionName !== void 0)) return { items: [readStrapi(path, v)] };
+      return STRAPI_TYPE.test(path) ? { broken: "it has no attributes", sure } : void 0;
+    }
+    if (system === "acf") {
+      if (isObj(v) && ACF_OTHER.test(String(v.key))) return void 0;
+      return isGroup(v) ? { items: (Array.isArray(v) ? v : [v]).map((g) => readAcf(path, g)) } : void 0;
+    }
+    const id = posix3.basename(path).replace(/\.ya?ml$/i, "");
+    return isObj(v) && looksLikeDrupal(id, v) ? { items: [readDrupal(path, id, v)] } : void 0;
+  } catch (e) {
+    if (e instanceof Unreadable) return { broken: e.message, sure };
+    throw e;
+  }
+}
+function isContent(path, text) {
+  const r = readFile(path, text);
+  return r !== void 0 && ("items" in r || r.sure);
+}
+function unreadable(path, text) {
+  const r = readFile(path, text);
+  return r !== void 0 && "broken" in r;
+}
+var blank = () => ({ lists: {}, limits: {}, names: {}, shape: {} });
+var Unreadable = class extends Error {
+};
+var bad = (why) => {
+  throw new Unreadable(why);
+};
+function num(v) {
+  if (typeof v === "bigint") return Number(v);
+  if (typeof v === "number") return v;
+  return typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : void 0;
+}
+var values = (v) => Array.isArray(v) ? v.map((x) => typeof x === "string" ? x : canon(x)) : void 0;
+function limit(f, key, dir, raw, none = []) {
+  const n = dir === "pattern" ? typeof raw === "string" && raw !== "" ? raw : num(raw) : num(raw);
+  f.limits[key] = { dir, value: typeof n === "number" && none.includes(n) ? void 0 : n };
+}
+function flat(v, drop, open, at = "") {
+  const out = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (drop.includes(at + k)) continue;
+    if (open.includes(at + k) && isObj(x)) Object.assign(out, flat(x, drop, open, `${at}${k}.`));
+    else out[at + k] = x;
+  }
+  return out;
+}
+var pointer = (key) => ptr(...key.split("."));
+function strapiField(name, def) {
+  if (!isObj(def)) return bad(`attribute ${show(name)} is not an object`);
+  const t = typeof def.type === "string" ? def.type : bad(`attribute ${show(name)} has no type`);
+  const f = blank();
+  f.type = ["type", t];
+  f.required = ["required", def.required === true];
+  f.exposed = ["private", def.private !== true];
+  if (t === "component") f.many = ["repeatable", def.repeatable === true];
+  else if (t === "media") f.many = ["multiple", def.multiple === true];
+  else if (t === "relation") f.many = ["relation", /Many$|^manyWay$/.test(String(def.relation ?? ""))];
+  if (t === "enumeration") f.lists.enum = values(def.enum) ?? bad(`attribute ${show(name)} has no list of values`);
+  if (t === "dynamiczone") f.lists.components = values(def.components) ?? bad(`attribute ${show(name)} has no list of components`);
+  if (t === "media") f.lists.allowedTypes = values(def.allowedTypes);
+  for (const [key, dir] of [["min", "min"], ["max", "max"], ["minLength", "min"], ["maxLength", "max"], ["regex", "pattern"]]) limit(f, key, dir, def[key]);
+  f.limits.unique = { dir: "pattern", value: def.unique === true ? "on" : void 0 };
+  if (t === "relation") f.target = ["target", typeof def.target === "string" ? def.target : void 0];
+  if (t === "component") f.target = ["component", typeof def.component === "string" ? def.component : void 0];
+  return { name, path: name, at: ptr("attributes", name), noun: "field", facts: f, raw: def };
+}
+function readStrapi(path, v) {
+  const type = STRAPI_TYPE.exec(path);
+  const part = STRAPI_PART.exec(path);
+  const id = type ? `${type[2] === "api" ? "api" : "plugin"}::${type[3]}.${type[4]}` : `${part?.[2]}.${part?.[3]}`;
+  const f = blank();
+  if (type) f.many = ["kind", v.kind === "collectionType"];
+  const raw = flat(v, ["attributes"], ["info", "options"]);
+  if (type) for (const k of ["info.singularName", "info.pluralName"]) f.names[k] = typeof raw[k] === "string" ? raw[k] : void 0;
+  const fields = Object.entries(v.attributes).map(([n, a]) => strapiField(n, a));
+  return { system: "strapi", id, scope: (type ?? part)?.[1] ?? "", file: path, label: id, noun: type ? "content type" : "component", rank: "type", facts: f, raw, fields, under: [] };
+}
+var ACF_EMPTY = /* @__PURE__ */ new Set(["tab", "accordion", "message"]);
+var ACF_LISTS_OF = /* @__PURE__ */ new Set(["repeater", "gallery", "relationship", "checkbox", "flexible_content"]);
+var ACF_CHOICE = /* @__PURE__ */ new Set(["select", "radio", "checkbox", "button_group"]);
+var ACF_BOOL = /* @__PURE__ */ new Set(["required", "allow_null", "multiple", "show_in_rest"]);
+var ACF_LIMITS = [["min", "min"], ["max", "max"], ["maxlength", "max"], ["min_width", "min"], ["min_height", "min"], ["min_size", "min"], ["max_width", "max"], ["max_height", "max"], ["max_size", "max"]];
+var nothing = (v) => v === null || v === "" || v === false || Array.isArray(v) && v.length === 0 || isObj(v) && Object.keys(v).length === 0;
+function acfRaw(def, drop, type) {
+  const out = {};
+  const zeroIsNone = type !== "number" && type !== "range";
+  for (const [k, v] of Object.entries(def)) {
+    if (drop.includes(k)) continue;
+    let x = v;
+    if (ACF_BOOL.has(k) && (v === 0 || v === "0")) x = false;
+    else if (ACF_BOOL.has(k) && (v === 1 || v === "1")) x = true;
+    else if (ACF_LIMITS.some(([l]) => l === k) && num(v) !== void 0) x = zeroIsNone && num(v) === 0 ? "" : num(v);
+    if (x === false && !ACF_BOOL.has(k)) out[k] = x;
+    else if (!nothing(x)) out[k] = x;
+  }
+  return out;
+}
+function acfFacts(f, type) {
+  const out = blank();
+  out.type = ["type", type];
+  out.required = ["required", f.required === true];
+  out.nullable = ["allow_null", f.allow_null === true];
+  if (ACF_LISTS_OF.has(type)) out.many = ["type", true];
+  else if (["select", "post_object", "page_link", "user"].includes(type)) out.many = ["multiple", f.multiple === true];
+  else if (type === "taxonomy") out.many = ["field_type", ["checkbox", "multi_select"].includes(String(f.field_type))];
+  else out.many = ["type", false];
+  if (ACF_CHOICE.has(type)) {
+    const c = f.choices ?? [];
+    const l = isObj(c) ? Object.keys(c) : values(c);
+    if (l) out.lists.choices = l;
+  }
+  for (const k of ["post_type", "taxonomy", "role", "post_status", "mime_types"]) {
+    const v = f[k];
+    if (type === "taxonomy" && k === "taxonomy") continue;
+    const l = typeof v === "string" ? v.split(/[\s,]+/).filter(Boolean) : values(v);
+    if (v === void 0 || l) out.lists[k] = k === "mime_types" ? l?.map((x) => x.replace(/^\./, "").toLowerCase()) : l;
+  }
+  if (type === "taxonomy") out.target = ["taxonomy", typeof f.taxonomy === "string" ? f.taxonomy : void 0];
+  for (const [k, dir] of ACF_LIMITS) limit(out, k, dir, f[k]);
+  limit(out, "step", "pattern", f.step);
+  for (const k of ["return_format", "new_lines"]) out.shape[k] = typeof f[k] === "string" ? f[k] : void 0;
+  return out;
+}
+function acfFields(fields, parent, at) {
+  if (!Array.isArray(fields)) return bad("a list of fields is not a list");
+  const out = [];
+  for (const def of fields) {
+    if (!isObj(def)) return bad("a field is not an object");
+    const type = typeof def.type === "string" ? def.type : bad("a field has no type");
+    if (ACF_EMPTY.has(type)) continue;
+    const key = typeof def.key === "string" ? def.key : void 0;
+    const name = typeof def.name === "string" && def.name !== "" ? def.name : key ?? bad("a field has no name and no key");
+    const path = parent === "" ? name : `${parent}.${name}`;
+    const here = `${at}${ptr(name)}`;
+    const raw = acfRaw(def, ["name", "sub_fields", "layouts"], type);
+    const field = { name, key, path, at: here, noun: "field", facts: acfFacts(raw, type), raw };
+    if (type === "flexible_content") {
+      const layouts = Array.isArray(def.layouts) ? def.layouts : isObj(def.layouts) ? Object.values(def.layouts) : [];
+      field.kids = layouts.map((l) => {
+        if (!isObj(l) || typeof l.name !== "string") return bad("a layout has no name");
+        const lr = acfRaw(l, ["name", "sub_fields"], "layout");
+        const f = blank();
+        for (const k of ["min", "max"]) limit(f, k, k, lr[k]);
+        const there = `${here}${ptr("layouts", l.name)}`;
+        return { name: l.name, key: typeof l.key === "string" ? l.key : void 0, path: `${path}.${l.name}`, at: there, noun: "layout", facts: f, raw: lr, kids: acfFields(l.sub_fields ?? [], `${path}.${l.name}`, `${there}${ptr("sub_fields")}`) };
+      });
+    } else if (def.sub_fields !== void 0) field.kids = acfFields(def.sub_fields, path, `${here}${ptr("sub_fields")}`);
+    out.push(field);
+  }
+  return out;
+}
+function readAcf(path, g) {
+  const raw = acfRaw(g, ["key", "fields", "modified"], "group");
+  const f = blank();
+  f.exposed = ["show_in_rest", raw.show_in_rest === true];
+  const title = typeof g.title === "string" ? g.title : g.key;
+  return { system: "acf", id: g.key, scope: posix3.dirname(path), file: path, label: title, noun: "field group", rank: "type", facts: f, raw, fields: acfFields(g.fields, "", ptr("fields")), under: [] };
+}
+var DRUPAL_DERIVED = ["_core", "dependencies"];
+var BUNDLE_CONFIG = { node: "node.type.", taxonomy_term: "taxonomy.vocabulary." };
+function drupalAllowed(v) {
+  if (Array.isArray(v)) return v.map((x) => String(isObj(x) ? x.value ?? canon(x) : x));
+  return isObj(v) ? Object.keys(v) : void 0;
+}
+function readDrupal(path, id, v) {
+  const parts2 = id.split(".");
+  const raw = flat(v, DRUPAL_DERIVED, ["settings", "settings.handler_settings"]);
+  const f = blank();
+  const base = { system: "drupal", id, scope: posix3.dirname(path), file: path, label: id, fields: [], facts: f, raw };
+  if (id.startsWith("field.storage.")) {
+    const type = String(v.type);
+    f.type = ["type", type];
+    const card = num(v.cardinality);
+    if (card !== void 0) {
+      f.many = ["cardinality", card !== 1];
+      f.limits.cardinality = { dir: "max", value: card === 1 ? void 0 : card < 0 ? Infinity : card };
+    }
+    if (type.startsWith("list_") && !raw["settings.allowed_values_function"]) {
+      const l = drupalAllowed(raw["settings.allowed_values"]);
+      if (l) f.lists["settings.allowed_values"] = l;
+    }
+    limit(f, "settings.max_length", "max", raw["settings.max_length"]);
+    f.target = ["settings.target_type", typeof raw["settings.target_type"] === "string" ? raw["settings.target_type"] : void 0];
+    return { ...base, noun: "field storage", rank: "field", under: [] };
+  }
+  if (id.startsWith("field.field.")) {
+    if (typeof v.field_type === "string") f.type = ["field_type", v.field_type];
+    f.required = ["required", v.required === true];
+    const bundles = raw["settings.handler_settings.target_bundles"];
+    if (!raw["settings.handler_settings.negate"] && (bundles === void 0 || bundles === null || isObj(bundles))) f.lists["settings.handler_settings.target_bundles"] = isObj(bundles) ? Object.keys(bundles) : void 0;
+    const ext = raw["settings.file_extensions"];
+    if (typeof ext === "string") f.lists["settings.file_extensions"] = ext.split(/[\s,]+/).filter(Boolean);
+    for (const k of ["min", "max"]) limit(f, `settings.${k}`, k, raw[`settings.${k}`]);
+    const entity = String(v.entity_type ?? parts2[2]);
+    const under = [`field.storage.${entity}.${String(v.field_name)}`, `${String(own(BUNDLE_CONFIG, entity) ?? "")}${String(v.bundle)}`];
+    return { ...base, noun: "field", rank: "field", under };
+  }
+  return { ...base, noun: id.startsWith("node.") ? "content type" : "vocabulary", rank: "type", under: [] };
+}
+var cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+var fmt = (v) => v === void 0 ? "not set" : v === Infinity ? "unlimited" : String(v);
+var KNOWN2 = {
+  strapi: /* @__PURE__ */ new Set(["string", "text", "richtext", "blocks", "email", "password", "date", "time", "datetime", "timestamp", "integer", "biginteger", "float", "decimal", "json", "boolean", "enumeration", "media", "relation", "component", "dynamiczone", "uid"]),
+  acf: /* @__PURE__ */ new Set([
+    "text",
+    "textarea",
+    "number",
+    "range",
+    "email",
+    "url",
+    "password",
+    "image",
+    "file",
+    "wysiwyg",
+    "oembed",
+    "gallery",
+    "select",
+    "checkbox",
+    "radio",
+    "button_group",
+    "true_false",
+    "link",
+    "post_object",
+    "page_link",
+    "relationship",
+    "taxonomy",
+    "user",
+    "google_map",
+    "date_picker",
+    "date_time_picker",
+    "time_picker",
+    "color_picker",
+    "group",
+    "repeater",
+    "flexible_content",
+    "clone"
+  ]),
+  drupal: void 0
+};
+var WIDER = {
+  strapi: /* @__PURE__ */ new Map([["email", ["string", "text"]], ["uid", ["string", "text"]], ["enumeration", ["string", "text"]], ["string", ["text"]], ["integer", ["float"]]]),
+  acf: /* @__PURE__ */ new Map([["email", ["text", "textarea"]], ["url", ["text", "textarea"]], ["text", ["textarea"]]]),
+  drupal: /* @__PURE__ */ new Map()
+};
+var SAME = ["select", "radio", "button_group"];
+function typeChange(sys, w, n) {
+  const [a, b] = [w.type[1], n.type[1]];
+  const known = KNOWN2[sys];
+  if (known && !(known.has(a) && known.has(b))) return ["CM901", "The tool does not know one of these types, so it cannot judge the change."];
+  if (WIDER[sys].get(a)?.includes(b)) return ["CM007", "The new type takes everything the old one took, so readers may meet more."];
+  if (sys === "acf" && SAME.includes(a) && SAME.includes(b) && w.many?.[1] === false && n.many?.[1] === false) return ["CM008", "Both store the same value, but an editor behaves differently and some APIs give it out as another type."];
+  return ["CM006", "Content saved with the old type does not fit the new one, and readers get another kind of value."];
+}
+var COSMETIC = {
+  strapi: ["description", "configurable", "info.displayName", "info.description", "info.icon"],
+  acf: [
+    "label",
+    "title",
+    "instructions",
+    "description",
+    "placeholder",
+    "prepend",
+    "append",
+    "wrapper",
+    "aria-label",
+    "collapsed",
+    "ui",
+    "ui_on_text",
+    "ui_off_text",
+    "layout",
+    "display",
+    "button_label",
+    "display_format",
+    "first_day",
+    "toolbar",
+    "media_upload",
+    "tabs",
+    "delay",
+    "rows",
+    "preview_size",
+    "message",
+    "pagination",
+    "rows_per_page",
+    "ajax",
+    "elements",
+    "multi_expand",
+    "open",
+    "placement",
+    "toggle",
+    "custom_choice_button_text",
+    "menu_order",
+    "position",
+    "style",
+    "label_placement",
+    "instruction_placement",
+    "hide_on_screen",
+    "display_title"
+  ],
+  drupal: ["label", "description", "name", "help", "weight"]
+};
+var DEFAULTS = { strapi: ["default"], acf: ["default_value"], drupal: ["default_value"] };
+var HINTS = {
+  "options.draftAndPublish": "it decides which entries readers can see",
+  "pluginOptions": "it can decide whether each language has its own value",
+  collectionName: "it names the database table",
+  key: "code and saved content find the field by it",
+  uuid: "Drupal takes another uuid for another thing",
+  conditional_logic: "it decides when the field is shown and checked",
+  "settings.allowed_values_function": "the values come from code",
+  translatable: "it decides whether each language has its own value",
+  location: "it decides where the field group is used",
+  active: "a group that is not active is not loaded",
+  clone: "it decides which fields are copied in",
+  writable: "it decides whether the API accepts a value",
+  status: "it can turn the configuration off"
+};
+var changedKeys2 = (a, b) => [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => canon(own(a, k)) !== canon(own(b, k))).sort();
+var named = (keys) => {
+  const shown2 = keys.slice(0, 8).map((k) => {
+    const hint = own(HINTS, k);
+    return `${clip(k, 80)}${typeof hint === "string" ? ` (${hint})` : ""}`;
+  });
+  return `${shown2.join(", ")}${keys.length > 8 ? ` and ${keys.length - 8} more` : ""}`;
+};
+var both = (a, b) => Object.keys(a).filter((k) => Object.hasOwn(b, k)).sort();
+var relabeled = (a, b) => isObj(a) && isObj(b) ? Object.keys(a).filter((k) => Object.hasOwn(b, k) && canon(a[k]) !== canon(b[k])) : [];
+function diffThing(sys, w, n, what, base, add) {
+  const [a, b] = [w.facts, n.facts];
+  const Is = cap(what);
+  const claimed = /* @__PURE__ */ new Set();
+  const say2 = (rule, key, message) => {
+    claimed.add(key);
+    add(rule, base + pointer(key), message);
+  };
+  let lists = true;
+  if (a.type && b.type && a.type[1] !== b.type[1]) {
+    const [rule, why] = typeChange(sys, a, b);
+    say2(rule, b.type[0], `${Is} changed type from ${show(a.type[1])} to ${show(b.type[1])}. ${why}`);
+    if (rule === "CM006" || rule === "CM901") return false;
+    lists = rule !== "CM007";
+    if (!lists) for (const k of Object.keys(a.lists)) claimed.add(k);
+  }
+  if (a.exposed && b.exposed && a.exposed[1] !== b.exposed[1]) {
+    if (!b.exposed[1]) say2("CM003", b.exposed[0], `${Is} is no longer given out by the API.`);
+    else say2("CM022", b.exposed[0], `${Is} is now given out by the API. Check that this is meant to be read.`);
+  }
+  if (a.many && b.many && a.many[1] !== b.many[1]) say2("CM013", b.many[0], `${Is} went from ${a.many[1] ? "many values to one" : "one value to many"}. Readers and editors use the old shape.`);
+  if (a.required && b.required && a.required[1] !== b.required[1]) {
+    if (b.required[1]) say2("CM011", b.required[0], `${Is} is now required, so content saved before without a value fails on the next save.`);
+    else say2("CM012", b.required[0], `${Is} is no longer required, so readers may meet a missing value.`);
+  }
+  if (a.nullable && b.nullable && a.nullable[1] !== b.nullable[1]) {
+    if (!b.nullable[1]) say2("CM011", b.nullable[0], `${Is} no longer accepts an empty value, so content saved with one fails on the next save.`);
+    else say2("CM012", b.nullable[0], `${Is} now accepts an empty value, so readers may meet a missing value.`);
+  }
+  for (const key of lists ? both(a.lists, b.lists) : []) {
+    const [x, y] = [a.lists[key], b.lists[key]];
+    const list2 = `${key.split(".").at(-1)} of ${what}`;
+    if (x === void 0 && y !== void 0) say2("CM009", key, `${list2} now allows only ${showList(y)}. It allowed any value before.`);
+    else if (x !== void 0 && y === void 0) say2("CM010", key, `${list2} was taken away, so any value is allowed now.`);
+    else if (x !== void 0 && y !== void 0) {
+      const [gone, fresh] = [x.filter((v) => !y.includes(v)), y.filter((v) => !x.includes(v))];
+      if (gone.length > 0) say2("CM009", key, `${list2} no longer allows ${showList(gone)}.`);
+      if (fresh.length > 0) say2("CM010", key, `${list2} now also allows ${showList(fresh)}. A reader with a fixed list may not handle it.`);
+    }
+  }
+  const labels = sys === "acf" ? relabeled(own(w.raw, "choices"), own(n.raw, "choices")) : [];
+  if (labels.length > 0 && [w, n].some((t) => ["label", "array"].includes(String(own(t.raw, "return_format"))))) {
+    say2("CM021", "choices", `${Is} gives readers the label of a choice, and the label changed for ${showList(labels)}.`);
+  }
+  if (a.target && b.target && a.target[1] !== b.target[1]) {
+    say2("CM014", b.target[0], `The target of ${what} went from ${a.target[1] === void 0 ? "none" : show(a.target[1])} to ${b.target[1] === void 0 ? "none" : show(b.target[1])}.`);
+  }
+  for (const key of both(a.limits, b.limits)) {
+    const [l, r] = [a.limits[key], b.limits[key]];
+    const [x, y] = [l.value, r.value];
+    if (x === y) continue;
+    if (key === "cardinality" && a.many?.[1] !== b.many?.[1]) continue;
+    const tighter = y !== void 0 && (x === void 0 || r.dir === "pattern" || (r.dir === "min" ? y > x : y < x));
+    const text = `${key.split(".").at(-1)} of ${what} went from ${fmt(x)} to ${fmt(y)}`;
+    say2(tighter ? "CM015" : "CM016", key, `${text}. ${tighter ? "Content that was valid may now be rejected." : "Readers may meet values they did not meet before."}`);
+  }
+  for (const key of both(a.names, b.names)) {
+    if (a.names[key] !== b.names[key]) say2("CM017", key, `${key.split(".").at(-1)} of ${what} went from ${show(a.names[key] ?? "not set")} to ${show(b.names[key] ?? "not set")}. Readers use this name in the address of the API.`);
+  }
+  for (const key of both(a.shape, b.shape)) {
+    const [x, y] = [a.shape[key], b.shape[key]];
+    if (x !== y && x !== void 0 && y !== void 0) say2("CM018", key, `${key} of ${what} went from ${show(x)} to ${show(y)}. Readers get the value in another form.`);
+  }
+  const left = changedKeys2(w.raw, n.raw).filter((k) => !claimed.has(k));
+  const take = (rule, keys, message, proof) => {
+    if (keys.length > 0) add(rule, base + pointer(keys[0]), message, proof);
+  };
+  const isLabels = (k) => {
+    if (sys === "acf") return k === "choices" && labels.length > 0 && canon(Object.keys(own(w.raw, k)).sort()) === canon(Object.keys(own(n.raw, k)).sort());
+    const [x, y] = [drupalAllowed(own(w.raw, k)), drupalAllowed(own(n.raw, k))];
+    return sys === "drupal" && k === "settings.allowed_values" && x !== void 0 && canon(x) === canon(y);
+  };
+  const defaults = left.filter((k) => DEFAULTS[sys].includes(k));
+  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) || isLabels(k));
+  const unjudged = left.filter((k) => !defaults.includes(k) && !cosmetic.includes(k));
+  take("CM020", defaults, `The default of ${what} changed, so content saved without a value gets another one.`);
+  take("CM900", unjudged, `${Is} has settings that changed and that the tool cannot judge: ${named(unjudged)}.`);
+  take("CM019", cosmetic, `${Is}: ${named(cosmetic)} changed. These only describe or lay out.`, "documentation");
+  return true;
+}
+function metaNames(fields, before2 = "") {
+  return fields.flatMap((f) => {
+    const name = `${before2}${f.name}`;
+    return [[name, f], ...(f.kids ?? []).flatMap((k) => k.noun === "layout" ? metaNames(k.kids ?? [], `${name}_`) : metaNames([k], `${name}_`))];
+  });
+}
+var allFields = (fields) => fields.flatMap((f) => [f, ...allFields(f.kids ?? [])]);
+var column = (name) => name.toLowerCase().replace(/[_-]/g, "");
+var apiNames = (i) => ["info.singularName", "info.pluralName", "collectionName"].flatMap((k) => typeof i.raw[k] === "string" && i.raw[k] !== "" ? [i.raw[k]] : []);
+function before(old, now) {
+  const items = [...old.items.values()].flat();
+  const acf = items.filter((i) => i.system === "acf");
+  const clones = [...acf, ...[...now.items.values()].flat().filter((i) => i.system === "acf")].flatMap((i) => allFields(i.fields)).flatMap((f) => Array.isArray(f.raw.clone) ? f.raw.clone.map(String) : []);
+  return {
+    blind: old.broken.size > 0,
+    ids: new Set(old.items.keys()),
+    meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => n))),
+    keys: new Set(acf.flatMap((i) => allFields(i.fields).flatMap((f) => f.key === void 0 ? [] : [f.key]))),
+    cloned: new Set(clones),
+    apis: new Set(items.filter((i) => i.system === "strapi").flatMap(apiNames))
+  };
+}
+var NEW = "new name";
+var BLIND = "A file of the old revision cannot be read, so the name may have been in use";
+var EXTENDS = "It stands in src/extensions, where a file takes the place of the one that a plugin has";
+var demands = (f) => f.facts.required?.[1] ? f : f.facts.type?.[1] === "group" ? (f.kids ?? []).map(demands).find(Boolean) : void 0;
+function addedField(g, siblings, of) {
+  const { item, known, add } = of;
+  const owner = `${item.noun} ${show(item.label)}`;
+  const it = `${cap(g.noun)} ${show(g.path)}`;
+  if (g.noun === "layout") return add("CM010", g.at, `${it} was added to ${owner}. A reader that knows the old layouts may not handle it.`);
+  const needed = demands(g);
+  if (needed) return add("CM011", g.at, `${it} was added to ${owner} ${needed === g ? "as required" : `with the required field ${show(needed.path)}`}, so content saved before without a value fails on the next save.`);
+  const why = (() => {
+    if (known.blind) return BLIND;
+    if (item.system === "strapi") {
+      if (item.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
+      return siblings.some((s) => column(s.name) === column(g.name)) ? "Another field is saved under almost the same name" : void 0;
+    }
+    const inside = [g, ...allFields(g.kids ?? [])];
+    if (metaNames([g], of.meta).some(([n]) => known.meta.has(n))) return "ACF already saves a value under that name";
+    if (inside.some((f) => f.key !== void 0 && known.keys.has(f.key))) return "Its key was in use";
+    if ([item.id, ...of.around].some((k) => known.cloned.has(k))) return "A clone field copies the fields around it to another place";
+    return void 0;
+  })();
+  if (why !== void 0) add("CM900", g.at, `${it} was added to ${owner}. ${why}, so the tool cannot tell that this is harmless.`);
+  else add("CM004", g.at, `${it} was added to ${owner}.`, NEW);
+}
+function diffFields(was, now, of) {
+  const { item, add } = of;
+  const owner = `${item.noun} ${show(item.label)}`;
+  const first = (l) => new Map([...l].reverse().map((f) => [f.name, f]));
+  const [a, b] = [first(was), first(now)];
+  const gone = [...a.values()].filter((f) => !b.has(f.name));
+  const fresh = [...b.values()].filter((f) => !a.has(f.name));
+  const pairs = [...a.values()].filter((f) => b.has(f.name)).map((f) => [f, b.get(f.name)]);
+  const whole = (l) => canon(l.map((f) => [f.name, f.raw, (f.kids ?? []).length]).sort((x, y) => canon(x) < canon(y) ? -1 : 1));
+  if ((a.size < was.length || b.size < now.length) && whole(was) !== whole(now)) add("CM900", "", `${cap(owner)} has fields that share a name, and they changed. The tool cannot tell them apart.`);
+  for (const f of gone) {
+    const g = f.key === void 0 ? void 0 : fresh.find((x) => x.key === f.key);
+    if (!g) {
+      add("CM003", f.at, `${cap(f.noun)} ${show(f.path)} was removed from ${owner}.`);
+      continue;
+    }
+    fresh.splice(fresh.indexOf(g), 1);
+    add("CM005", g.at, `${cap(f.noun)} ${show(f.path)} was renamed to ${show(g.name)} (key ${show(f.key)} is the same). Content saved under the old name is not read under the new one.`);
+    pairs.push([f, g]);
+  }
+  for (const g of fresh) addedField(g, was, of);
+  for (const [f, g] of pairs) {
+    const proceed = diffThing(item.system, f, g, `${g.noun} ${show(g.path)} of ${owner}`, g.at, add);
+    if (!proceed) continue;
+    const down = { ...of, meta: g.noun === "layout" ? of.meta : `${of.meta}${g.name}_`, around: [...of.around, ...g.key === void 0 ? [] : [g.key]] };
+    if (f.kids || g.kids) diffFields(f.kids ?? [], g.kids ?? [], down);
+  }
+}
+function read2(files, other) {
+  const side = { items: /* @__PURE__ */ new Map(), broken: /* @__PURE__ */ new Map() };
+  for (const [path, text] of Object.entries(files)) {
+    const r = readFile(path, text);
+    const there = Object.hasOwn(other, path) ? readFile(path, other[path]) : void 0;
+    const expected = there !== void 0 && "items" in there;
+    if (r && "items" in r) for (const item of r.items) side.items.set(item.id, [...side.items.get(item.id) ?? [], item]);
+    else if (r && (r.sure || expected)) side.broken.set(path, r.broken);
+    else if (!r && expected) side.broken.set(path, "it no longer looks like one");
+  }
+  return side;
+}
+function pair(a, b) {
+  const out = [];
+  const [left, right] = [[...a], [...b]];
+  for (const x of a) {
+    const i = right.findIndex((y) => y.scope === x.scope);
+    if (i < 0) continue;
+    out.push([x, right[i]]);
+    left.splice(left.indexOf(x), 1);
+    right.splice(i, 1);
+  }
+  if (left.length === 1 && right.length === 1) out.push([left[0], right[0]]);
+  else out.push(...left.map((x) => [x, void 0]), ...right.map((y) => [void 0, y]));
+  return out;
+}
+function addedItem(n, known, newBundle, add) {
+  const what = `${n.noun} ${show(n.label)}`;
+  const Is = cap(what);
+  if (n.facts.required?.[1] && !newBundle) return add("CM011", "", `${Is} was added as required, so content saved before without a value fails on the next save.`);
+  const needed = n.system === "acf" ? n.fields.map(demands).find(Boolean) : void 0;
+  if (needed) return add("CM011", needed.at, `${Is} was added with the required field ${show(needed.path)}, so content saved before without a value fails on the next save.`);
+  const why = (() => {
+    if (known.blind) return BLIND;
+    if (known.ids.has(n.id)) return "Another folder had one with this id";
+    if (n.system === "strapi" && n.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
+    if (n.system === "strapi" && apiNames(n).some((x) => known.apis.has(x))) return "Its API name or table was in use";
+    if (n.system === "acf" && metaNames(n.fields).some(([x]) => known.meta.has(x))) return "ACF already saves a value under the name of one of its fields";
+    if (n.system === "acf" && allFields(n.fields).some((f) => f.key !== void 0 && known.keys.has(f.key))) return "The key of one of its fields was in use";
+    return void 0;
+  })();
+  if (why !== void 0) return add("CM900", "", `${Is} was added. ${why}, so the tool cannot tell that this is harmless.`);
+  add(n.rank === "type" ? "CM002" : "CM004", "", `${Is} was added.`, NEW);
+}
+function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed = false } = {}) {
+  const old = read2(oldFiles, newFiles);
+  const now = read2(newFiles, oldFiles);
+  const out = [];
+  const adder = (file) => (rule, at, message, proof) => void out.push(change(rule, file, at, message, proof));
+  for (const [p, why] of now.broken) if (own(oldFiles, p) !== newFiles[p]) adder(p)("CM902", "", `This file cannot be read as a content model: ${why}.`);
+  for (const [p, why] of old.broken) if (own(newFiles, p) !== oldFiles[p] && !now.broken.has(p)) adder(p)("CM902", "", `The old revision of this file cannot be read as a content model: ${why}.`);
+  const known = before(old, now);
+  known.blind ||= unfollowed;
+  for (const id of /* @__PURE__ */ new Set([...old.items.keys(), ...now.items.keys()])) {
+    for (const [w, n] of pair(old.items.get(id) ?? [], now.items.get(id) ?? [])) {
+      const item = n ?? w;
+      const add = adder(item.file);
+      const what = `${item.noun} ${show(item.label)}`;
+      if (!n && w) {
+        if (now.broken.has(w.file) || w.under.some((u) => old.items.has(u) && !now.items.has(u))) continue;
+        if (now.items.has(id)) add("CM900", "", `${cap(what)} was removed here, and another folder still has one with this id. The tool cannot tell which one the site uses.`);
+        else if (w.system === "strapi" && w.file.match(STRAPI_TYPE)?.[2] === "extensions") add("CM900", "", `${cap(what)} was removed from src/extensions, so the one of the plugin takes its place. The tool does not have that one.`);
+        else add(w.rank === "type" ? "CM001" : "CM003", "", `${cap(what)} was removed.`);
+      } else if (n && !w) {
+        const newBundle = n.under.some((u) => /^(?:node\.type|taxonomy\.vocabulary)\./.test(u) && !old.items.has(u) && now.items.has(u));
+        if (newBundle && n.rank === "field") continue;
+        if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);
+      } else if (n && w) {
+        if (diffThing(n.system, w, n, what, "", add)) diffFields(w.fields, n.fields, { item: n, known, add, meta: "", around: [] });
+        if (canon(numbers(oldFiles[w.file])) !== canon(numbers(newFiles[n.file]))) add("CM900", "", `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
+      }
+    }
+  }
+  const said = /* @__PURE__ */ new Set();
+  return out.filter((c) => {
+    const key = JSON.stringify(c);
+    return !said.has(key) && said.add(key);
+  });
+}
+
 // src/json-schema.ts
-import { posix as posix3 } from "node:path";
+import { posix as posix4 } from "node:path";
 
 // src/pattern.ts
 function matches(pattern, name) {
@@ -8879,14 +9509,14 @@ var Prover = class {
       this.visit(s.to, [...new Map([...others, ...rest.values()].map((o) => [o.key, o])).values()], upward && s.upward, why, off ?? (WAY.has(s.k) ? void 0 : s.k));
     });
     const v = n.v;
-    const values = /* @__PURE__ */ new Map();
-    this.putValues(v, values);
+    const values2 = /* @__PURE__ */ new Map();
+    this.putValues(v, values2);
     const into = (sub, k, step, up = true) => {
       const found = /* @__PURE__ */ new Map();
       let why = blind;
       const same = this.parts({ key: "", schema: n, sure: upward }, step, found, k, sub);
       why ??= same;
-      for (const o of [...beside, ...values.values()]) why ??= this.parts(o, step, found);
+      for (const o of [...beside, ...values2.values()]) why ??= this.parts(o, step, found);
       this.visit(this.enter(sub, n), [...found.values()], upward && up, why, off ?? (WAY.has(k) ? void 0 : k));
     };
     const props = isObj(own(v, "properties")) ? v.properties : {};
@@ -8965,8 +9595,8 @@ var Prover = class {
 
 // src/json-schema.ts
 var classOf = (f) => classFor(f.rule, f.proof, f.cls);
-var WIDER = /* @__PURE__ */ new Set(["JS002", "JS004", "JS006", "JS008", "JS010", "JS012", "JS015", "JS017", "JS018", "JS019"]);
-var wider = (f) => WIDER.has(f.inner ?? f.rule) && ["safe", "warning"].includes(classOf(f));
+var WIDER2 = /* @__PURE__ */ new Set(["JS002", "JS004", "JS006", "JS008", "JS010", "JS012", "JS015", "JS017", "JS018", "JS019"]);
+var wider = (f) => WIDER2.has(f.inner ?? f.rule) && ["safe", "warning"].includes(classOf(f));
 var COMBINATORS = ["allOf", "anyOf", "oneOf"];
 var IN_PLACE = [...COMBINATORS, "if", "then", "else", "dependentSchemas", "dependencies"];
 var IDENTITY = /* @__PURE__ */ new Set(["$schema", "$id", "id", "$anchor", "$dynamicAnchor", "$recursiveAnchor", "$vocabulary"]);
@@ -9007,7 +9637,7 @@ var ATOMS = {
 };
 var ALL_ATOMS = new Set(Object.values(ATOMS).flat());
 var MAX_FOUND = 5e3;
-var keyOf = (file) => isUrl(file) ? file : posix3.normalize(file);
+var keyOf = (file) => isUrl(file) ? file : posix4.normalize(file);
 function* subschemas(v, withDefs) {
   for (const [sub] of located(v, withDefs)) yield sub;
 }
@@ -9219,7 +9849,7 @@ var Side = class _Side {
   }
   fileName(ctx) {
     const from = this.rootDoc?.root.ctx.file ?? ctx.file;
-    return isUrl(ctx.file) ? ctx.file : posix3.relative(posix3.dirname(from), ctx.file);
+    return isUrl(ctx.file) ? ctx.file : posix4.relative(posix4.dirname(from), ctx.file);
   }
   /**
    * Reads every file that this schema leads to, and looks for references that the tool cannot follow although they lead,
@@ -9293,14 +9923,14 @@ var Side = class _Side {
           for (const d of this.files) for (const x of this.survey(d).rough.get(roughUrl(uri)) ?? []) others.add(x);
         }
       }
-      const pointer = fragment === "" || fragment.startsWith("/");
-      for (const d of this.files) for (const x of this.survey(d).names.get(pointer ? uri : `${uri}#${fragment}`) ?? []) {
+      const pointer2 = fragment === "" || fragment.startsWith("/");
+      for (const d of this.files) for (const x of this.survey(d).names.get(pointer2 ? uri : `${uri}#${fragment}`) ?? []) {
         if (x.hidden || !to || d !== this.docs.get(keyOf(to.ctx.file)) && !this.alike(this.apart(x.node), this.apart(to))) at.push(x.node);
       }
       for (const x of at) {
-        const there = pointer ? this.point(x, fragment) : x;
+        const there = pointer2 ? this.point(x, fragment) : x;
         if (!there) continue;
-        const compared = k === "$dynamicRef" && !pointer && own(there.v, "$dynamicAnchor") === fragment && seen.has(this.place(there));
+        const compared = k === "$dynamicRef" && !pointer2 && own(there.v, "$dynamicAnchor") === fragment && seen.has(this.place(there));
         if (this.place(there) !== target && !compared) others.add(there);
       }
     }
@@ -9326,11 +9956,11 @@ var Side = class _Side {
     if (!isUrl(path)) {
       const [asked] = readings(addressOf(path, ctx.whole ?? ctx.base));
       const name = topOf(asked);
-      const named = this.finder.whole?.(name) ?? [];
+      const named2 = this.finder.whole?.(name) ?? [];
       const file = fileOf(name);
       const next = mine !== void 0 && mine === this.relative(path, ctx) ? own(this.docs.get(mine)?.root.v, "$id") : void 0;
       if (typeof next !== "string" || TOP + split(next)[0] !== asked) {
-        if (!(here && named.includes(ctx.file))) for (const f of named) files.add(f);
+        if (!(here && named2.includes(ctx.file))) for (const f of named2) files.add(f);
         if (file !== void 0) files.add(file);
       }
     }
@@ -9426,7 +10056,7 @@ var Side = class _Side {
   }
   relative(path, ctx) {
     if (isUrl(path) || path.startsWith("/") || isUrl(ctx.file)) return void 0;
-    const file = posix3.normalize(posix3.join(posix3.dirname(ctx.file), decode(path)));
+    const file = posix4.normalize(posix4.join(posix4.dirname(ctx.file), decode(path)));
     return file === ".." || file.startsWith("../") ? void 0 : file;
   }
   /** Differs between the revisions when an unreadable target in the repository changed. Empty for an external one. */
@@ -9447,9 +10077,9 @@ var Side = class _Side {
       if (!at) {
         for (const file of this.places(path, to, ctx)) {
           doc = this.load(file, ctx.file);
-          const named = doc && !doc.ids.has(uri) && this.finder.find?.(uri) === file ? this.survey(doc).names.get(uri) : void 0;
+          const named2 = doc && !doc.ids.has(uri) && this.finder.find?.(uri) === file ? this.survey(doc).names.get(uri) : void 0;
           const top = doc && this.place(doc.root);
-          at = named?.every((x) => this.place(x.node) !== top) ? void 0 : doc?.ids.get(uri) ?? doc?.root;
+          at = named2?.every((x) => this.place(x.node) !== top) ? void 0 : doc?.ids.get(uri) ?? doc?.root;
           if (at) break;
         }
       }
@@ -9458,10 +10088,10 @@ var Side = class _Side {
     return fragment.startsWith("/") ? this.point(at, fragment) : doc?.anchors.get(`${at.ctx.base}#${fragment}`);
   }
   /** Follows a JSON pointer. */
-  point(from, pointer) {
+  point(from, pointer2) {
     let at = from;
-    if (pointer === "") return at;
-    for (const raw of pointer.slice(1).split("/")) {
+    if (pointer2 === "") return at;
+    for (const raw of pointer2.slice(1).split("/")) {
       const key = raw.replaceAll("~1", "/").replaceAll("~0", "~");
       const parent = at.v;
       let next;
@@ -9717,7 +10347,7 @@ var Differ = class {
   /** `alone`: see standsAlone, for the old schema. `where`: see sites, for the old schema. */
   keywords(allA, allB, alone, where) {
     const out = [];
-    const add = (rule, pointer, message) => void out.push({ rule, pointer, message });
+    const add = (rule, pointer2, message) => void out.push({ rule, pointer: pointer2, message });
     const nest = (at, found) => {
       for (const f of found) out.push({ ...f, pointer: at + f.pointer });
     };
@@ -9778,13 +10408,13 @@ var Differ = class {
     else if (!deepEqual(val(a, "const"), val(b, "const"))) add("JS007", "/const", `const changed from ${show(val(a, "const"))} to ${show(val(b, "const"))}.`);
     for (const end of ["Minimum", "Maximum"]) {
       const ex = `exclusive${end}`;
-      const limit = end.toLowerCase();
+      const limit2 = end.toLowerCase();
       if (typeof val(a, ex) !== "boolean" && typeof val(b, ex) !== "boolean") continue;
-      take(ex, limit);
-      if (!deepEqual(val(a, ex), val(b, ex)) || !deepEqual(val(a, limit), val(b, limit))) {
-        add("JS903", ptr(ex), `${ex} is written as a boolean (draft 4) and it or ${limit} changed.`);
+      take(ex, limit2);
+      if (!deepEqual(val(a, ex), val(b, ex)) || !deepEqual(val(a, limit2), val(b, limit2))) {
+        add("JS903", ptr(ex), `${ex} is written as a boolean (draft 4) and it or ${limit2} changed.`);
       }
-      settled.add(limit);
+      settled.add(limit2);
     }
     for (const k of [...LOWER, ...UPPER]) {
       if (done.has(k)) continue;
@@ -9832,8 +10462,8 @@ var Differ = class {
     const rest = a.get("additionalProperties") ?? (alone ? a.get("unevaluatedProperties") : void 0);
     const covered = openness(rest);
     const takesOver = b.has("additionalProperties") && !a.has("additionalProperties") && openness(a.get("unevaluatedProperties")) !== "open";
-    const before = takesOver ? rest : a.get("additionalProperties");
-    const pa = openness(before);
+    const before2 = takesOver ? rest : a.get("additionalProperties");
+    const pa = openness(before2);
     const pb = openness(b.get("additionalProperties"));
     if (pa === "bad" || pb === "bad" || takesOver && !alone) odd("additionalProperties");
     else if (pa !== pb) {
@@ -9841,7 +10471,7 @@ var Differ = class {
       const says = { open: "any extra property", schema: "extra properties that match a schema", closed: "no extra properties" };
       add(tighter ? "JS014" : "JS015", "/additionalProperties", `additionalProperties went from allowing ${says[pa]} to allowing ${says[pb]}.`);
     } else if (pa !== "closed") {
-      nest("/additionalProperties", this.diff(before ?? ANY, b.get("additionalProperties") ?? ANY));
+      nest("/additionalProperties", this.diff(before2 ?? ANY, b.get("additionalProperties") ?? ANY));
       settled.add("additionalProperties");
     } else settled.add("additionalProperties");
     if (a.has("additionalProperties") && !b.has("additionalProperties") && pa !== "closed") uncovered("/additionalProperties", "additionalProperties");
@@ -10087,8 +10717,8 @@ function closure(nodes) {
     for (const k of IN_PLACE) {
       const sub = e.kw.get(k);
       if (!sub) continue;
-      const values = Array.isArray(sub.v) ? sub.v : k.startsWith("depend") && isObj(sub.v) ? Object.values(sub.v) : [sub.v];
-      for (const v of values) stack.push({ v, ctx: sub.ctx });
+      const values2 = Array.isArray(sub.v) ? sub.v : k.startsWith("depend") && isObj(sub.v) ? Object.values(sub.v) : [sub.v];
+      for (const v of values2) stack.push({ v, ctx: sub.ctx });
     }
   }
   return out;
@@ -10259,8 +10889,8 @@ var Targets = class {
    * `read` returns the text of a file, `list` the files that may have an `$id`, and `mark` something that changes
    * with a target that `read` cannot return, such as a submodule.
    */
-  constructor(read2, list2, mark = () => "") {
-    this.read = read2;
+  constructor(read3, list2, mark = () => "") {
+    this.read = read3;
     this.list = list2;
     this.mark = mark;
   }
@@ -10359,9 +10989,9 @@ var Targets = class {
   };
   /** Numbers JavaScript would round, and what is odd, in the files read since the last call. */
   take() {
-    const read2 = [...this.used].map((path) => this.get(path));
+    const read3 = [...this.used].map((path) => this.get(path));
     this.used.clear();
-    return { bigNumbers: read2.flatMap((p) => p.ok ? p.bigNumbers : []), odd: read2.flatMap(oddness) };
+    return { bigNumbers: read3.flatMap((p) => p.ok ? p.bigNumbers : []), odd: read3.flatMap(oddness) };
   }
 };
 function finish(changes, found, skipped, notes) {
@@ -10381,10 +11011,10 @@ function compareSchema(oldText, newText, opts) {
     return { changes: [change("JS902", opts.label, "", `${n.ok ? reason.replace(/^t/, "T") : `This file ${reason}`}.`)], skipped: reason };
   }
   const changes = diffSchemas(o.value, n.value, opts);
-  const [before, after] = [opts.old.take(), opts.now.take()];
+  const [before2, after] = [opts.old.take(), opts.now.take()];
   const sorted = (a, b) => JSON.stringify([...a, ...b].sort());
-  if (sorted(o.bigNumbers, before.bigNumbers) !== sorted(n.bigNumbers, after.bigNumbers)) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));
-  const [was, is] = [sorted(oddness(o), before.odd), sorted(oddness(n), after.odd)];
+  if (sorted(o.bigNumbers, before2.bigNumbers) !== sorted(n.bigNumbers, after.bigNumbers)) changes.push(change("JS900", opts.label, "", "Numbers with more than 15 digits changed. The tool cannot compare them exactly."));
+  const [was, is] = [sorted(oddness(o), before2.odd), sorted(oddness(n), after.odd)];
   const requoted = [...n.short ?? []].some(([key, plain2]) => (o.short?.get(key) ?? plain2) !== plain2);
   if (requoted || (was !== "[]" || is !== "[]") && (was !== is || changes.length > 0)) {
     return { changes: [...changes.filter((c) => c.class !== "safe"), change("JS904", opts.label, "", ODD)] };
@@ -10460,19 +11090,20 @@ function checkRepo(git, opts) {
   const sizes = git.sizes([...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && maybeSchema(e)));
   const tooBig = (e) => maybeSchema(e) && !namedSchema(e.path) && (sizes.get(e.oid) ?? 0) > MAX_JSON;
   const maybeDbt = (e) => !inSkippedDir(e.path) && !isProjectFile(e.path) && (dbtGlobs.length > 0 ? matches2(dbtGlobs, e.path) : inScope(e.path) && isYaml(e.path));
-  const read2 = git.blobs(
-    [...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && (maybeSchema(e) && !tooBig(e) || maybeDbt(e) || isProjectFile(e.path) && !inSkippedDir(e.path)))
+  const maybeContent = (e) => inScope(e.path) && !inSkippedDir(e.path) && contentPlace(e.path) !== void 0;
+  const read3 = git.blobs(
+    [...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && (maybeSchema(e) && !tooBig(e) || maybeDbt(e) || maybeContent(e) || isProjectFile(e.path) && !inSkippedDir(e.path)))
   );
-  for (const [oid, buf] of read2) blobs.set(oid, buf);
+  for (const [oid, buf] of read3) blobs.set(oid, buf);
   const text = (e) => e && isFile(e) ? content(e) : void 0;
   const changes = [];
   const skipped = [];
   const notes = [];
   let found = 0;
   const projects = /* @__PURE__ */ new Set();
-  for (const e of [...oldTree.values(), ...newTree.values()]) if (isProjectFile(e.path) && !inSkippedDir(e.path)) projects.add(posix4.dirname(e.path));
+  for (const e of [...oldTree.values(), ...newTree.values()]) if (isProjectFile(e.path) && !inSkippedDir(e.path)) projects.add(posix5.dirname(e.path));
   const inProject = (p) => {
-    for (let d = posix4.dirname(p); ; d = posix4.dirname(d)) {
+    for (let d = posix5.dirname(p); ; d = posix5.dirname(d)) {
       if (projects.has(d)) return true;
       if (d === "." || d === "/") return false;
     }
@@ -10484,11 +11115,11 @@ function checkRepo(git, opts) {
       (path) => text(links.file(path)),
       () => {
         const all = [...tree.values()].filter(isFile);
-        const bare = all.filter((e) => !posix4.basename(e.path).includes("."));
+        const bare = all.filter((e) => !posix5.basename(e.path).includes("."));
         const list2 = all.filter((e) => /\.(json|ya?ml|jsonschema|schema)$/i.test(e.path) || matches2(schemaGlobs, e.path));
         if (bare.length <= MAX_BARE) list2.push(...bare);
         const size = git.sizes(list2);
-        const small = list2.filter((e) => (size.get(e.oid) ?? 0) <= (posix4.basename(e.path).includes(".") ? MAX_JSON : MAX_BARE_SIZE));
+        const small = list2.filter((e) => (size.get(e.oid) ?? 0) <= (posix5.basename(e.path).includes(".") ? MAX_JSON : MAX_BARE_SIZE));
         for (const [oid, buf] of git.blobs(small.filter((e) => !blobs.has(e.oid)))) blobs.set(oid, buf);
         return small.map((e) => e.path);
       },
@@ -10514,10 +11145,32 @@ function checkRepo(git, opts) {
     const [a, b] = [oldLinks.walk(e.via.link), newLinks.walk(e.via.link)];
     return !!a && !!b && "path" in a && "path" in b && a.path === b.path;
   };
+  const seenElsewhereAt = (e) => {
+    if (!e.via || !e.real || !maybeContent({ ...e, path: e.real })) return false;
+    const [a, b] = [oldLinks.walk(e.via.link), newLinks.walk(e.via.link)];
+    return !!a && !!b && "path" in a && "path" in b && a.path === b.path;
+  };
   const isOtherDbt = (e) => !!e && isFile(e) && isYaml(e.path) && inProject(e.path) && onlyDbtKeys(topKeys(content(e)));
   let unreadDbt = 0;
+  let unfollowed = false;
+  const [oldContent, newContent] = [{}, {}];
+  const holdsContent = (e) => !!e && maybeContent(e) && (isLink(e) || isFile(e) && isContent(e.path, content(e)));
   for (const { old, now } of pairs) {
     const label = (now ?? old)?.path;
+    const viaFolder = [old, now].every((e) => !e || seenElsewhereAt(e)) && (!old || !now || old.real === now.real);
+    if (!viaFolder && (holdsContent(old) || holdsContent(now))) {
+      const also = [old, now].some((e) => isSchema(e) || isDbt(e));
+      if (!also) found++;
+      if (isLink(old) || isLink(now)) {
+        unfollowed = true;
+        skipped.push({ file: label, reason: NO_WAY });
+        if (!old || !now || strayed(old, now)) changes.push(change("CM902", label, "", STRAYED));
+      } else {
+        for (const [e, into] of [[old, oldContent], [now, newContent]]) if (e && maybeContent(e) && isFile(e)) into[e.path] = content(e);
+        if (!also && [old, now].some((e) => e && maybeContent(e) && isFile(e) && unreadable(e.path, content(e)))) skipped.push({ file: label, reason: "could not be read as a content model" });
+      }
+      if (!also) continue;
+    }
     if (isDbt(old) || isDbt(now)) {
       const schema = [old, now].find((e) => e && !isDbt(e) && isSchema(e) && isFile(e) && maySaySomething(content(e)));
       if (schema && old && now) changes.push(change("JS904", label, "", "This file is a JSON Schema in one revision and a dbt file in the other, so it cannot be compared."));
@@ -10566,12 +11219,13 @@ function checkRepo(git, opts) {
     }
     if (r.skipped) skipped.push({ file: label, reason: r.skipped });
   }
-  const governs = (p) => inScope(p) || git.prefix.startsWith(posix4.dirname(p) === "." ? "" : `${posix4.dirname(p)}/`);
+  changes.push(...diffContent(oldContent, newContent, { numbers: inexactNumbers, unfollowed }));
+  const governs = (p) => inScope(p) || git.prefix.startsWith(posix5.dirname(p) === "." ? "" : `${posix5.dirname(p)}/`);
   const oldFiles = [];
   const newFiles = [];
   const rootOf = (p) => {
-    let d = posix4.dirname(p);
-    while (d !== "." && d !== "/" && !projects.has(d)) d = posix4.dirname(d);
+    let d = posix5.dirname(p);
+    while (d !== "." && d !== "/" && !projects.has(d)) d = posix5.dirname(d);
     return d;
   };
   const linked = (tree) => {
@@ -10668,17 +11322,17 @@ function toText(r) {
   return `${out.join("\n")}
 `;
 }
-function toMarkdown(r, limit = COMMENT_LIMIT) {
+function toMarkdown(r, limit2 = COMMENT_LIMIT) {
   const line = (c) => `- **${c.rule}** ${code(c.file)}${c.pointer === "" ? "" : ` ${code(c.pointer)}`}<br>${code(c.message, 600)}`;
   const tail = r.notes.flatMap((n) => ["", n]);
   if (r.skipped.length > 0) {
-    const most = limit === Infinity ? r.skipped.length : 20;
+    const most = limit2 === Infinity ? r.skipped.length : 20;
     tail.push("", "**Skipped**", "", ...r.skipped.slice(0, most).map((s) => `- ${code(s.file, 200)}: ${code(s.reason, 200)}`));
     if (r.skipped.length > most) tail.push(`- and ${r.skipped.length - most} more skipped files, not listed here`);
   }
   tail.push("", tally(r));
   const head = ["### schema-breakcheck", "", headline(r)];
-  let room = limit - [...head, ...tail].join("\n").length - 500;
+  let room = limit2 - [...head, ...tail].join("\n").length - 500;
   const body = [];
   let shown2 = 0;
   for (const cls of CLASS_ORDER) {
@@ -10779,8 +11433,8 @@ async function comment(event, body, create) {
   if (mine) await call("PATCH", `/repos/${repo}/issues/comments/${mine.id}`, { body });
   else if (create) await call("POST", `/repos/${repo}/issues/${number}/comments`, { body });
 }
-function output(values) {
-  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, Object.entries(values).map(([k, v]) => `${k}=${v}
+function output(values2) {
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, Object.entries(values2).map(([k, v]) => `${k}=${v}
 `).join(""));
 }
 async function main() {

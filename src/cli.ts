@@ -5,7 +5,7 @@ import { exitCode, runCheck, runDiff, type Report } from './check.js';
 import { plain, toJson, toMarkdown, toText } from './format.js';
 import { UserError } from './git.js';
 
-const USAGE = `Report breaking changes in JSON Schema files (JSON or YAML) and dbt property YAML.
+const USAGE = `Report breaking changes in JSON Schema files (JSON or YAML), dbt property YAML and content models.
 
 Usage:
   schema-breakcheck check [--base <git ref>] [--head <git ref>] [options]
@@ -20,6 +20,8 @@ Options:
   --strict           exit 1 on warnings too
   --format <format>  text, json or markdown (default: text)
   --help, --version
+
+The check command also reads Strapi, WordPress ACF and Drupal content models.
 
 Globs are relative to the current folder and know **, *, ? and {a,b}. Quote them.
 Only files under the current folder are checked.

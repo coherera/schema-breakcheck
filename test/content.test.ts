@@ -1,0 +1,296 @@
+import { describe, expect, it } from 'vitest';
+import { diffContent } from '../src/content.js';
+import type { Change } from '../src/types.js';
+import { cli, Repo, type Json } from './helpers.js';
+
+type Files = Record<string, unknown>;
+const texts = (f: Files): Record<string, string> => Object.fromEntries(Object.entries(f).map(([p, v]) => [p, typeof v === 'string' ? v : JSON.stringify(v)]));
+const diff = (a: Files, b: Files): Change[] => diffContent(texts(a), texts(b));
+/** `RULE class pointer`, sorted. */
+const brief = (c: Change[]): string[] => c.map((x) => `${x.rule} ${x.class} ${x.pointer}`.trim()).sort();
+
+// ---- Strapi
+
+const API = 'src/api/article/content-types/article/schema.json';
+const title = { type: 'string' };
+const strapi = (attributes: object, over: object = {}): object => ({ kind: 'collectionType', collectionName: 'articles', info: { singularName: 'article', pluralName: 'articles', displayName: 'Article' }, options: { draftAndPublish: true }, attributes, ...over });
+const st = (a: object, b: object): Change[] => diff({ [API]: strapi(a) }, { [API]: strapi(b) });
+const attr = (a: object, b: object): string[] => brief(st({ t: a }, { t: b }));
+
+describe('Strapi', () => {
+  it('a removed field is breaking, and a new optional one is safe with a proof', () => {
+    expect(brief(st({ t: title, body: title }, { t: title }))).toEqual(['CM003 breaking /attributes/body']);
+    const added = st({ t: title }, { t: title, body: title });
+    expect(brief(added)).toEqual(['CM004 safe /attributes/body']);
+    expect(added[0]?.proof).toBe('new name');
+  });
+
+  it('a new required field is breaking', () => {
+    expect(brief(st({}, { t: { ...title, required: true } }))).toEqual(['CM011 breaking /attributes/t']);
+  });
+
+  it('types', () => {
+    expect(attr(title, { type: 'integer' })).toEqual(['CM006 breaking /attributes/t/type']);
+    expect(attr(title, { type: 'text' })).toEqual(['CM007 warning /attributes/t/type']);
+    expect(attr(title, { type: 'customField', customField: 'plugin::x.y' })).toEqual(['CM901 unknown /attributes/t/type']);
+    expect(attr({ type: 'enumeration', enum: ['a'] }, title)).toEqual(['CM007 warning /attributes/t/type']);
+  });
+
+  it('values, relations, components, limits and names', () => {
+    const e = (v: string[]): object => ({ type: 'enumeration', enum: v });
+    expect(attr(e(['a', 'b']), e(['a', 'c']))).toEqual(['CM009 breaking /attributes/t/enum', 'CM010 warning /attributes/t/enum']);
+    const rel = (relation: string, target = 'api::a.a'): object => ({ type: 'relation', relation, target });
+    expect(attr(rel('oneToOne'), rel('oneToMany'))).toEqual(['CM013 breaking /attributes/t/relation']);
+    expect(attr(rel('oneToOne'), rel('oneToOne', 'api::b.b'))).toEqual(['CM014 breaking /attributes/t/target']);
+    // The same number of values on this side, and something else on the other.
+    expect(attr(rel('oneToOne'), rel('manyToOne'))).toEqual(['CM900 unknown /attributes/t/relation']);
+    expect(attr({ type: 'component', component: 'a.b', repeatable: false }, { type: 'component', component: 'a.b', repeatable: true })).toEqual(['CM013 breaking /attributes/t/repeatable']);
+    expect(attr({ type: 'dynamiczone', components: ['a.b'] }, { type: 'dynamiczone', components: ['a.b', 'a.c'] })).toEqual(['CM010 warning /attributes/t/components']);
+    expect(attr(title, { ...title, maxLength: 5 })).toEqual(['CM015 breaking /attributes/t/maxLength']);
+    expect(attr({ ...title, maxLength: 5 }, title)).toEqual(['CM016 warning /attributes/t/maxLength']);
+    expect(attr(title, { ...title, unique: true })).toEqual(['CM015 breaking /attributes/t/unique']);
+    expect(attr(title, { ...title, private: true })).toEqual(['CM003 breaking /attributes/t/private']);
+    expect(attr({ ...title, private: true }, title)).toEqual(['CM022 warning /attributes/t/private']);
+    expect(attr({ ...title, required: true }, title)).toEqual(['CM012 warning /attributes/t/required']);
+    expect(brief(diff({ [API]: strapi({}) }, { [API]: strapi({}, { info: { singularName: 'article', pluralName: 'posts', displayName: 'Article' } }) }))).toEqual(['CM017 breaking /info/pluralName']);
+  });
+
+  it('labels are safe, a default is a warning, and what is not understood is unknown', () => {
+    expect(attr(title, { ...title, description: 'x' })).toEqual(['CM019 safe /attributes/t/description']);
+    expect(attr(title, { ...title, default: 'x' })).toEqual(['CM020 warning /attributes/t/default']);
+    for (const k of ['writable', 'visible', 'targetField', 'pluginOptions', 'column', 'something']) expect(attr(title, { ...title, [k]: false })).toEqual([`CM900 unknown /attributes/t/${k}`]);
+  });
+
+  it('a value in a form that the rules do not read is never passed over', () => {
+    expect(attr({ ...title, required: 1 }, { ...title, required: 0 })).toEqual(['CM900 unknown /attributes/t/required']);
+    expect(attr({ ...title, maxLength: 'many' }, { ...title, maxLength: 'few' })).toEqual(['CM900 unknown /attributes/t/maxLength']);
+    expect(attr({ type: 'relation', relation: 'oneToOne', target: 'a', inversedBy: 'x' }, { type: 'relation', relation: 'oneToOne', target: 'a', inversedBy: 'y' })).toEqual(['CM900 unknown /attributes/t/inversedBy']);
+  });
+
+  it('nothing is safe when the name cannot be proven new', () => {
+    expect(brief(st({ my_name: title }, { my_name: title, myName: title }))).toEqual(['CM900 unknown /attributes/myName']);
+    const broken = { 'src/api/b/content-types/b/schema.json': '{' };
+    expect(brief(diff({ [API]: strapi({}), ...broken }, { [API]: strapi({ t: title }), ...broken }))).toEqual(['CM900 unknown /attributes/t']);
+    const ext = 'src/extensions/users-permissions/content-types/user/schema.json';
+    expect(brief(diff({}, { [ext]: strapi({ t: title }) }))).toEqual(['CM900 unknown']);
+    expect(brief(diff({ [ext]: strapi({ t: title }) }, {}))).toEqual(['CM900 unknown']);
+    expect(brief(diff({ [ext]: strapi({}) }, { [ext]: strapi({ t: title }) }))).toEqual(['CM900 unknown /attributes/t']);
+    // A second project in the repository has the id already, and a second type takes the API name.
+    expect(brief(diff({ [`a/${API}`]: strapi({}) }, { [`a/${API}`]: strapi({}), [`b/${API}`]: strapi({}) }))).toEqual(['CM900 unknown']);
+    expect(brief(diff({ [`a/${API}`]: strapi({}), [`b/${API}`]: strapi({}) }, { [`a/${API}`]: strapi({}) }))).toEqual(['CM900 unknown']);
+    expect(brief(diff({ [API]: strapi({}) }, { [API]: strapi({}), 'src/api/b/content-types/b/schema.json': strapi({}) }))).toEqual(['CM900 unknown']);
+  });
+
+  it('content types and components', () => {
+    expect(brief(diff({ [API]: strapi({}) }, {}))).toEqual(['CM001 breaking']);
+    expect(brief(diff({}, { [API]: strapi({ t: { ...title, required: true } }) }))).toEqual(['CM002 safe']);
+    const part = { collectionName: 'c', info: { displayName: 'Seo' }, attributes: { t: title } };
+    expect(brief(diff({ 'src/components/shared/seo.json': part }, {}))).toEqual(['CM001 breaking']);
+  });
+
+  it('a file that stops being readable is reported, not taken as removed', () => {
+    expect(brief(diff({ [API]: strapi({}) }, { [API]: '{' }))).toEqual(['CM902 unknown']);
+    expect(brief(diff({ [API]: strapi({}) }, { [API]: { hello: 1 } }))).toEqual(['CM902 unknown']);
+    expect(brief(diff({ [API]: '{' }, { [API]: strapi({}) }))).toEqual(['CM902 unknown']);
+    expect(brief(diff({ [API]: '{' }, { [API]: '{' }))).toEqual([]);
+  });
+
+  it('numbers that cannot be held exactly', () => {
+    const a = `{"attributes":{"t":{"type":"biginteger","max":9007199254740992}}}`;
+    expect(brief(diffContent({ [API]: a }, { [API]: a.replace('92}', '93}') }, { numbers: (t) => t.match(/\d{16,}/g) ?? [] }))).toEqual(['CM900 unknown']);
+  });
+});
+
+// ---- Advanced Custom Fields
+
+const ACF = 'acf-json/group_1.json';
+const text = { key: 'field_1', label: 'Title', name: 'title', type: 'text' };
+const group = (fields: object[], over: object = {}): object => ({ key: 'group_1', title: 'Page', fields, location: [], ...over });
+const acf = (a: object[], b: object[]): Change[] => diff({ [ACF]: group(a) }, { [ACF]: group(b) });
+const field = (a: object, b: object): string[] => brief(acf([{ ...text, ...a }], [{ ...text, ...b }]));
+
+describe('Advanced Custom Fields', () => {
+  it('removed, renamed, added', () => {
+    expect(brief(acf([text], []))).toEqual(['CM003 breaking /fields/title']);
+    expect(brief(acf([text], [{ ...text, name: 'headline' }]))).toEqual(['CM005 breaking /fields/headline']);
+    expect(brief(acf([], [text]))).toEqual(['CM004 safe /fields/title']);
+    expect(brief(acf([], [{ ...text, required: 1 }]))).toEqual(['CM011 breaking /fields/title']);
+  });
+
+  it('a required field inside a new group is breaking, and inside a new repeater it is not', () => {
+    const box = (type: string): object => ({ key: 'field_2', name: 'box', type, sub_fields: [{ ...text, required: 1 }] });
+    expect(brief(acf([], [box('group')]))).toEqual(['CM011 breaking /fields/box']);
+    expect(brief(acf([], [box('repeater')]))).toEqual(['CM004 safe /fields/box']);
+  });
+
+  it('what ACF writes in two ways is no change', () => {
+    const a = { required: 0, multiple: 0, maxlength: '', min: 0, instructions: '', allow_null: 0, wrapper: { width: '', class: '' } };
+    expect(field(a, { required: false, maxlength: 0, min: '', wrapper: { class: '', width: '' } })).toEqual([]);
+    expect(brief(diff({ [ACF]: group([text], { modified: 1, show_in_rest: 0 }) }, { [ACF]: group([text], { modified: 2 }) }))).toEqual([]);
+  });
+
+  it('settings', () => {
+    expect(field({}, { type: 'number' })).toEqual(['CM006 breaking /fields/title/type']);
+    expect(field({}, { type: 'textarea' })).toEqual(['CM007 warning /fields/title/type']);
+    expect(field({ type: 'select', choices: { a: 'A' } }, { type: 'radio', choices: { a: 'A' } })).toEqual(['CM008 warning /fields/title/type']);
+    // A range has bounds of its own.
+    expect(field({ type: 'number' }, { type: 'range' })).toEqual(['CM006 breaking /fields/title/type']);
+    expect(field({}, { required: 1 })).toEqual(['CM011 breaking /fields/title/required']);
+    expect(field({ type: 'post_object', multiple: 0 }, { type: 'post_object', multiple: 1 })).toEqual(['CM013 breaking /fields/title/multiple']);
+    expect(field({ type: 'relationship', post_type: ['a'] }, { type: 'relationship', post_type: ['b'] })).toEqual(['CM009 breaking /fields/title/post_type', 'CM010 warning /fields/title/post_type']);
+    expect(field({ type: 'image', return_format: 'array' }, { type: 'image', return_format: 'url' })).toEqual(['CM018 breaking /fields/title/return_format']);
+    // Without the key, what ACF does is not known.
+    expect(field({ type: 'image' }, { type: 'image', return_format: 'url' })).toEqual(['CM900 unknown /fields/title/return_format']);
+    expect(field({}, { maxlength: '9' })).toEqual(['CM015 breaking /fields/title/maxlength']);
+    expect(field({}, { label: 'Headline', instructions: 'x' })).toEqual(['CM019 safe /fields/title/instructions']);
+    expect(field({}, { default_value: 'x' })).toEqual(['CM020 warning /fields/title/default_value']);
+  });
+
+  it('labels of choices matter when readers get them', () => {
+    const select = (label: string, format: string): object => ({ type: 'select', choices: { a: label }, return_format: format });
+    expect(field(select('A', 'value'), select('B', 'value'))).toEqual(['CM019 safe /fields/title/choices']);
+    expect(field(select('A', 'label'), select('B', 'label'))).toEqual(['CM021 warning /fields/title/choices']);
+    expect(field(select('A', 'array'), select('B', 'array'))).toEqual(['CM021 warning /fields/title/choices']);
+  });
+
+  it('a key, code, and places are not judged', () => {
+    expect(field({}, { key: 'field_9' })).toEqual(['CM900 unknown /fields/title/key']);
+    for (const k of ['conditional_logic', 'allow_in_bindings', 'esc_html', 'library', 'something']) expect(field({}, { [k]: 1 })).toEqual([`CM900 unknown /fields/title/${k}`]);
+    expect(brief(diff({ [ACF]: group([]) }, { [ACF]: group([], { location: [[1]] }) }))).toEqual(['CM900 unknown /location']);
+  });
+
+  it('flexible content', () => {
+    const flex = (...layouts: string[]): object => ({ key: 'field_3', name: 'body', type: 'flexible_content', layouts: layouts.map((n) => ({ key: `layout_${n}`, name: n, sub_fields: [] })) });
+    expect(brief(acf([flex('a')], [flex('a', 'b')]))).toEqual(['CM010 warning /fields/body/layouts/b']);
+    expect(brief(acf([flex('a', 'b')], [flex('a')]))).toEqual(['CM003 breaking /fields/body/layouts/b']);
+  });
+
+  it('nothing is safe when the name is saved already, or copied elsewhere', () => {
+    const hero = { key: 'field_h', name: 'hero', type: 'group', sub_fields: [{ key: 'field_t', name: 'title', type: 'text' }] };
+    expect(brief(acf([hero], [hero, { key: 'field_n', name: 'hero_title', type: 'text' }]))).toEqual(['CM900 unknown /fields/hero_title']);
+    const other = { 'acf-json/group_2.json': { key: 'group_2', title: 'Other', fields: [text] } };
+    expect(brief(diff({ ...other, [ACF]: group([]) }, { ...other, [ACF]: group([{ ...text, key: 'field_n' }]) }))).toEqual(['CM900 unknown /fields/title']);
+    expect(brief(diff(other, { ...other, [ACF]: group([{ ...text, key: 'field_n' }]) }))).toEqual(['CM900 unknown']);
+    const clone = { 'acf-json/group_3.json': { key: 'group_3', title: 'Copy', fields: [{ key: 'field_c', name: 'c', type: 'clone', clone: ['group_1'] }] } };
+    expect(brief(diff({ ...clone, [ACF]: group([]) }, { ...clone, [ACF]: group([text]) }))).toEqual(['CM900 unknown /fields/title']);
+  });
+
+  it('fields that share a name', () => {
+    const two = (n: number): object[] => [text, { ...text, key: 'field_2', maxlength: n }];
+    expect(brief(acf(two(1), two(2)))).toEqual(['CM900 unknown']);
+  });
+
+  it('groups', () => {
+    expect(brief(diff({ [ACF]: group([text]) }, {}))).toEqual(['CM001 breaking']);
+    expect(brief(diff({}, { [ACF]: group([text]) }))).toEqual(['CM002 safe']);
+    expect(brief(diff({}, { [ACF]: group([{ ...text, required: 1 }]) }))).toEqual(['CM011 breaking /fields/title']);
+    expect(brief(diff({ [ACF]: group([], { show_in_rest: 1 }) }, { [ACF]: group([]) }))).toEqual(['CM003 breaking /show_in_rest']);
+    // Post types that ACF saves in the same folder are not field groups.
+    expect(diff({ 'acf-json/post_type_1.json': { key: 'post_type_1' } }, { 'acf-json/post_type_1.json': { key: 'post_type_1', title: 'x' } })).toEqual([]);
+  });
+});
+
+// ---- Drupal
+
+const D = 'config/sync';
+const storage = (over: object = {}): string => JSON.stringify({ uuid: 'u1', id: 'node.field_a', field_name: 'field_a', entity_type: 'node', type: 'string', settings: { max_length: 255 }, cardinality: 1, ...over });
+const inst = (over: object = {}): string => JSON.stringify({ uuid: 'u2', field_name: 'field_a', entity_type: 'node', bundle: 'page', label: 'A', required: false, settings: {}, field_type: 'string', ...over });
+const S = `${D}/field.storage.node.field_a.yml`;
+const F = `${D}/field.field.node.page.field_a.yml`;
+const N = `${D}/node.type.page.yml`;
+const dr = (path: string, a: string, b: string): string[] => brief(diffContent({ [path]: a }, { [path]: b }));
+
+describe('Drupal', () => {
+  it('storage', () => {
+    expect(dr(S, storage(), storage({ type: 'integer' }))).toEqual(['CM006 breaking /type']);
+    expect(dr(S, storage(), storage({ cardinality: -1 }))).toEqual(['CM013 breaking /cardinality']);
+    expect(dr(S, storage({ cardinality: 3 }), storage({ cardinality: 2 }))).toEqual(['CM015 breaking /cardinality']);
+    expect(dr(S, storage(), storage({ settings: { max_length: 100 } }))).toEqual(['CM015 breaking /settings/max_length']);
+    const list = (v: unknown): string => storage({ type: 'list_string', settings: { allowed_values: v } });
+    expect(dr(S, list([{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]), list([{ value: 'a', label: 'A' }]))).toEqual(['CM009 breaking /settings/allowed_values']);
+    expect(dr(S, list([{ value: 'a', label: 'A' }]), list([{ value: 'a', label: 'X' }]))).toEqual(['CM019 safe /settings/allowed_values']);
+    expect(dr(S, storage(), storage({ uuid: 'u9' }))).toEqual(['CM900 unknown /uuid']);
+    expect(dr(S, storage(), storage({ translatable: false }))).toEqual(['CM900 unknown /translatable']);
+    expect(dr(S, storage(), storage({ dependencies: { module: ['x'] } }))).toEqual([]);
+  });
+
+  it('field', () => {
+    expect(dr(F, inst(), inst({ required: true }))).toEqual(['CM011 breaking /required']);
+    expect(dr(F, inst(), inst({ label: 'B' }))).toEqual(['CM019 safe /label']);
+    expect(dr(F, inst(), inst({ default_value: [1] }))).toEqual(['CM020 warning /default_value']);
+    expect(dr(F, inst(), inst({ field_type: 'integer' }))).toEqual(['CM006 breaking /field_type']);
+    expect(dr(F, inst(), inst({ settings: { prefix: '$' } }))).toEqual(['CM900 unknown /settings/prefix']);
+    const ref = (b: unknown, negate?: boolean): string => inst({ settings: { handler: 'default', handler_settings: { target_bundles: b, ...(negate ? { negate } : {}) } } });
+    expect(dr(F, ref({ a: 'a' }), ref({ b: 'b' }))).toEqual(['CM009 breaking /settings/handler_settings/target_bundles', 'CM010 warning /settings/handler_settings/target_bundles']);
+    expect(dr(F, ref({ a: 'a' }), ref(null))).toEqual(['CM010 warning /settings/handler_settings/target_bundles']);
+    // With negate the list says what is not allowed.
+    expect(dr(F, ref({ a: 'a' }, true), ref({ a: 'a', b: 'b' }, true))).toEqual(['CM900 unknown /settings/handler_settings/target_bundles']);
+  });
+
+  it('added and removed', () => {
+    const page = JSON.stringify({ type: 'page', name: 'Page' });
+    expect(brief(diffContent({}, { [N]: page, [S]: storage(), [F]: inst({ required: true }) }))).toEqual(['CM002 safe', 'CM004 safe']);
+    expect(brief(diffContent({ [N]: page }, { [N]: page, [F]: inst({ required: true }) }))).toEqual(['CM011 breaking']);
+    expect(brief(diffContent({ [N]: page, [S]: storage(), [F]: inst() }, { [N]: page }))).toEqual(['CM003 breaking']);
+    expect(brief(diffContent({ [N]: page, [F]: inst() }, {}))).toEqual(['CM001 breaking']);
+    // A copy in another folder stays, or was there before.
+    const both = { [N]: page, 'modules/custom/x/config/install/node.type.page.yml': page };
+    expect(brief(diffContent(both, { [N]: page }))).toEqual(['CM900 unknown']);
+    expect(brief(diffContent({ [N]: page }, both))).toEqual(['CM900 unknown']);
+  });
+
+  it('what is not a content model is left alone', () => {
+    for (const p of [`${D}/language/fr/field.field.node.page.field_a.yml`, 'web/modules/contrib/x/config/install/node.type.page.yml', `${D}/node.type.page.yml`]) expect(diff({ [p]: 'label: a\n' }, { [p]: 'label: b\n' })).toEqual([]);
+    expect(diff({ 'src/components/Button/meta.json': '{' }, { 'src/components/Button/meta.json': '{ ' })).toEqual([]);
+    expect(diff({ 'src/components/a/b.json': { attributes: { x: 1 } } }, {})).toEqual([]);
+    expect(diff({ 'x/acf-json/a.json': { type: 'object' } }, {})).toEqual([]);
+    expect(diff({ [API]: { $schema: 'https://json-schema.org/draft-07/schema', attributes: {} } }, {})).toEqual([]);
+  });
+});
+
+// ---- In a repository
+
+describe('check', () => {
+  const check = async (repo: Repo): Promise<Json> => JSON.parse((await cli(repo.dir, 'check', '--base', 'HEAD~1', '--format', 'json')).out) as Json;
+
+  it('compares the three systems, and counts their files', async () => {
+    const repo = new Repo().write(API, strapi({ t: title })).write(ACF, group([text])).write(S, storage());
+    repo.commit();
+    repo.write(API, strapi({})).write(ACF, group([])).write(S, storage({ cardinality: -1 })).commit();
+    const r = await check(repo);
+    expect(r.changes.map((c) => c.rule).sort()).toEqual(['CM003', 'CM003', 'CM013']);
+    expect([r.found, r.checked, r.result]).toEqual([3, 3, 'breaking']);
+  });
+
+  it('a rewritten file gives no finding', async () => {
+    const repo = new Repo().write(API, strapi({ t: title }));
+    repo.commit();
+    repo.write(API, JSON.stringify(strapi({ t: title }))).commit();
+    const r = await check(repo);
+    expect([r.changes, r.result, r.checked]).toEqual([[], 'safe', 1]);
+  });
+
+  it('a file that became a link or broken is unknown, and an addition beside it is not safe', async () => {
+    const repo = new Repo().write(API, strapi({})).write(ACF, group([]));
+    repo.commit();
+    repo.write(API, '{').commit();
+    const r = await check(repo);
+    expect(r.changes.map((c) => c.rule)).toEqual(['CM902']);
+    expect([r.found, r.checked]).toEqual([2, 1]);
+  });
+
+  it('a content model that becomes a JSON Schema is reported as gone', async () => {
+    const repo = new Repo().write(API, strapi({ t: title }));
+    repo.commit();
+    repo.write(API, { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object' }).commit();
+    expect((await check(repo)).changes.map((c) => c.rule)).toContain('CM902');
+  });
+
+  it('a repository with none of the three is answered as before', async () => {
+    const repo = new Repo().write('src/components/Button/strings.json', { attributes: 'x' }).write('config/sync/system.site.yml', 'name: a\n');
+    repo.commit();
+    repo.write('src/components/Button/strings.json', '{').write('config/sync/system.site.yml', 'name: b\n').commit();
+    const r = await check(repo);
+    expect([r.result, r.found, r.changes]).toEqual(['no-files', 0, []]);
+  });
+});
