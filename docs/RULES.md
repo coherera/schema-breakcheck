@@ -263,6 +263,8 @@ A type, field group or vocabulary is known by its id, not by its path. When two 
 
 A label is safe in the sense of the JSON Schema `title`: the tool does not judge what the words mean.
 
+**Drupal YAML** is read as YAML 1.2. When a file has something that other YAML readers take in another way, as listed under [Schema files written in YAML](#schema-files-written-in-yaml), such as a date without quotes, a change to it is also CM900 and nothing in that file is `safe`.
+
 **Not compared.** `modified` in ACF, `dependencies` and `_core` in Drupal, ACF `tab`, `accordion` and `message` fields, and the order of keys and of fields. In ACF an empty value is the same as a missing key, `0` is `false` for `required`, `allow_null`, `multiple` and `show_in_rest`, and `0` is "no limit" except on number and range fields.
 
 ### When something added is new

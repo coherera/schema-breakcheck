@@ -227,6 +227,17 @@ describe('Drupal', () => {
     expect(dr(F, ref({ a: 'a' }, true), ref({ a: 'a', b: 'b' }, true))).toEqual(['CM900 unknown /settings/handler_settings/target_bundles']);
   });
 
+  it('YAML that readers take in different ways is unknown', () => {
+    // Symfony reads a date without quotes as a number, and quoted as a text.
+    const quoted = storage({ settings: { since: '2026-01-01' } });
+    expect(dr(S, quoted.replace('"2026-01-01"', '2026-01-01'), quoted)).toEqual(['CM900 unknown']);
+    // Nothing is safe in such a file.
+    const b = (label: string): string => `uuid: u\nfield_name: field_a\nbundle: page\nentity_type: node\nlabel: ${label}\nextra: 2026-01-01\n`;
+    expect(dr(F, b('A'), b('B'))).toEqual(['CM900 unknown']);
+    expect(dr(F, b('A'), b('A'))).toEqual([]);
+    expect(brief(diffContent({}, { [F]: b('A') }))).toEqual(['CM900 unknown']);
+  });
+
   it('added and removed', () => {
     const page = JSON.stringify({ type: 'page', name: 'Page' });
     expect(brief(diffContent({}, { [N]: page, [S]: storage(), [F]: inst({ required: true }) }))).toEqual(['CM002 safe', 'CM004 safe']);

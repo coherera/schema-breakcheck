@@ -7902,10 +7902,6 @@ function asJson(value) {
 }
 
 // src/content.ts
-import { posix as posix3 } from "node:path";
-
-// src/dbt.ts
-var import_yaml2 = __toESM(require_dist(), 1);
 import { posix as posix2 } from "node:path";
 
 // src/types.ts
@@ -7998,7 +7994,620 @@ function summarize(changes) {
   return { class: CLASS_ORDER.find((c) => (counts[c] ?? 0) > 0) ?? "safe", counts };
 }
 
+// src/content.ts
+var STRAPI_TYPE = /^(.*?)(?:^|\/)src\/(api|extensions)\/([^/]+)\/content-types\/([^/]+)\/schema\.json$/;
+var STRAPI_PART = /^(.*?)(?:^|\/)src\/components\/([^/]+)\/([^/]+)\.json$/;
+var ACF_FILE = /(?:^|\/)acf-json\/[^/]+\.json$/;
+var DRUPAL_FILE = /(?:^|\/)(?:field\.storage\.[^./]+\.[^./]+|field\.field\.[^./]+\.[^./]+\.[^./]+|node\.type\.[^./]+|taxonomy\.vocabulary\.[^./]+)\.ya?ml$/;
+var NOT_OURS = /(?:^|\/)(?:vendor|contrib)\//;
+var TRANSLATION = /(?:^|\/)language\/[^/]+\/[^/]+$/;
+function contentPlace(path) {
+  if (STRAPI_TYPE.test(path) || STRAPI_PART.test(path)) return "strapi";
+  if (NOT_OURS.test(path)) return void 0;
+  if (ACF_FILE.test(path)) return "acf";
+  return DRUPAL_FILE.test(path) && !TRANSLATION.test(path) ? "drupal" : void 0;
+}
+var isGroup = (v) => Array.isArray(v) ? v.length > 0 && v.every(isGroup) : isObj(v) && typeof v.key === "string" && v.key.startsWith("group_") && Array.isArray(v.fields);
+var ACF_OTHER = /^(?:post_type|taxonomy|ui_options_page)_/;
+function looksLikeDrupal(id, v) {
+  if (id.startsWith("field.storage.")) return typeof v.type === "string" && (v.field_name !== void 0 || v.entity_type !== void 0);
+  if (id.startsWith("field.field.")) return v.field_name !== void 0 && v.bundle !== void 0;
+  return id.startsWith("node.type.") ? typeof v.type === "string" : typeof v.vid === "string";
+}
+function readFile(path, text) {
+  const system = contentPlace(path);
+  if (!system) return void 0;
+  const sure = !STRAPI_PART.test(path);
+  let v;
+  let odd = [];
+  if (system === "drupal") {
+    const y = parseSchemaYaml(text);
+    if (!y.ok) return { broken: y.reason, sure };
+    v = y.value;
+    odd = [...y.odd, ...[...y.short].filter(([, plain2]) => !plain2).map(([key]) => `quoted ${key}`)];
+  } else {
+    try {
+      v = JSON.parse(text.replace(/^\ufeff/, ""));
+    } catch {
+      return { broken: text.trim() === "" ? "the file is empty" : "it is not valid JSON", sure };
+    }
+  }
+  if (isObj(v) && v.$schema !== void 0) return void 0;
+  try {
+    if (system === "strapi") {
+      if (isObj(v) && isObj(v.attributes) && (sure || isObj(v.info) || v.collectionName !== void 0)) return { items: [readStrapi(path, v)] };
+      return STRAPI_TYPE.test(path) ? { broken: "it has no attributes", sure } : void 0;
+    }
+    if (system === "acf") {
+      if (isObj(v) && ACF_OTHER.test(String(v.key))) return void 0;
+      return isGroup(v) ? { items: (Array.isArray(v) ? v : [v]).map((g) => readAcf(path, g)) } : void 0;
+    }
+    const id = posix2.basename(path).replace(/\.ya?ml$/i, "");
+    return isObj(v) && looksLikeDrupal(id, v) ? { items: [readDrupal(path, id, v)], odd } : void 0;
+  } catch (e) {
+    if (e instanceof Unreadable) return { broken: e.message, sure };
+    throw e;
+  }
+}
+function isContent(path, text) {
+  const r = readFile(path, text);
+  return r !== void 0 && ("items" in r || r.sure);
+}
+function unreadable(path, text) {
+  const r = readFile(path, text);
+  return r !== void 0 && "broken" in r;
+}
+var blank = () => ({ lists: {}, limits: {}, names: {}, shape: {} });
+var Unreadable = class extends Error {
+};
+var bad = (why) => {
+  throw new Unreadable(why);
+};
+function num(v) {
+  if (typeof v === "bigint") return Number(v);
+  if (typeof v === "number") return v;
+  return typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : void 0;
+}
+var values = (v) => Array.isArray(v) ? v.map((x) => typeof x === "string" ? x : canon(x)) : void 0;
+function limit(f, key, dir, raw, none = []) {
+  const n = dir === "pattern" ? typeof raw === "string" && raw !== "" ? raw : num(raw) : num(raw);
+  f.limits[key] = { dir, value: typeof n === "number" && none.includes(n) ? void 0 : n };
+}
+function flat(v, drop, open, at = "") {
+  const out = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (drop.includes(at + k)) continue;
+    if (open.includes(at + k) && isObj(x)) Object.assign(out, flat(x, drop, open, `${at}${k}.`));
+    else out[at + k] = x;
+  }
+  return out;
+}
+var pointer = (key) => ptr(...key.split("."));
+function strapiField(name, def) {
+  if (!isObj(def)) return bad(`attribute ${show(name)} is not an object`);
+  const t = typeof def.type === "string" ? def.type : bad(`attribute ${show(name)} has no type`);
+  const f = blank();
+  f.type = ["type", t];
+  f.required = ["required", def.required === true];
+  f.exposed = ["private", def.private !== true];
+  if (t === "component") f.many = ["repeatable", def.repeatable === true];
+  else if (t === "media") f.many = ["multiple", def.multiple === true];
+  else if (t === "relation") f.many = ["relation", /Many$|^manyWay$/.test(String(def.relation ?? ""))];
+  if (t === "enumeration") f.lists.enum = values(def.enum) ?? bad(`attribute ${show(name)} has no list of values`);
+  if (t === "dynamiczone") f.lists.components = values(def.components) ?? bad(`attribute ${show(name)} has no list of components`);
+  if (t === "media") f.lists.allowedTypes = values(def.allowedTypes);
+  for (const [key, dir] of [["min", "min"], ["max", "max"], ["minLength", "min"], ["maxLength", "max"], ["regex", "pattern"]]) limit(f, key, dir, def[key]);
+  f.limits.unique = { dir: "pattern", value: def.unique === true ? "on" : void 0 };
+  if (t === "relation") f.target = ["target", typeof def.target === "string" ? def.target : void 0];
+  if (t === "component") f.target = ["component", typeof def.component === "string" ? def.component : void 0];
+  return { name, path: name, at: ptr("attributes", name), noun: "field", facts: f, raw: def };
+}
+function readStrapi(path, v) {
+  const type = STRAPI_TYPE.exec(path);
+  const part = STRAPI_PART.exec(path);
+  const id = type ? `${type[2] === "api" ? "api" : "plugin"}::${type[3]}.${type[4]}` : `${part?.[2]}.${part?.[3]}`;
+  const f = blank();
+  if (type) f.many = ["kind", v.kind === "collectionType"];
+  const raw = flat(v, ["attributes"], ["info", "options"]);
+  if (type) for (const k of ["info.singularName", "info.pluralName"]) f.names[k] = typeof raw[k] === "string" ? raw[k] : void 0;
+  const fields = Object.entries(v.attributes).map(([n, a]) => strapiField(n, a));
+  return { system: "strapi", id, scope: (type ?? part)?.[1] ?? "", file: path, label: id, noun: type ? "content type" : "component", rank: "type", facts: f, raw, fields, under: [] };
+}
+var ACF_EMPTY = /* @__PURE__ */ new Set(["tab", "accordion", "message"]);
+var ACF_LISTS_OF = /* @__PURE__ */ new Set(["repeater", "gallery", "relationship", "checkbox", "flexible_content"]);
+var ACF_CHOICE = /* @__PURE__ */ new Set(["select", "radio", "checkbox", "button_group"]);
+var ACF_BOOL = /* @__PURE__ */ new Set(["required", "allow_null", "multiple", "show_in_rest"]);
+var ACF_LIMITS = [["min", "min"], ["max", "max"], ["maxlength", "max"], ["min_width", "min"], ["min_height", "min"], ["min_size", "min"], ["max_width", "max"], ["max_height", "max"], ["max_size", "max"]];
+var nothing = (v) => v === null || v === "" || v === false || Array.isArray(v) && v.length === 0 || isObj(v) && Object.keys(v).length === 0;
+function acfRaw(def, drop, type) {
+  const out = {};
+  const zeroIsNone = type !== "number" && type !== "range";
+  for (const [k, v] of Object.entries(def)) {
+    if (drop.includes(k)) continue;
+    let x = v;
+    if (ACF_BOOL.has(k) && (v === 0 || v === "0")) x = false;
+    else if (ACF_BOOL.has(k) && (v === 1 || v === "1")) x = true;
+    else if (ACF_LIMITS.some(([l]) => l === k) && num(v) !== void 0) x = zeroIsNone && num(v) === 0 ? "" : num(v);
+    if (x === false && !ACF_BOOL.has(k)) out[k] = x;
+    else if (!nothing(x)) out[k] = x;
+  }
+  return out;
+}
+function acfFacts(f, type) {
+  const out = blank();
+  out.type = ["type", type];
+  out.required = ["required", f.required === true];
+  out.nullable = ["allow_null", f.allow_null === true];
+  if (ACF_LISTS_OF.has(type)) out.many = ["type", true];
+  else if (["select", "post_object", "page_link", "user"].includes(type)) out.many = ["multiple", f.multiple === true];
+  else if (type === "taxonomy") out.many = ["field_type", ["checkbox", "multi_select"].includes(String(f.field_type))];
+  else out.many = ["type", false];
+  if (ACF_CHOICE.has(type)) {
+    const c = f.choices ?? [];
+    const l = isObj(c) ? Object.keys(c) : values(c);
+    if (l) out.lists.choices = l;
+  }
+  for (const k of ["post_type", "taxonomy", "role", "post_status", "mime_types"]) {
+    const v = f[k];
+    if (type === "taxonomy" && k === "taxonomy") continue;
+    const l = typeof v === "string" ? v.split(/[\s,]+/).filter(Boolean) : values(v);
+    if (v === void 0 || l) out.lists[k] = k === "mime_types" ? l?.map((x) => x.replace(/^\./, "").toLowerCase()) : l;
+  }
+  if (type === "taxonomy") out.target = ["taxonomy", typeof f.taxonomy === "string" ? f.taxonomy : void 0];
+  for (const [k, dir] of ACF_LIMITS) limit(out, k, dir, f[k]);
+  limit(out, "step", "pattern", f.step);
+  for (const k of ["return_format", "new_lines"]) out.shape[k] = typeof f[k] === "string" ? f[k] : void 0;
+  return out;
+}
+function acfFields(fields, parent, at) {
+  if (!Array.isArray(fields)) return bad("a list of fields is not a list");
+  const out = [];
+  for (const def of fields) {
+    if (!isObj(def)) return bad("a field is not an object");
+    const type = typeof def.type === "string" ? def.type : bad("a field has no type");
+    if (ACF_EMPTY.has(type)) continue;
+    const key = typeof def.key === "string" ? def.key : void 0;
+    const name = typeof def.name === "string" && def.name !== "" ? def.name : key ?? bad("a field has no name and no key");
+    const path = parent === "" ? name : `${parent}.${name}`;
+    const here = `${at}${ptr(name)}`;
+    const raw = acfRaw(def, ["name", "sub_fields", "layouts"], type);
+    const field = { name, key, path, at: here, noun: "field", facts: acfFacts(raw, type), raw };
+    if (type === "flexible_content") {
+      const layouts = Array.isArray(def.layouts) ? def.layouts : isObj(def.layouts) ? Object.values(def.layouts) : [];
+      field.kids = layouts.map((l) => {
+        if (!isObj(l) || typeof l.name !== "string") return bad("a layout has no name");
+        const lr = acfRaw(l, ["name", "sub_fields"], "layout");
+        const f = blank();
+        for (const k of ["min", "max"]) limit(f, k, k, lr[k]);
+        const there = `${here}${ptr("layouts", l.name)}`;
+        return { name: l.name, key: typeof l.key === "string" ? l.key : void 0, path: `${path}.${l.name}`, at: there, noun: "layout", facts: f, raw: lr, kids: acfFields(l.sub_fields ?? [], `${path}.${l.name}`, `${there}${ptr("sub_fields")}`) };
+      });
+    } else if (def.sub_fields !== void 0) field.kids = acfFields(def.sub_fields, path, `${here}${ptr("sub_fields")}`);
+    out.push(field);
+  }
+  return out;
+}
+function readAcf(path, g) {
+  const raw = acfRaw(g, ["key", "fields", "modified"], "group");
+  const f = blank();
+  f.exposed = ["show_in_rest", raw.show_in_rest === true];
+  const title = typeof g.title === "string" ? g.title : g.key;
+  return { system: "acf", id: g.key, scope: posix2.dirname(path), file: path, label: title, noun: "field group", rank: "type", facts: f, raw, fields: acfFields(g.fields, "", ptr("fields")), under: [] };
+}
+var DRUPAL_DERIVED = ["_core", "dependencies"];
+var BUNDLE_CONFIG = { node: "node.type.", taxonomy_term: "taxonomy.vocabulary." };
+function drupalAllowed(v) {
+  if (Array.isArray(v)) return v.map((x) => String(isObj(x) ? x.value ?? canon(x) : x));
+  return isObj(v) ? Object.keys(v) : void 0;
+}
+function readDrupal(path, id, v) {
+  const parts2 = id.split(".");
+  const raw = flat(v, DRUPAL_DERIVED, ["settings", "settings.handler_settings"]);
+  const f = blank();
+  const base = { system: "drupal", id, scope: posix2.dirname(path), file: path, label: id, fields: [], facts: f, raw };
+  if (id.startsWith("field.storage.")) {
+    const type = String(v.type);
+    f.type = ["type", type];
+    const card = num(v.cardinality);
+    if (card !== void 0) {
+      f.many = ["cardinality", card !== 1];
+      f.limits.cardinality = { dir: "max", value: card === 1 ? void 0 : card < 0 ? Infinity : card };
+    }
+    if (type.startsWith("list_") && !raw["settings.allowed_values_function"]) {
+      const l = drupalAllowed(raw["settings.allowed_values"]);
+      if (l) f.lists["settings.allowed_values"] = l;
+    }
+    limit(f, "settings.max_length", "max", raw["settings.max_length"]);
+    f.target = ["settings.target_type", typeof raw["settings.target_type"] === "string" ? raw["settings.target_type"] : void 0];
+    return { ...base, noun: "field storage", rank: "field", under: [] };
+  }
+  if (id.startsWith("field.field.")) {
+    if (typeof v.field_type === "string") f.type = ["field_type", v.field_type];
+    f.required = ["required", v.required === true];
+    const bundles = raw["settings.handler_settings.target_bundles"];
+    if (!raw["settings.handler_settings.negate"] && (bundles === void 0 || bundles === null || isObj(bundles))) f.lists["settings.handler_settings.target_bundles"] = isObj(bundles) ? Object.keys(bundles) : void 0;
+    const ext = raw["settings.file_extensions"];
+    if (typeof ext === "string") f.lists["settings.file_extensions"] = ext.split(/[\s,]+/).filter(Boolean);
+    for (const k of ["min", "max"]) limit(f, `settings.${k}`, k, raw[`settings.${k}`]);
+    const entity = String(v.entity_type ?? parts2[2]);
+    const under = [`field.storage.${entity}.${String(v.field_name)}`, `${String(own(BUNDLE_CONFIG, entity) ?? "")}${String(v.bundle)}`];
+    return { ...base, noun: "field", rank: "field", under };
+  }
+  return { ...base, noun: id.startsWith("node.") ? "content type" : "vocabulary", rank: "type", under: [] };
+}
+var cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+var fmt = (v) => v === void 0 ? "not set" : v === Infinity ? "unlimited" : String(v);
+var KNOWN = {
+  strapi: /* @__PURE__ */ new Set(["string", "text", "richtext", "blocks", "email", "password", "date", "time", "datetime", "timestamp", "integer", "biginteger", "float", "decimal", "json", "boolean", "enumeration", "media", "relation", "component", "dynamiczone", "uid"]),
+  acf: /* @__PURE__ */ new Set([
+    "text",
+    "textarea",
+    "number",
+    "range",
+    "email",
+    "url",
+    "password",
+    "image",
+    "file",
+    "wysiwyg",
+    "oembed",
+    "gallery",
+    "select",
+    "checkbox",
+    "radio",
+    "button_group",
+    "true_false",
+    "link",
+    "post_object",
+    "page_link",
+    "relationship",
+    "taxonomy",
+    "user",
+    "google_map",
+    "date_picker",
+    "date_time_picker",
+    "time_picker",
+    "color_picker",
+    "group",
+    "repeater",
+    "flexible_content",
+    "clone"
+  ]),
+  drupal: void 0
+};
+var WIDER = {
+  strapi: /* @__PURE__ */ new Map([["email", ["string", "text"]], ["uid", ["string", "text"]], ["enumeration", ["string", "text"]], ["string", ["text"]], ["integer", ["float"]]]),
+  acf: /* @__PURE__ */ new Map([["email", ["text", "textarea"]], ["url", ["text", "textarea"]], ["text", ["textarea"]]]),
+  drupal: /* @__PURE__ */ new Map()
+};
+var SAME = ["select", "radio", "button_group"];
+function typeChange(sys, w, n) {
+  const [a, b] = [w.type[1], n.type[1]];
+  const known = KNOWN[sys];
+  if (known && !(known.has(a) && known.has(b))) return ["CM901", "The tool does not know one of these types, so it cannot judge the change."];
+  if (WIDER[sys].get(a)?.includes(b)) return ["CM007", "The new type takes everything the old one took, so readers may meet more."];
+  if (sys === "acf" && SAME.includes(a) && SAME.includes(b) && w.many?.[1] === false && n.many?.[1] === false) return ["CM008", "Both store the same value, but an editor behaves differently and some APIs give it out as another type."];
+  return ["CM006", "Content saved with the old type does not fit the new one, and readers get another kind of value."];
+}
+var COSMETIC = {
+  strapi: ["description", "configurable", "info.displayName", "info.description", "info.icon"],
+  acf: [
+    "label",
+    "title",
+    "instructions",
+    "description",
+    "placeholder",
+    "prepend",
+    "append",
+    "wrapper",
+    "aria-label",
+    "collapsed",
+    "ui",
+    "ui_on_text",
+    "ui_off_text",
+    "layout",
+    "display",
+    "button_label",
+    "display_format",
+    "first_day",
+    "toolbar",
+    "media_upload",
+    "tabs",
+    "delay",
+    "rows",
+    "preview_size",
+    "message",
+    "pagination",
+    "rows_per_page",
+    "ajax",
+    "elements",
+    "multi_expand",
+    "open",
+    "placement",
+    "toggle",
+    "custom_choice_button_text",
+    "menu_order",
+    "position",
+    "style",
+    "label_placement",
+    "instruction_placement",
+    "hide_on_screen",
+    "display_title"
+  ],
+  drupal: ["label", "description", "name", "help", "weight"]
+};
+var DEFAULTS = { strapi: ["default"], acf: ["default_value"], drupal: ["default_value"] };
+var HINTS = {
+  "options.draftAndPublish": "it decides which entries readers can see",
+  "pluginOptions": "it can decide whether each language has its own value",
+  collectionName: "it names the database table",
+  key: "code and saved content find the field by it",
+  uuid: "Drupal takes another uuid for another thing",
+  conditional_logic: "it decides when the field is shown and checked",
+  "settings.allowed_values_function": "the values come from code",
+  translatable: "it decides whether each language has its own value",
+  location: "it decides where the field group is used",
+  active: "a group that is not active is not loaded",
+  clone: "it decides which fields are copied in",
+  writable: "it decides whether the API accepts a value",
+  status: "it can turn the configuration off"
+};
+var changedKeys = (a, b) => [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => canon(own(a, k)) !== canon(own(b, k))).sort();
+var named = (keys) => {
+  const shown2 = keys.slice(0, 8).map((k) => {
+    const hint = own(HINTS, k);
+    return `${clip(k, 80)}${typeof hint === "string" ? ` (${hint})` : ""}`;
+  });
+  return `${shown2.join(", ")}${keys.length > 8 ? ` and ${keys.length - 8} more` : ""}`;
+};
+var both = (a, b) => Object.keys(a).filter((k) => Object.hasOwn(b, k)).sort();
+var relabeled = (a, b) => isObj(a) && isObj(b) ? Object.keys(a).filter((k) => Object.hasOwn(b, k) && canon(a[k]) !== canon(b[k])) : [];
+function diffThing(sys, w, n, what, base, add) {
+  const [a, b] = [w.facts, n.facts];
+  const Is = cap(what);
+  const claimed = /* @__PURE__ */ new Set();
+  const say2 = (rule, key, message) => {
+    claimed.add(key);
+    add(rule, base + pointer(key), message);
+  };
+  let lists = true;
+  if (a.type && b.type && a.type[1] !== b.type[1]) {
+    const [rule, why] = typeChange(sys, a, b);
+    say2(rule, b.type[0], `${Is} changed type from ${show(a.type[1])} to ${show(b.type[1])}. ${why}`);
+    if (rule === "CM006" || rule === "CM901") return false;
+    lists = rule !== "CM007";
+    if (!lists) for (const k of Object.keys(a.lists)) claimed.add(k);
+  }
+  if (a.exposed && b.exposed && a.exposed[1] !== b.exposed[1]) {
+    if (!b.exposed[1]) say2("CM003", b.exposed[0], `${Is} is no longer given out by the API.`);
+    else say2("CM022", b.exposed[0], `${Is} is now given out by the API. Check that this is meant to be read.`);
+  }
+  if (a.many && b.many && a.many[1] !== b.many[1]) say2("CM013", b.many[0], `${Is} went from ${a.many[1] ? "many values to one" : "one value to many"}. Readers and editors use the old shape.`);
+  if (a.required && b.required && a.required[1] !== b.required[1]) {
+    if (b.required[1]) say2("CM011", b.required[0], `${Is} is now required, so content saved before without a value fails on the next save.`);
+    else say2("CM012", b.required[0], `${Is} is no longer required, so readers may meet a missing value.`);
+  }
+  if (a.nullable && b.nullable && a.nullable[1] !== b.nullable[1]) {
+    if (!b.nullable[1]) say2("CM011", b.nullable[0], `${Is} no longer accepts an empty value, so content saved with one fails on the next save.`);
+    else say2("CM012", b.nullable[0], `${Is} now accepts an empty value, so readers may meet a missing value.`);
+  }
+  for (const key of lists ? both(a.lists, b.lists) : []) {
+    const [x, y] = [a.lists[key], b.lists[key]];
+    const list2 = `${key.split(".").at(-1)} of ${what}`;
+    if (x === void 0 && y !== void 0) say2("CM009", key, `${list2} now allows only ${showList(y)}. It allowed any value before.`);
+    else if (x !== void 0 && y === void 0) say2("CM010", key, `${list2} was taken away, so any value is allowed now.`);
+    else if (x !== void 0 && y !== void 0) {
+      const [gone, fresh] = [x.filter((v) => !y.includes(v)), y.filter((v) => !x.includes(v))];
+      if (gone.length > 0) say2("CM009", key, `${list2} no longer allows ${showList(gone)}.`);
+      if (fresh.length > 0) say2("CM010", key, `${list2} now also allows ${showList(fresh)}. A reader with a fixed list may not handle it.`);
+    }
+  }
+  const labels = sys === "acf" ? relabeled(own(w.raw, "choices"), own(n.raw, "choices")) : [];
+  if (labels.length > 0 && [w, n].some((t) => ["label", "array"].includes(String(own(t.raw, "return_format"))))) {
+    say2("CM021", "choices", `${Is} gives readers the label of a choice, and the label changed for ${showList(labels)}.`);
+  }
+  if (a.target && b.target && a.target[1] !== b.target[1]) {
+    say2("CM014", b.target[0], `The target of ${what} went from ${a.target[1] === void 0 ? "none" : show(a.target[1])} to ${b.target[1] === void 0 ? "none" : show(b.target[1])}.`);
+  }
+  for (const key of both(a.limits, b.limits)) {
+    const [l, r] = [a.limits[key], b.limits[key]];
+    const [x, y] = [l.value, r.value];
+    if (x === y) continue;
+    if (key === "cardinality" && a.many?.[1] !== b.many?.[1]) continue;
+    const tighter = y !== void 0 && (x === void 0 || r.dir === "pattern" || (r.dir === "min" ? y > x : y < x));
+    const text = `${key.split(".").at(-1)} of ${what} went from ${fmt(x)} to ${fmt(y)}`;
+    say2(tighter ? "CM015" : "CM016", key, `${text}. ${tighter ? "Content that was valid may now be rejected." : "Readers may meet values they did not meet before."}`);
+  }
+  for (const key of both(a.names, b.names)) {
+    if (a.names[key] !== b.names[key]) say2("CM017", key, `${key.split(".").at(-1)} of ${what} went from ${show(a.names[key] ?? "not set")} to ${show(b.names[key] ?? "not set")}. Readers use this name in the address of the API.`);
+  }
+  for (const key of both(a.shape, b.shape)) {
+    const [x, y] = [a.shape[key], b.shape[key]];
+    if (x !== y && x !== void 0 && y !== void 0) say2("CM018", key, `${key} of ${what} went from ${show(x)} to ${show(y)}. Readers get the value in another form.`);
+  }
+  const left = changedKeys(w.raw, n.raw).filter((k) => !claimed.has(k));
+  const take = (rule, keys, message, proof) => {
+    if (keys.length > 0) add(rule, base + pointer(keys[0]), message, proof);
+  };
+  const isLabels = (k) => {
+    if (sys === "acf") return k === "choices" && labels.length > 0 && canon(Object.keys(own(w.raw, k)).sort()) === canon(Object.keys(own(n.raw, k)).sort());
+    const [x, y] = [drupalAllowed(own(w.raw, k)), drupalAllowed(own(n.raw, k))];
+    return sys === "drupal" && k === "settings.allowed_values" && x !== void 0 && canon(x) === canon(y);
+  };
+  const defaults = left.filter((k) => DEFAULTS[sys].includes(k));
+  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) || isLabels(k));
+  const unjudged = left.filter((k) => !defaults.includes(k) && !cosmetic.includes(k));
+  take("CM020", defaults, `The default of ${what} changed, so content saved without a value gets another one.`);
+  take("CM900", unjudged, `${Is} has settings that changed and that the tool cannot judge: ${named(unjudged)}.`);
+  take("CM019", cosmetic, `${Is}: ${named(cosmetic)} changed. These only describe or lay out.`, "documentation");
+  return true;
+}
+function metaNames(fields, before2 = "") {
+  return fields.flatMap((f) => {
+    const name = `${before2}${f.name}`;
+    return [[name, f], ...(f.kids ?? []).flatMap((k) => k.noun === "layout" ? metaNames(k.kids ?? [], `${name}_`) : metaNames([k], `${name}_`))];
+  });
+}
+var allFields = (fields) => fields.flatMap((f) => [f, ...allFields(f.kids ?? [])]);
+var column = (name) => name.toLowerCase().replace(/[_-]/g, "");
+var apiNames = (i) => ["info.singularName", "info.pluralName", "collectionName"].flatMap((k) => typeof i.raw[k] === "string" && i.raw[k] !== "" ? [i.raw[k]] : []);
+function before(old, now) {
+  const items = [...old.items.values()].flat();
+  const acf = items.filter((i) => i.system === "acf");
+  const clones = [...acf, ...[...now.items.values()].flat().filter((i) => i.system === "acf")].flatMap((i) => allFields(i.fields)).flatMap((f) => Array.isArray(f.raw.clone) ? f.raw.clone.map(String) : []);
+  return {
+    blind: old.broken.size > 0,
+    ids: new Set(old.items.keys()),
+    meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => n))),
+    keys: new Set(acf.flatMap((i) => allFields(i.fields).flatMap((f) => f.key === void 0 ? [] : [f.key]))),
+    cloned: new Set(clones),
+    apis: new Set(items.filter((i) => i.system === "strapi").flatMap(apiNames))
+  };
+}
+var NEW = "new name";
+var BLIND = "A file of the old revision cannot be read, so the name may have been in use";
+var EXTENDS = "It stands in src/extensions, where a file takes the place of the one that a plugin has";
+var demands = (f) => f.facts.required?.[1] ? f : f.facts.type?.[1] === "group" ? (f.kids ?? []).map(demands).find(Boolean) : void 0;
+function addedField(g, siblings, of) {
+  const { item, known, add } = of;
+  const owner = `${item.noun} ${show(item.label)}`;
+  const it = `${cap(g.noun)} ${show(g.path)}`;
+  if (g.noun === "layout") return add("CM010", g.at, `${it} was added to ${owner}. A reader that knows the old layouts may not handle it.`);
+  const needed = demands(g);
+  if (needed) return add("CM011", g.at, `${it} was added to ${owner} ${needed === g ? "as required" : `with the required field ${show(needed.path)}`}, so content saved before without a value fails on the next save.`);
+  const why = (() => {
+    if (known.blind) return BLIND;
+    if (item.system === "strapi") {
+      if (item.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
+      return siblings.some((s) => column(s.name) === column(g.name)) ? "Another field is saved under almost the same name" : void 0;
+    }
+    const inside = [g, ...allFields(g.kids ?? [])];
+    if (metaNames([g], of.meta).some(([n]) => known.meta.has(n))) return "ACF already saves a value under that name";
+    if (inside.some((f) => f.key !== void 0 && known.keys.has(f.key))) return "Its key was in use";
+    if ([item.id, ...of.around].some((k) => known.cloned.has(k))) return "A clone field copies the fields around it to another place";
+    return void 0;
+  })();
+  if (why !== void 0) add("CM900", g.at, `${it} was added to ${owner}. ${why}, so the tool cannot tell that this is harmless.`);
+  else add("CM004", g.at, `${it} was added to ${owner}.`, NEW);
+}
+function diffFields(was, now, of) {
+  const { item, add } = of;
+  const owner = `${item.noun} ${show(item.label)}`;
+  const first = (l) => new Map([...l].reverse().map((f) => [f.name, f]));
+  const [a, b] = [first(was), first(now)];
+  const gone = [...a.values()].filter((f) => !b.has(f.name));
+  const fresh = [...b.values()].filter((f) => !a.has(f.name));
+  const pairs = [...a.values()].filter((f) => b.has(f.name)).map((f) => [f, b.get(f.name)]);
+  const whole = (l) => canon(l.map((f) => [f.name, f.raw, (f.kids ?? []).length]).sort((x, y) => canon(x) < canon(y) ? -1 : 1));
+  if ((a.size < was.length || b.size < now.length) && whole(was) !== whole(now)) add("CM900", "", `${cap(owner)} has fields that share a name, and they changed. The tool cannot tell them apart.`);
+  for (const f of gone) {
+    const g = f.key === void 0 ? void 0 : fresh.find((x) => x.key === f.key);
+    if (!g) {
+      add("CM003", f.at, `${cap(f.noun)} ${show(f.path)} was removed from ${owner}.`);
+      continue;
+    }
+    fresh.splice(fresh.indexOf(g), 1);
+    add("CM005", g.at, `${cap(f.noun)} ${show(f.path)} was renamed to ${show(g.name)} (key ${show(f.key)} is the same). Content saved under the old name is not read under the new one.`);
+    pairs.push([f, g]);
+  }
+  for (const g of fresh) addedField(g, was, of);
+  for (const [f, g] of pairs) {
+    const proceed = diffThing(item.system, f, g, `${g.noun} ${show(g.path)} of ${owner}`, g.at, add);
+    if (!proceed) continue;
+    const down = { ...of, meta: g.noun === "layout" ? of.meta : `${of.meta}${g.name}_`, around: [...of.around, ...g.key === void 0 ? [] : [g.key]] };
+    if (f.kids || g.kids) diffFields(f.kids ?? [], g.kids ?? [], down);
+  }
+}
+function read(files, other) {
+  const side = { items: /* @__PURE__ */ new Map(), broken: /* @__PURE__ */ new Map(), odd: /* @__PURE__ */ new Map() };
+  for (const [path, text] of Object.entries(files)) {
+    const r = readFile(path, text);
+    const there = Object.hasOwn(other, path) ? readFile(path, other[path]) : void 0;
+    const expected = there !== void 0 && "items" in there;
+    if (r && "items" in r) {
+      for (const item of r.items) side.items.set(item.id, [...side.items.get(item.id) ?? [], item]);
+      if (r.odd && r.odd.length > 0) side.odd.set(path, canon([r.odd, r.items.map((i) => i.raw)]));
+    } else if (r && (r.sure || expected)) side.broken.set(path, r.broken);
+    else if (!r && expected) side.broken.set(path, "it no longer looks like one");
+  }
+  return side;
+}
+function pair(a, b) {
+  const out = [];
+  const [left, right] = [[...a], [...b]];
+  for (const x of a) {
+    const i = right.findIndex((y) => y.scope === x.scope);
+    if (i < 0) continue;
+    out.push([x, right[i]]);
+    left.splice(left.indexOf(x), 1);
+    right.splice(i, 1);
+  }
+  if (left.length === 1 && right.length === 1) out.push([left[0], right[0]]);
+  else out.push(...left.map((x) => [x, void 0]), ...right.map((y) => [void 0, y]));
+  return out;
+}
+function addedItem(n, known, newBundle, add) {
+  const what = `${n.noun} ${show(n.label)}`;
+  const Is = cap(what);
+  if (n.facts.required?.[1] && !newBundle) return add("CM011", "", `${Is} was added as required, so content saved before without a value fails on the next save.`);
+  const needed = n.system === "acf" ? n.fields.map(demands).find(Boolean) : void 0;
+  if (needed) return add("CM011", needed.at, `${Is} was added with the required field ${show(needed.path)}, so content saved before without a value fails on the next save.`);
+  const why = (() => {
+    if (known.blind) return BLIND;
+    if (known.ids.has(n.id)) return "Another folder had one with this id";
+    if (n.system === "strapi" && n.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
+    if (n.system === "strapi" && apiNames(n).some((x) => known.apis.has(x))) return "Its API name or table was in use";
+    if (n.system === "acf" && metaNames(n.fields).some(([x]) => known.meta.has(x))) return "ACF already saves a value under the name of one of its fields";
+    if (n.system === "acf" && allFields(n.fields).some((f) => f.key !== void 0 && known.keys.has(f.key))) return "The key of one of its fields was in use";
+    return void 0;
+  })();
+  if (why !== void 0) return add("CM900", "", `${Is} was added. ${why}, so the tool cannot tell that this is harmless.`);
+  add(n.rank === "type" ? "CM002" : "CM004", "", `${Is} was added.`, NEW);
+}
+function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed = false } = {}) {
+  const old = read(oldFiles, newFiles);
+  const now = read(newFiles, oldFiles);
+  const out = [];
+  const adder = (file) => (rule, at, message, proof) => void out.push(change(rule, file, at, message, proof));
+  for (const [p, why] of now.broken) if (own(oldFiles, p) !== newFiles[p]) adder(p)("CM902", "", `This file cannot be read as a content model: ${why}.`);
+  for (const [p, why] of old.broken) if (own(newFiles, p) !== oldFiles[p] && !now.broken.has(p)) adder(p)("CM902", "", `The old revision of this file cannot be read as a content model: ${why}.`);
+  const known = before(old, now);
+  known.blind ||= unfollowed;
+  for (const id of /* @__PURE__ */ new Set([...old.items.keys(), ...now.items.keys()])) {
+    for (const [w, n] of pair(old.items.get(id) ?? [], now.items.get(id) ?? [])) {
+      const item = n ?? w;
+      const add = adder(item.file);
+      const what = `${item.noun} ${show(item.label)}`;
+      if (!n && w) {
+        if (now.broken.has(w.file) || w.under.some((u) => old.items.has(u) && !now.items.has(u))) continue;
+        if (now.items.has(id)) add("CM900", "", `${cap(what)} was removed here, and another folder still has one with this id. The tool cannot tell which one the site uses.`);
+        else if (w.system === "strapi" && w.file.match(STRAPI_TYPE)?.[2] === "extensions") add("CM900", "", `${cap(what)} was removed from src/extensions, so the one of the plugin takes its place. The tool does not have that one.`);
+        else add(w.rank === "type" ? "CM001" : "CM003", "", `${cap(what)} was removed.`);
+      } else if (n && !w) {
+        const newBundle = n.under.some((u) => /^(?:node\.type|taxonomy\.vocabulary)\./.test(u) && !old.items.has(u) && now.items.has(u));
+        if (newBundle && n.rank === "field") continue;
+        if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);
+      } else if (n && w) {
+        if (diffThing(n.system, w, n, what, "", add)) diffFields(w.fields, n.fields, { item: n, known, add, meta: "", around: [] });
+        if (canon(numbers(oldFiles[w.file], w.file).sort()) !== canon(numbers(newFiles[n.file], n.file).sort())) add("CM900", "", `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
+      }
+    }
+  }
+  const doubtful = /* @__PURE__ */ new Set();
+  for (const [file, odd] of now.odd) if (old.odd.get(file) !== odd || out.some((c) => c.file === file)) doubtful.add(file);
+  for (const file of old.odd.keys()) if (Object.hasOwn(newFiles, file) && !now.odd.has(file)) doubtful.add(file);
+  for (const file of doubtful) adder(file)("CM900", "", "This file is YAML with something that YAML readers take in different ways, such as a date without quotes. The tool cannot judge what the change means to every reader.");
+  const said = /* @__PURE__ */ new Set();
+  return out.filter((c) => {
+    if (c.class === "safe" && doubtful.has(c.file)) return false;
+    const key = JSON.stringify(c);
+    return !said.has(key) && said.add(key);
+  });
+}
+
 // src/dbt.ts
+var import_yaml2 = __toESM(require_dist(), 1);
+import { posix as posix3 } from "node:path";
 function parseYaml(text) {
   try {
     const doc = (0, import_yaml2.parseDocument)(text, { merge: true, uniqueKeys: false, intAsBigInt: true, prettyErrors: false });
@@ -8013,7 +8622,7 @@ function isYaml(path) {
   return /\.ya?ml$/i.test(path);
 }
 function isProjectFile(path) {
-  return /^dbt_project\.ya?ml$/.test(posix2.basename(path));
+  return /^dbt_project\.ya?ml$/.test(posix3.basename(path));
 }
 function describesModels(text) {
   if (text === void 0 || !/models|\\/.test(text)) return false;
@@ -8025,19 +8634,19 @@ function modelPaths(project) {
 }
 function modelFiles(paths, projects) {
   const code2 = paths.filter((p) => /\.(sql|py)$/i.test(p));
-  const stem = (p) => posix2.basename(p).replace(/\.(sql|py)$/i, "");
+  const stem = (p) => posix3.basename(p).replace(/\.(sql|py)$/i, "");
   const byRoot = /* @__PURE__ */ new Map();
   const owned = /* @__PURE__ */ new Set();
   for (const [root, project] of projects) {
     const stated = project.value.ok ? modelPaths(project.value.value) : void 0;
     const list2 = [stated].flat();
     const dirs = list2.every((d) => typeof d === "string" && !isJinja(d)) ? list2 : ["."];
-    const prefixes = dirs.map((d) => posix2.join(root, d, "/")).map((d) => d === "./" ? "" : d);
+    const prefixes = dirs.map((d) => posix3.join(root, d, "/")).map((d) => d === "./" ? "" : d);
     const mine = code2.filter((p) => prefixes.some((d) => p.startsWith(d)));
     byRoot.set(root, new Set(mine.map(stem)));
     for (const p of code2) if (root === "" || p.startsWith(`${root}/`)) owned.add(p);
   }
-  const loose = new Set(code2.filter((p) => !owned.has(p) && posix2.dirname(p).split("/").includes("models")).map(stem));
+  const loose = new Set(code2.filter((p) => !owned.has(p) && posix3.dirname(p).split("/").includes("models")).map(stem));
   return (stems, root) => {
     const sets = root === void 0 ? [...byRoot.values(), loose] : [byRoot.get(root) ?? loose];
     return stems.some((s) => sets.some((set) => set.has(s)));
@@ -8058,9 +8667,9 @@ function fileGroups(name, def) {
     })
   );
 }
-function read(files) {
+function read2(files) {
   const paths = Object.keys(files).filter((p) => !inSkippedDir(p));
-  const dir = (p) => posix2.dirname(p) === "." ? "" : posix2.dirname(p);
+  const dir = (p) => posix3.dirname(p) === "." ? "" : posix3.dirname(p);
   const projects = new Map(paths.filter(isProjectFile).map((p) => [dir(p), { file: p, text: files[p], value: parseYaml(files[p]) }]));
   const roots = new Set(projects.keys());
   const rootOf = (p) => {
@@ -8103,8 +8712,8 @@ function diffDbt(oldFiles, newFiles) {
   for (const files of [oldFiles, newFiles]) {
     if (typeof files !== "object" || files === null || Array.isArray(files)) throw new TypeError("diffDbt takes two objects that map a file path to the text of that file.");
   }
-  const old = read(oldFiles);
-  const now = read(newFiles);
+  const old = read2(oldFiles);
+  const now = read2(newFiles);
   const out = [];
   const texts = (s, files) => new Set([...s.broken.keys()].map((p) => files[p]));
   const [oldTexts, newTexts] = [texts(old, oldFiles), texts(now, newFiles)];
@@ -8170,7 +8779,7 @@ function folderSettings(model, side) {
   const stems = new Set([...fileGroups(model.name, model.def).values()].flat());
   const out = /* @__PURE__ */ new Map();
   for (const dir of [modelPaths(project.value)].flat().filter((d) => typeof d === "string")) {
-    const top = posix2.join(model.root, dir, "/").replace(/^\.\/$/, "");
+    const top = posix3.join(model.root, dir, "/").replace(/^\.\/$/, "");
     for (const path of side.code) {
       const steps = path.slice(top.length).replace(/\.(sql|py)$/i, "").split("/");
       if (!path.startsWith(top) || !stems.has(steps.at(-1))) continue;
@@ -8209,10 +8818,10 @@ function otherFolder(was, next, old, now) {
     return k !== "materialized" || y.some((v) => !BUILT.has(String(v)));
   });
 }
-function changedKeys(a, b, at) {
+function changedKeys2(a, b, at) {
   if (canon(a) === canon(b)) return [];
   if (!isObj(a) || !isObj(b)) return [at];
-  return [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => changedKeys(own(a, k), own(b, k), `${at}.${k}`));
+  return [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => changedKeys2(own(a, k), own(b, k), `${at}.${k}`));
 }
 var NOT_FOR_MODELS = /* @__PURE__ */ new Set([
   "version",
@@ -8259,7 +8868,7 @@ function diffProjects(old, now, out) {
     }
     const [a, b] = [was.value.value, next.value.value];
     const others = [...new Set([a, b].flatMap((v) => isObj(v) ? Object.keys(v) : []))].filter((k) => !NOT_FOR_MODELS.has(k) && k !== "model-paths" && k !== "source-paths");
-    const keys = [...changedKeys(modelPaths(a), modelPaths(b), "model-paths"), ...others.flatMap((k) => changedKeys(own(a, k) ?? void 0, own(b, k) ?? void 0, k))];
+    const keys = [...changedKeys2(modelPaths(a), modelPaths(b), "model-paths"), ...others.flatMap((k) => changedKeys2(own(a, k) ?? void 0, own(b, k) ?? void 0, k))];
     if (keys.length === 0) continue;
     const named2 = keys.slice(0, 20).map((k) => clip(k, 100)).join(", ");
     out.push(change("DBT019", next.file, "", `Changed for all models it applies to: ${named2}${keys.length > 20 ? ` and ${keys.length - 20} more` : ""}. The tool does not work out which models that reaches.`));
@@ -8517,7 +9126,7 @@ function diffModel(was, now, out, says) {
 var LIMITS = ["where", "severity", "limit", "warn_if", "error_if", "fail_calc", "enabled"];
 var CHECK_NOTES = ["description", "meta", "tags"];
 var CHECK_SETTINGS = ["name", "store_failures", "store_failures_as", "alias", "schema", "database", "group", "docs", "warn_unenforced", "warn_unsupported"];
-var KNOWN = /* @__PURE__ */ new Set(["not_null", "unique", "accepted_values"]);
+var KNOWN2 = /* @__PURE__ */ new Set(["not_null", "unique", "accepted_values"]);
 function checks(def) {
   const list2 = [];
   const odd = [];
@@ -8576,7 +9185,7 @@ function checks(def) {
         const on = many ?? single;
         const cols = (on === void 0 ? column2 === void 0 ? [] : [column2] : [on].flat().map((c) => isObj(c) ? canon(c) : String(c))).sort();
         const values2 = kind === "accepted_values" ? [take(given, ["values"]).values].flat().map((v) => isObj(v) ? canon(v) : String(v)) : [];
-        const isKnown = KNOWN.has(kind) || kind === "primary_key";
+        const isKnown = KNOWN2.has(kind) || kind === "primary_key";
         const left = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => filled(v)));
         const text = (o) => Object.keys(o).length > 0 ? canon(o) : "";
         const base = {
@@ -8633,7 +9242,7 @@ function diffChecks(was, now, ca, cb, addAny, says) {
       else if (proven) addAny(rule, at, message, "stricter check");
       else if (!["DBT008", "DBT009", "DBT016"].some((r) => rules.has(r))) addAny("DBT901", at, `${message} The tool cannot prove that every check that was there still applies.`);
     };
-    const loss = kind === "accepted_values" ? "DBT009" : KNOWN.has(kind) ? "DBT008" : "DBT016";
+    const loss = kind === "accepted_values" ? "DBT009" : KNOWN2.has(kind) ? "DBT008" : "DBT016";
     const cores = (list2) => {
       const m = /* @__PURE__ */ new Map();
       for (const c of list2) m.set(c.core, (m.get(c.core) ?? /* @__PURE__ */ new Set()).add(c.limits));
@@ -8666,608 +9275,6 @@ function diffChecks(was, now, ca, cb, addAny, says) {
     }
     if (rules.size === 0) add("DBT901", `Check ${where} changed in a way the tool cannot judge.`);
   }
-}
-
-// src/content.ts
-var STRAPI_TYPE = /^(.*?)(?:^|\/)src\/(api|extensions)\/([^/]+)\/content-types\/([^/]+)\/schema\.json$/;
-var STRAPI_PART = /^(.*?)(?:^|\/)src\/components\/([^/]+)\/([^/]+)\.json$/;
-var ACF_FILE = /(?:^|\/)acf-json\/[^/]+\.json$/;
-var DRUPAL_FILE = /(?:^|\/)(?:field\.storage\.[^./]+\.[^./]+|field\.field\.[^./]+\.[^./]+\.[^./]+|node\.type\.[^./]+|taxonomy\.vocabulary\.[^./]+)\.ya?ml$/;
-var NOT_OURS = /(?:^|\/)(?:vendor|contrib)\//;
-var TRANSLATION = /(?:^|\/)language\/[^/]+\/[^/]+$/;
-function contentPlace(path) {
-  if (STRAPI_TYPE.test(path) || STRAPI_PART.test(path)) return "strapi";
-  if (NOT_OURS.test(path)) return void 0;
-  if (ACF_FILE.test(path)) return "acf";
-  return DRUPAL_FILE.test(path) && !TRANSLATION.test(path) ? "drupal" : void 0;
-}
-var isGroup = (v) => Array.isArray(v) ? v.length > 0 && v.every(isGroup) : isObj(v) && typeof v.key === "string" && v.key.startsWith("group_") && Array.isArray(v.fields);
-var ACF_OTHER = /^(?:post_type|taxonomy|ui_options_page)_/;
-function looksLikeDrupal(id, v) {
-  if (id.startsWith("field.storage.")) return typeof v.type === "string" && (v.field_name !== void 0 || v.entity_type !== void 0);
-  if (id.startsWith("field.field.")) return v.field_name !== void 0 && v.bundle !== void 0;
-  return id.startsWith("node.type.") ? typeof v.type === "string" : typeof v.vid === "string";
-}
-function readFile(path, text) {
-  const system = contentPlace(path);
-  if (!system) return void 0;
-  const sure = !STRAPI_PART.test(path);
-  let v;
-  if (system === "drupal") {
-    const y = parseYaml(text);
-    if (!y.ok) return { broken: "it is not valid YAML", sure };
-    v = y.value;
-  } else {
-    try {
-      v = JSON.parse(text.replace(/^\ufeff/, ""));
-    } catch {
-      return { broken: text.trim() === "" ? "the file is empty" : "it is not valid JSON", sure };
-    }
-  }
-  if (isObj(v) && v.$schema !== void 0) return void 0;
-  try {
-    if (system === "strapi") {
-      if (isObj(v) && isObj(v.attributes) && (sure || isObj(v.info) || v.collectionName !== void 0)) return { items: [readStrapi(path, v)] };
-      return STRAPI_TYPE.test(path) ? { broken: "it has no attributes", sure } : void 0;
-    }
-    if (system === "acf") {
-      if (isObj(v) && ACF_OTHER.test(String(v.key))) return void 0;
-      return isGroup(v) ? { items: (Array.isArray(v) ? v : [v]).map((g) => readAcf(path, g)) } : void 0;
-    }
-    const id = posix3.basename(path).replace(/\.ya?ml$/i, "");
-    return isObj(v) && looksLikeDrupal(id, v) ? { items: [readDrupal(path, id, v)] } : void 0;
-  } catch (e) {
-    if (e instanceof Unreadable) return { broken: e.message, sure };
-    throw e;
-  }
-}
-function isContent(path, text) {
-  const r = readFile(path, text);
-  return r !== void 0 && ("items" in r || r.sure);
-}
-function unreadable(path, text) {
-  const r = readFile(path, text);
-  return r !== void 0 && "broken" in r;
-}
-var blank = () => ({ lists: {}, limits: {}, names: {}, shape: {} });
-var Unreadable = class extends Error {
-};
-var bad = (why) => {
-  throw new Unreadable(why);
-};
-function num(v) {
-  if (typeof v === "bigint") return Number(v);
-  if (typeof v === "number") return v;
-  return typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : void 0;
-}
-var values = (v) => Array.isArray(v) ? v.map((x) => typeof x === "string" ? x : canon(x)) : void 0;
-function limit(f, key, dir, raw, none = []) {
-  const n = dir === "pattern" ? typeof raw === "string" && raw !== "" ? raw : num(raw) : num(raw);
-  f.limits[key] = { dir, value: typeof n === "number" && none.includes(n) ? void 0 : n };
-}
-function flat(v, drop, open, at = "") {
-  const out = {};
-  for (const [k, x] of Object.entries(v)) {
-    if (drop.includes(at + k)) continue;
-    if (open.includes(at + k) && isObj(x)) Object.assign(out, flat(x, drop, open, `${at}${k}.`));
-    else out[at + k] = x;
-  }
-  return out;
-}
-var pointer = (key) => ptr(...key.split("."));
-function strapiField(name, def) {
-  if (!isObj(def)) return bad(`attribute ${show(name)} is not an object`);
-  const t = typeof def.type === "string" ? def.type : bad(`attribute ${show(name)} has no type`);
-  const f = blank();
-  f.type = ["type", t];
-  f.required = ["required", def.required === true];
-  f.exposed = ["private", def.private !== true];
-  if (t === "component") f.many = ["repeatable", def.repeatable === true];
-  else if (t === "media") f.many = ["multiple", def.multiple === true];
-  else if (t === "relation") f.many = ["relation", /Many$|^manyWay$/.test(String(def.relation ?? ""))];
-  if (t === "enumeration") f.lists.enum = values(def.enum) ?? bad(`attribute ${show(name)} has no list of values`);
-  if (t === "dynamiczone") f.lists.components = values(def.components) ?? bad(`attribute ${show(name)} has no list of components`);
-  if (t === "media") f.lists.allowedTypes = values(def.allowedTypes);
-  for (const [key, dir] of [["min", "min"], ["max", "max"], ["minLength", "min"], ["maxLength", "max"], ["regex", "pattern"]]) limit(f, key, dir, def[key]);
-  f.limits.unique = { dir: "pattern", value: def.unique === true ? "on" : void 0 };
-  if (t === "relation") f.target = ["target", typeof def.target === "string" ? def.target : void 0];
-  if (t === "component") f.target = ["component", typeof def.component === "string" ? def.component : void 0];
-  return { name, path: name, at: ptr("attributes", name), noun: "field", facts: f, raw: def };
-}
-function readStrapi(path, v) {
-  const type = STRAPI_TYPE.exec(path);
-  const part = STRAPI_PART.exec(path);
-  const id = type ? `${type[2] === "api" ? "api" : "plugin"}::${type[3]}.${type[4]}` : `${part?.[2]}.${part?.[3]}`;
-  const f = blank();
-  if (type) f.many = ["kind", v.kind === "collectionType"];
-  const raw = flat(v, ["attributes"], ["info", "options"]);
-  if (type) for (const k of ["info.singularName", "info.pluralName"]) f.names[k] = typeof raw[k] === "string" ? raw[k] : void 0;
-  const fields = Object.entries(v.attributes).map(([n, a]) => strapiField(n, a));
-  return { system: "strapi", id, scope: (type ?? part)?.[1] ?? "", file: path, label: id, noun: type ? "content type" : "component", rank: "type", facts: f, raw, fields, under: [] };
-}
-var ACF_EMPTY = /* @__PURE__ */ new Set(["tab", "accordion", "message"]);
-var ACF_LISTS_OF = /* @__PURE__ */ new Set(["repeater", "gallery", "relationship", "checkbox", "flexible_content"]);
-var ACF_CHOICE = /* @__PURE__ */ new Set(["select", "radio", "checkbox", "button_group"]);
-var ACF_BOOL = /* @__PURE__ */ new Set(["required", "allow_null", "multiple", "show_in_rest"]);
-var ACF_LIMITS = [["min", "min"], ["max", "max"], ["maxlength", "max"], ["min_width", "min"], ["min_height", "min"], ["min_size", "min"], ["max_width", "max"], ["max_height", "max"], ["max_size", "max"]];
-var nothing = (v) => v === null || v === "" || v === false || Array.isArray(v) && v.length === 0 || isObj(v) && Object.keys(v).length === 0;
-function acfRaw(def, drop, type) {
-  const out = {};
-  const zeroIsNone = type !== "number" && type !== "range";
-  for (const [k, v] of Object.entries(def)) {
-    if (drop.includes(k)) continue;
-    let x = v;
-    if (ACF_BOOL.has(k) && (v === 0 || v === "0")) x = false;
-    else if (ACF_BOOL.has(k) && (v === 1 || v === "1")) x = true;
-    else if (ACF_LIMITS.some(([l]) => l === k) && num(v) !== void 0) x = zeroIsNone && num(v) === 0 ? "" : num(v);
-    if (x === false && !ACF_BOOL.has(k)) out[k] = x;
-    else if (!nothing(x)) out[k] = x;
-  }
-  return out;
-}
-function acfFacts(f, type) {
-  const out = blank();
-  out.type = ["type", type];
-  out.required = ["required", f.required === true];
-  out.nullable = ["allow_null", f.allow_null === true];
-  if (ACF_LISTS_OF.has(type)) out.many = ["type", true];
-  else if (["select", "post_object", "page_link", "user"].includes(type)) out.many = ["multiple", f.multiple === true];
-  else if (type === "taxonomy") out.many = ["field_type", ["checkbox", "multi_select"].includes(String(f.field_type))];
-  else out.many = ["type", false];
-  if (ACF_CHOICE.has(type)) {
-    const c = f.choices ?? [];
-    const l = isObj(c) ? Object.keys(c) : values(c);
-    if (l) out.lists.choices = l;
-  }
-  for (const k of ["post_type", "taxonomy", "role", "post_status", "mime_types"]) {
-    const v = f[k];
-    if (type === "taxonomy" && k === "taxonomy") continue;
-    const l = typeof v === "string" ? v.split(/[\s,]+/).filter(Boolean) : values(v);
-    if (v === void 0 || l) out.lists[k] = k === "mime_types" ? l?.map((x) => x.replace(/^\./, "").toLowerCase()) : l;
-  }
-  if (type === "taxonomy") out.target = ["taxonomy", typeof f.taxonomy === "string" ? f.taxonomy : void 0];
-  for (const [k, dir] of ACF_LIMITS) limit(out, k, dir, f[k]);
-  limit(out, "step", "pattern", f.step);
-  for (const k of ["return_format", "new_lines"]) out.shape[k] = typeof f[k] === "string" ? f[k] : void 0;
-  return out;
-}
-function acfFields(fields, parent, at) {
-  if (!Array.isArray(fields)) return bad("a list of fields is not a list");
-  const out = [];
-  for (const def of fields) {
-    if (!isObj(def)) return bad("a field is not an object");
-    const type = typeof def.type === "string" ? def.type : bad("a field has no type");
-    if (ACF_EMPTY.has(type)) continue;
-    const key = typeof def.key === "string" ? def.key : void 0;
-    const name = typeof def.name === "string" && def.name !== "" ? def.name : key ?? bad("a field has no name and no key");
-    const path = parent === "" ? name : `${parent}.${name}`;
-    const here = `${at}${ptr(name)}`;
-    const raw = acfRaw(def, ["name", "sub_fields", "layouts"], type);
-    const field = { name, key, path, at: here, noun: "field", facts: acfFacts(raw, type), raw };
-    if (type === "flexible_content") {
-      const layouts = Array.isArray(def.layouts) ? def.layouts : isObj(def.layouts) ? Object.values(def.layouts) : [];
-      field.kids = layouts.map((l) => {
-        if (!isObj(l) || typeof l.name !== "string") return bad("a layout has no name");
-        const lr = acfRaw(l, ["name", "sub_fields"], "layout");
-        const f = blank();
-        for (const k of ["min", "max"]) limit(f, k, k, lr[k]);
-        const there = `${here}${ptr("layouts", l.name)}`;
-        return { name: l.name, key: typeof l.key === "string" ? l.key : void 0, path: `${path}.${l.name}`, at: there, noun: "layout", facts: f, raw: lr, kids: acfFields(l.sub_fields ?? [], `${path}.${l.name}`, `${there}${ptr("sub_fields")}`) };
-      });
-    } else if (def.sub_fields !== void 0) field.kids = acfFields(def.sub_fields, path, `${here}${ptr("sub_fields")}`);
-    out.push(field);
-  }
-  return out;
-}
-function readAcf(path, g) {
-  const raw = acfRaw(g, ["key", "fields", "modified"], "group");
-  const f = blank();
-  f.exposed = ["show_in_rest", raw.show_in_rest === true];
-  const title = typeof g.title === "string" ? g.title : g.key;
-  return { system: "acf", id: g.key, scope: posix3.dirname(path), file: path, label: title, noun: "field group", rank: "type", facts: f, raw, fields: acfFields(g.fields, "", ptr("fields")), under: [] };
-}
-var DRUPAL_DERIVED = ["_core", "dependencies"];
-var BUNDLE_CONFIG = { node: "node.type.", taxonomy_term: "taxonomy.vocabulary." };
-function drupalAllowed(v) {
-  if (Array.isArray(v)) return v.map((x) => String(isObj(x) ? x.value ?? canon(x) : x));
-  return isObj(v) ? Object.keys(v) : void 0;
-}
-function readDrupal(path, id, v) {
-  const parts2 = id.split(".");
-  const raw = flat(v, DRUPAL_DERIVED, ["settings", "settings.handler_settings"]);
-  const f = blank();
-  const base = { system: "drupal", id, scope: posix3.dirname(path), file: path, label: id, fields: [], facts: f, raw };
-  if (id.startsWith("field.storage.")) {
-    const type = String(v.type);
-    f.type = ["type", type];
-    const card = num(v.cardinality);
-    if (card !== void 0) {
-      f.many = ["cardinality", card !== 1];
-      f.limits.cardinality = { dir: "max", value: card === 1 ? void 0 : card < 0 ? Infinity : card };
-    }
-    if (type.startsWith("list_") && !raw["settings.allowed_values_function"]) {
-      const l = drupalAllowed(raw["settings.allowed_values"]);
-      if (l) f.lists["settings.allowed_values"] = l;
-    }
-    limit(f, "settings.max_length", "max", raw["settings.max_length"]);
-    f.target = ["settings.target_type", typeof raw["settings.target_type"] === "string" ? raw["settings.target_type"] : void 0];
-    return { ...base, noun: "field storage", rank: "field", under: [] };
-  }
-  if (id.startsWith("field.field.")) {
-    if (typeof v.field_type === "string") f.type = ["field_type", v.field_type];
-    f.required = ["required", v.required === true];
-    const bundles = raw["settings.handler_settings.target_bundles"];
-    if (!raw["settings.handler_settings.negate"] && (bundles === void 0 || bundles === null || isObj(bundles))) f.lists["settings.handler_settings.target_bundles"] = isObj(bundles) ? Object.keys(bundles) : void 0;
-    const ext = raw["settings.file_extensions"];
-    if (typeof ext === "string") f.lists["settings.file_extensions"] = ext.split(/[\s,]+/).filter(Boolean);
-    for (const k of ["min", "max"]) limit(f, `settings.${k}`, k, raw[`settings.${k}`]);
-    const entity = String(v.entity_type ?? parts2[2]);
-    const under = [`field.storage.${entity}.${String(v.field_name)}`, `${String(own(BUNDLE_CONFIG, entity) ?? "")}${String(v.bundle)}`];
-    return { ...base, noun: "field", rank: "field", under };
-  }
-  return { ...base, noun: id.startsWith("node.") ? "content type" : "vocabulary", rank: "type", under: [] };
-}
-var cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-var fmt = (v) => v === void 0 ? "not set" : v === Infinity ? "unlimited" : String(v);
-var KNOWN2 = {
-  strapi: /* @__PURE__ */ new Set(["string", "text", "richtext", "blocks", "email", "password", "date", "time", "datetime", "timestamp", "integer", "biginteger", "float", "decimal", "json", "boolean", "enumeration", "media", "relation", "component", "dynamiczone", "uid"]),
-  acf: /* @__PURE__ */ new Set([
-    "text",
-    "textarea",
-    "number",
-    "range",
-    "email",
-    "url",
-    "password",
-    "image",
-    "file",
-    "wysiwyg",
-    "oembed",
-    "gallery",
-    "select",
-    "checkbox",
-    "radio",
-    "button_group",
-    "true_false",
-    "link",
-    "post_object",
-    "page_link",
-    "relationship",
-    "taxonomy",
-    "user",
-    "google_map",
-    "date_picker",
-    "date_time_picker",
-    "time_picker",
-    "color_picker",
-    "group",
-    "repeater",
-    "flexible_content",
-    "clone"
-  ]),
-  drupal: void 0
-};
-var WIDER = {
-  strapi: /* @__PURE__ */ new Map([["email", ["string", "text"]], ["uid", ["string", "text"]], ["enumeration", ["string", "text"]], ["string", ["text"]], ["integer", ["float"]]]),
-  acf: /* @__PURE__ */ new Map([["email", ["text", "textarea"]], ["url", ["text", "textarea"]], ["text", ["textarea"]]]),
-  drupal: /* @__PURE__ */ new Map()
-};
-var SAME = ["select", "radio", "button_group"];
-function typeChange(sys, w, n) {
-  const [a, b] = [w.type[1], n.type[1]];
-  const known = KNOWN2[sys];
-  if (known && !(known.has(a) && known.has(b))) return ["CM901", "The tool does not know one of these types, so it cannot judge the change."];
-  if (WIDER[sys].get(a)?.includes(b)) return ["CM007", "The new type takes everything the old one took, so readers may meet more."];
-  if (sys === "acf" && SAME.includes(a) && SAME.includes(b) && w.many?.[1] === false && n.many?.[1] === false) return ["CM008", "Both store the same value, but an editor behaves differently and some APIs give it out as another type."];
-  return ["CM006", "Content saved with the old type does not fit the new one, and readers get another kind of value."];
-}
-var COSMETIC = {
-  strapi: ["description", "configurable", "info.displayName", "info.description", "info.icon"],
-  acf: [
-    "label",
-    "title",
-    "instructions",
-    "description",
-    "placeholder",
-    "prepend",
-    "append",
-    "wrapper",
-    "aria-label",
-    "collapsed",
-    "ui",
-    "ui_on_text",
-    "ui_off_text",
-    "layout",
-    "display",
-    "button_label",
-    "display_format",
-    "first_day",
-    "toolbar",
-    "media_upload",
-    "tabs",
-    "delay",
-    "rows",
-    "preview_size",
-    "message",
-    "pagination",
-    "rows_per_page",
-    "ajax",
-    "elements",
-    "multi_expand",
-    "open",
-    "placement",
-    "toggle",
-    "custom_choice_button_text",
-    "menu_order",
-    "position",
-    "style",
-    "label_placement",
-    "instruction_placement",
-    "hide_on_screen",
-    "display_title"
-  ],
-  drupal: ["label", "description", "name", "help", "weight"]
-};
-var DEFAULTS = { strapi: ["default"], acf: ["default_value"], drupal: ["default_value"] };
-var HINTS = {
-  "options.draftAndPublish": "it decides which entries readers can see",
-  "pluginOptions": "it can decide whether each language has its own value",
-  collectionName: "it names the database table",
-  key: "code and saved content find the field by it",
-  uuid: "Drupal takes another uuid for another thing",
-  conditional_logic: "it decides when the field is shown and checked",
-  "settings.allowed_values_function": "the values come from code",
-  translatable: "it decides whether each language has its own value",
-  location: "it decides where the field group is used",
-  active: "a group that is not active is not loaded",
-  clone: "it decides which fields are copied in",
-  writable: "it decides whether the API accepts a value",
-  status: "it can turn the configuration off"
-};
-var changedKeys2 = (a, b) => [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => canon(own(a, k)) !== canon(own(b, k))).sort();
-var named = (keys) => {
-  const shown2 = keys.slice(0, 8).map((k) => {
-    const hint = own(HINTS, k);
-    return `${clip(k, 80)}${typeof hint === "string" ? ` (${hint})` : ""}`;
-  });
-  return `${shown2.join(", ")}${keys.length > 8 ? ` and ${keys.length - 8} more` : ""}`;
-};
-var both = (a, b) => Object.keys(a).filter((k) => Object.hasOwn(b, k)).sort();
-var relabeled = (a, b) => isObj(a) && isObj(b) ? Object.keys(a).filter((k) => Object.hasOwn(b, k) && canon(a[k]) !== canon(b[k])) : [];
-function diffThing(sys, w, n, what, base, add) {
-  const [a, b] = [w.facts, n.facts];
-  const Is = cap(what);
-  const claimed = /* @__PURE__ */ new Set();
-  const say2 = (rule, key, message) => {
-    claimed.add(key);
-    add(rule, base + pointer(key), message);
-  };
-  let lists = true;
-  if (a.type && b.type && a.type[1] !== b.type[1]) {
-    const [rule, why] = typeChange(sys, a, b);
-    say2(rule, b.type[0], `${Is} changed type from ${show(a.type[1])} to ${show(b.type[1])}. ${why}`);
-    if (rule === "CM006" || rule === "CM901") return false;
-    lists = rule !== "CM007";
-    if (!lists) for (const k of Object.keys(a.lists)) claimed.add(k);
-  }
-  if (a.exposed && b.exposed && a.exposed[1] !== b.exposed[1]) {
-    if (!b.exposed[1]) say2("CM003", b.exposed[0], `${Is} is no longer given out by the API.`);
-    else say2("CM022", b.exposed[0], `${Is} is now given out by the API. Check that this is meant to be read.`);
-  }
-  if (a.many && b.many && a.many[1] !== b.many[1]) say2("CM013", b.many[0], `${Is} went from ${a.many[1] ? "many values to one" : "one value to many"}. Readers and editors use the old shape.`);
-  if (a.required && b.required && a.required[1] !== b.required[1]) {
-    if (b.required[1]) say2("CM011", b.required[0], `${Is} is now required, so content saved before without a value fails on the next save.`);
-    else say2("CM012", b.required[0], `${Is} is no longer required, so readers may meet a missing value.`);
-  }
-  if (a.nullable && b.nullable && a.nullable[1] !== b.nullable[1]) {
-    if (!b.nullable[1]) say2("CM011", b.nullable[0], `${Is} no longer accepts an empty value, so content saved with one fails on the next save.`);
-    else say2("CM012", b.nullable[0], `${Is} now accepts an empty value, so readers may meet a missing value.`);
-  }
-  for (const key of lists ? both(a.lists, b.lists) : []) {
-    const [x, y] = [a.lists[key], b.lists[key]];
-    const list2 = `${key.split(".").at(-1)} of ${what}`;
-    if (x === void 0 && y !== void 0) say2("CM009", key, `${list2} now allows only ${showList(y)}. It allowed any value before.`);
-    else if (x !== void 0 && y === void 0) say2("CM010", key, `${list2} was taken away, so any value is allowed now.`);
-    else if (x !== void 0 && y !== void 0) {
-      const [gone, fresh] = [x.filter((v) => !y.includes(v)), y.filter((v) => !x.includes(v))];
-      if (gone.length > 0) say2("CM009", key, `${list2} no longer allows ${showList(gone)}.`);
-      if (fresh.length > 0) say2("CM010", key, `${list2} now also allows ${showList(fresh)}. A reader with a fixed list may not handle it.`);
-    }
-  }
-  const labels = sys === "acf" ? relabeled(own(w.raw, "choices"), own(n.raw, "choices")) : [];
-  if (labels.length > 0 && [w, n].some((t) => ["label", "array"].includes(String(own(t.raw, "return_format"))))) {
-    say2("CM021", "choices", `${Is} gives readers the label of a choice, and the label changed for ${showList(labels)}.`);
-  }
-  if (a.target && b.target && a.target[1] !== b.target[1]) {
-    say2("CM014", b.target[0], `The target of ${what} went from ${a.target[1] === void 0 ? "none" : show(a.target[1])} to ${b.target[1] === void 0 ? "none" : show(b.target[1])}.`);
-  }
-  for (const key of both(a.limits, b.limits)) {
-    const [l, r] = [a.limits[key], b.limits[key]];
-    const [x, y] = [l.value, r.value];
-    if (x === y) continue;
-    if (key === "cardinality" && a.many?.[1] !== b.many?.[1]) continue;
-    const tighter = y !== void 0 && (x === void 0 || r.dir === "pattern" || (r.dir === "min" ? y > x : y < x));
-    const text = `${key.split(".").at(-1)} of ${what} went from ${fmt(x)} to ${fmt(y)}`;
-    say2(tighter ? "CM015" : "CM016", key, `${text}. ${tighter ? "Content that was valid may now be rejected." : "Readers may meet values they did not meet before."}`);
-  }
-  for (const key of both(a.names, b.names)) {
-    if (a.names[key] !== b.names[key]) say2("CM017", key, `${key.split(".").at(-1)} of ${what} went from ${show(a.names[key] ?? "not set")} to ${show(b.names[key] ?? "not set")}. Readers use this name in the address of the API.`);
-  }
-  for (const key of both(a.shape, b.shape)) {
-    const [x, y] = [a.shape[key], b.shape[key]];
-    if (x !== y && x !== void 0 && y !== void 0) say2("CM018", key, `${key} of ${what} went from ${show(x)} to ${show(y)}. Readers get the value in another form.`);
-  }
-  const left = changedKeys2(w.raw, n.raw).filter((k) => !claimed.has(k));
-  const take = (rule, keys, message, proof) => {
-    if (keys.length > 0) add(rule, base + pointer(keys[0]), message, proof);
-  };
-  const isLabels = (k) => {
-    if (sys === "acf") return k === "choices" && labels.length > 0 && canon(Object.keys(own(w.raw, k)).sort()) === canon(Object.keys(own(n.raw, k)).sort());
-    const [x, y] = [drupalAllowed(own(w.raw, k)), drupalAllowed(own(n.raw, k))];
-    return sys === "drupal" && k === "settings.allowed_values" && x !== void 0 && canon(x) === canon(y);
-  };
-  const defaults = left.filter((k) => DEFAULTS[sys].includes(k));
-  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) || isLabels(k));
-  const unjudged = left.filter((k) => !defaults.includes(k) && !cosmetic.includes(k));
-  take("CM020", defaults, `The default of ${what} changed, so content saved without a value gets another one.`);
-  take("CM900", unjudged, `${Is} has settings that changed and that the tool cannot judge: ${named(unjudged)}.`);
-  take("CM019", cosmetic, `${Is}: ${named(cosmetic)} changed. These only describe or lay out.`, "documentation");
-  return true;
-}
-function metaNames(fields, before2 = "") {
-  return fields.flatMap((f) => {
-    const name = `${before2}${f.name}`;
-    return [[name, f], ...(f.kids ?? []).flatMap((k) => k.noun === "layout" ? metaNames(k.kids ?? [], `${name}_`) : metaNames([k], `${name}_`))];
-  });
-}
-var allFields = (fields) => fields.flatMap((f) => [f, ...allFields(f.kids ?? [])]);
-var column = (name) => name.toLowerCase().replace(/[_-]/g, "");
-var apiNames = (i) => ["info.singularName", "info.pluralName", "collectionName"].flatMap((k) => typeof i.raw[k] === "string" && i.raw[k] !== "" ? [i.raw[k]] : []);
-function before(old, now) {
-  const items = [...old.items.values()].flat();
-  const acf = items.filter((i) => i.system === "acf");
-  const clones = [...acf, ...[...now.items.values()].flat().filter((i) => i.system === "acf")].flatMap((i) => allFields(i.fields)).flatMap((f) => Array.isArray(f.raw.clone) ? f.raw.clone.map(String) : []);
-  return {
-    blind: old.broken.size > 0,
-    ids: new Set(old.items.keys()),
-    meta: new Set(acf.flatMap((i) => metaNames(i.fields).map(([n]) => n))),
-    keys: new Set(acf.flatMap((i) => allFields(i.fields).flatMap((f) => f.key === void 0 ? [] : [f.key]))),
-    cloned: new Set(clones),
-    apis: new Set(items.filter((i) => i.system === "strapi").flatMap(apiNames))
-  };
-}
-var NEW = "new name";
-var BLIND = "A file of the old revision cannot be read, so the name may have been in use";
-var EXTENDS = "It stands in src/extensions, where a file takes the place of the one that a plugin has";
-var demands = (f) => f.facts.required?.[1] ? f : f.facts.type?.[1] === "group" ? (f.kids ?? []).map(demands).find(Boolean) : void 0;
-function addedField(g, siblings, of) {
-  const { item, known, add } = of;
-  const owner = `${item.noun} ${show(item.label)}`;
-  const it = `${cap(g.noun)} ${show(g.path)}`;
-  if (g.noun === "layout") return add("CM010", g.at, `${it} was added to ${owner}. A reader that knows the old layouts may not handle it.`);
-  const needed = demands(g);
-  if (needed) return add("CM011", g.at, `${it} was added to ${owner} ${needed === g ? "as required" : `with the required field ${show(needed.path)}`}, so content saved before without a value fails on the next save.`);
-  const why = (() => {
-    if (known.blind) return BLIND;
-    if (item.system === "strapi") {
-      if (item.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
-      return siblings.some((s) => column(s.name) === column(g.name)) ? "Another field is saved under almost the same name" : void 0;
-    }
-    const inside = [g, ...allFields(g.kids ?? [])];
-    if (metaNames([g], of.meta).some(([n]) => known.meta.has(n))) return "ACF already saves a value under that name";
-    if (inside.some((f) => f.key !== void 0 && known.keys.has(f.key))) return "Its key was in use";
-    if ([item.id, ...of.around].some((k) => known.cloned.has(k))) return "A clone field copies the fields around it to another place";
-    return void 0;
-  })();
-  if (why !== void 0) add("CM900", g.at, `${it} was added to ${owner}. ${why}, so the tool cannot tell that this is harmless.`);
-  else add("CM004", g.at, `${it} was added to ${owner}.`, NEW);
-}
-function diffFields(was, now, of) {
-  const { item, add } = of;
-  const owner = `${item.noun} ${show(item.label)}`;
-  const first = (l) => new Map([...l].reverse().map((f) => [f.name, f]));
-  const [a, b] = [first(was), first(now)];
-  const gone = [...a.values()].filter((f) => !b.has(f.name));
-  const fresh = [...b.values()].filter((f) => !a.has(f.name));
-  const pairs = [...a.values()].filter((f) => b.has(f.name)).map((f) => [f, b.get(f.name)]);
-  const whole = (l) => canon(l.map((f) => [f.name, f.raw, (f.kids ?? []).length]).sort((x, y) => canon(x) < canon(y) ? -1 : 1));
-  if ((a.size < was.length || b.size < now.length) && whole(was) !== whole(now)) add("CM900", "", `${cap(owner)} has fields that share a name, and they changed. The tool cannot tell them apart.`);
-  for (const f of gone) {
-    const g = f.key === void 0 ? void 0 : fresh.find((x) => x.key === f.key);
-    if (!g) {
-      add("CM003", f.at, `${cap(f.noun)} ${show(f.path)} was removed from ${owner}.`);
-      continue;
-    }
-    fresh.splice(fresh.indexOf(g), 1);
-    add("CM005", g.at, `${cap(f.noun)} ${show(f.path)} was renamed to ${show(g.name)} (key ${show(f.key)} is the same). Content saved under the old name is not read under the new one.`);
-    pairs.push([f, g]);
-  }
-  for (const g of fresh) addedField(g, was, of);
-  for (const [f, g] of pairs) {
-    const proceed = diffThing(item.system, f, g, `${g.noun} ${show(g.path)} of ${owner}`, g.at, add);
-    if (!proceed) continue;
-    const down = { ...of, meta: g.noun === "layout" ? of.meta : `${of.meta}${g.name}_`, around: [...of.around, ...g.key === void 0 ? [] : [g.key]] };
-    if (f.kids || g.kids) diffFields(f.kids ?? [], g.kids ?? [], down);
-  }
-}
-function read2(files, other) {
-  const side = { items: /* @__PURE__ */ new Map(), broken: /* @__PURE__ */ new Map() };
-  for (const [path, text] of Object.entries(files)) {
-    const r = readFile(path, text);
-    const there = Object.hasOwn(other, path) ? readFile(path, other[path]) : void 0;
-    const expected = there !== void 0 && "items" in there;
-    if (r && "items" in r) for (const item of r.items) side.items.set(item.id, [...side.items.get(item.id) ?? [], item]);
-    else if (r && (r.sure || expected)) side.broken.set(path, r.broken);
-    else if (!r && expected) side.broken.set(path, "it no longer looks like one");
-  }
-  return side;
-}
-function pair(a, b) {
-  const out = [];
-  const [left, right] = [[...a], [...b]];
-  for (const x of a) {
-    const i = right.findIndex((y) => y.scope === x.scope);
-    if (i < 0) continue;
-    out.push([x, right[i]]);
-    left.splice(left.indexOf(x), 1);
-    right.splice(i, 1);
-  }
-  if (left.length === 1 && right.length === 1) out.push([left[0], right[0]]);
-  else out.push(...left.map((x) => [x, void 0]), ...right.map((y) => [void 0, y]));
-  return out;
-}
-function addedItem(n, known, newBundle, add) {
-  const what = `${n.noun} ${show(n.label)}`;
-  const Is = cap(what);
-  if (n.facts.required?.[1] && !newBundle) return add("CM011", "", `${Is} was added as required, so content saved before without a value fails on the next save.`);
-  const needed = n.system === "acf" ? n.fields.map(demands).find(Boolean) : void 0;
-  if (needed) return add("CM011", needed.at, `${Is} was added with the required field ${show(needed.path)}, so content saved before without a value fails on the next save.`);
-  const why = (() => {
-    if (known.blind) return BLIND;
-    if (known.ids.has(n.id)) return "Another folder had one with this id";
-    if (n.system === "strapi" && n.file.match(STRAPI_TYPE)?.[2] === "extensions") return EXTENDS;
-    if (n.system === "strapi" && apiNames(n).some((x) => known.apis.has(x))) return "Its API name or table was in use";
-    if (n.system === "acf" && metaNames(n.fields).some(([x]) => known.meta.has(x))) return "ACF already saves a value under the name of one of its fields";
-    if (n.system === "acf" && allFields(n.fields).some((f) => f.key !== void 0 && known.keys.has(f.key))) return "The key of one of its fields was in use";
-    return void 0;
-  })();
-  if (why !== void 0) return add("CM900", "", `${Is} was added. ${why}, so the tool cannot tell that this is harmless.`);
-  add(n.rank === "type" ? "CM002" : "CM004", "", `${Is} was added.`, NEW);
-}
-function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed = false } = {}) {
-  const old = read2(oldFiles, newFiles);
-  const now = read2(newFiles, oldFiles);
-  const out = [];
-  const adder = (file) => (rule, at, message, proof) => void out.push(change(rule, file, at, message, proof));
-  for (const [p, why] of now.broken) if (own(oldFiles, p) !== newFiles[p]) adder(p)("CM902", "", `This file cannot be read as a content model: ${why}.`);
-  for (const [p, why] of old.broken) if (own(newFiles, p) !== oldFiles[p] && !now.broken.has(p)) adder(p)("CM902", "", `The old revision of this file cannot be read as a content model: ${why}.`);
-  const known = before(old, now);
-  known.blind ||= unfollowed;
-  for (const id of /* @__PURE__ */ new Set([...old.items.keys(), ...now.items.keys()])) {
-    for (const [w, n] of pair(old.items.get(id) ?? [], now.items.get(id) ?? [])) {
-      const item = n ?? w;
-      const add = adder(item.file);
-      const what = `${item.noun} ${show(item.label)}`;
-      if (!n && w) {
-        if (now.broken.has(w.file) || w.under.some((u) => old.items.has(u) && !now.items.has(u))) continue;
-        if (now.items.has(id)) add("CM900", "", `${cap(what)} was removed here, and another folder still has one with this id. The tool cannot tell which one the site uses.`);
-        else if (w.system === "strapi" && w.file.match(STRAPI_TYPE)?.[2] === "extensions") add("CM900", "", `${cap(what)} was removed from src/extensions, so the one of the plugin takes its place. The tool does not have that one.`);
-        else add(w.rank === "type" ? "CM001" : "CM003", "", `${cap(what)} was removed.`);
-      } else if (n && !w) {
-        const newBundle = n.under.some((u) => /^(?:node\.type|taxonomy\.vocabulary)\./.test(u) && !old.items.has(u) && now.items.has(u));
-        if (newBundle && n.rank === "field") continue;
-        if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);
-      } else if (n && w) {
-        if (diffThing(n.system, w, n, what, "", add)) diffFields(w.fields, n.fields, { item: n, known, add, meta: "", around: [] });
-        if (canon(numbers(oldFiles[w.file], w.file).sort()) !== canon(numbers(newFiles[n.file], n.file).sort())) add("CM900", "", `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
-      }
-    }
-  }
-  const said = /* @__PURE__ */ new Set();
-  return out.filter((c) => {
-    const key = JSON.stringify(c);
-    return !said.has(key) && said.add(key);
-  });
 }
 
 // src/json-schema.ts

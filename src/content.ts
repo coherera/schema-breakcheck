@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
-import { parseYaml } from './dbt.js';
 import { change, type Change } from './types.js';
 import { canon, clip, isObj, own, ptr, show, showList, type Obj } from './util.js';
+import { parseSchemaYaml } from './yaml-schema.js';
 
 /**
  * Content models: Strapi, WordPress Advanced Custom Fields (ACF) and Drupal configuration.
@@ -32,7 +32,7 @@ export function contentPlace(path: string): System | undefined {
 }
 
 /** `broken` is `sure` when the place alone says that the file should have been read. */
-type Read = { items: Item[] } | { broken: string; sure: boolean };
+type Read = { items: Item[]; odd?: string[] } | { broken: string; sure: boolean };
 
 const isGroup = (v: unknown): boolean => (Array.isArray(v) ? v.length > 0 && v.every(isGroup) : isObj(v) && typeof v.key === 'string' && v.key.startsWith('group_') && Array.isArray(v.fields));
 /** ACF keeps post types, taxonomies and options pages in the same folder. */
@@ -50,10 +50,13 @@ function readFile(path: string, text: string): Read | undefined {
   if (!system) return undefined;
   const sure = !STRAPI_PART.test(path);
   let v: unknown;
+  /** What other YAML readers than ours may take in another way. */
+  let odd: string[] = [];
   if (system === 'drupal') {
-    const y = parseYaml(text);
-    if (!y.ok) return { broken: 'it is not valid YAML', sure };
+    const y = parseSchemaYaml(text);
+    if (!y.ok) return { broken: y.reason, sure };
     v = y.value;
+    odd = [...y.odd, ...[...y.short].filter(([, plain]) => !plain).map(([key]) => `quoted ${key}`)];
   } else {
     try {
       v = JSON.parse(text.replace(/^\ufeff/, ''));
@@ -73,7 +76,7 @@ function readFile(path: string, text: string): Read | undefined {
       return isGroup(v) ? { items: (Array.isArray(v) ? (v as Obj[]) : [v as Obj]).map((g) => readAcf(path, g)) } : undefined;
     }
     const id = posix.basename(path).replace(/\.ya?ml$/i, '');
-    return isObj(v) && looksLikeDrupal(id, v) ? { items: [readDrupal(path, id, v)] } : undefined;
+    return isObj(v) && looksLikeDrupal(id, v) ? { items: [readDrupal(path, id, v)], odd } : undefined;
   } catch (e) {
     if (e instanceof Unreadable) return { broken: e.message, sure };
     throw e;
@@ -644,17 +647,21 @@ function diffFields(was: Field[], now: Field[], of: Of): void {
 interface Side {
   items: Map<string, Item[]>;
   broken: Map<string, string>;
+  /** By file, where there is something odd in it. */
+  odd: Map<string, string>;
 }
 
 /** `other` is the other revision: a file that should have been a content model there, and is not one here, is broken. */
 function read(files: Record<string, string>, other: Record<string, string>): Side {
-  const side: Side = { items: new Map(), broken: new Map() };
+  const side: Side = { items: new Map(), broken: new Map(), odd: new Map() };
   for (const [path, text] of Object.entries(files)) {
     const r = readFile(path, text);
     const there = Object.hasOwn(other, path) ? readFile(path, other[path] as string) : undefined;
     const expected = there !== undefined && 'items' in there;
-    if (r && 'items' in r) for (const item of r.items) side.items.set(item.id, [...(side.items.get(item.id) ?? []), item]);
-    else if (r && (r.sure || expected)) side.broken.set(path, r.broken);
+    if (r && 'items' in r) {
+      for (const item of r.items) side.items.set(item.id, [...(side.items.get(item.id) ?? []), item]);
+      if (r.odd && r.odd.length > 0) side.odd.set(path, canon([r.odd, r.items.map((i) => i.raw)]));
+    } else if (r && (r.sure || expected)) side.broken.set(path, r.broken);
     else if (!r && expected) side.broken.set(path, 'it no longer looks like one');
   }
   return side;
@@ -741,8 +748,14 @@ export function diffContent(oldFiles: Record<string, string>, newFiles: Record<s
       }
     }
   }
+  // A proof holds for one reading of a file. Where there are several, nothing is safe.
+  const doubtful = new Set<string>();
+  for (const [file, odd] of now.odd) if (old.odd.get(file) !== odd || out.some((c) => c.file === file)) doubtful.add(file);
+  for (const file of old.odd.keys()) if (Object.hasOwn(newFiles, file) && !now.odd.has(file)) doubtful.add(file);
+  for (const file of doubtful) adder(file)('CM900', '', 'This file is YAML with something that YAML readers take in different ways, such as a date without quotes. The tool cannot judge what the change means to every reader.');
   const said = new Set<string>();
   return out.filter((c) => {
+    if (c.class === 'safe' && doubtful.has(c.file)) return false;
     const key = JSON.stringify(c);
     return !said.has(key) && said.add(key);
   });

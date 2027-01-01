@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
-import { parseYaml } from './dbt.js';
 import { change } from './types.js';
 import { canon, clip, isObj, own, ptr, show, showList } from './util.js';
+import { parseSchemaYaml } from './yaml-schema.js';
 // ---- Which files, by their place and then by their content
 const STRAPI_TYPE = /^(.*?)(?:^|\/)src\/(api|extensions)\/([^/]+)\/content-types\/([^/]+)\/schema\.json$/;
 const STRAPI_PART = /^(.*?)(?:^|\/)src\/components\/([^/]+)\/([^/]+)\.json$/;
@@ -37,11 +37,14 @@ function readFile(path, text) {
         return undefined;
     const sure = !STRAPI_PART.test(path);
     let v;
+    /** What other YAML readers than ours may take in another way. */
+    let odd = [];
     if (system === 'drupal') {
-        const y = parseYaml(text);
+        const y = parseSchemaYaml(text);
         if (!y.ok)
-            return { broken: 'it is not valid YAML', sure };
+            return { broken: y.reason, sure };
         v = y.value;
+        odd = [...y.odd, ...[...y.short].filter(([, plain]) => !plain).map(([key]) => `quoted ${key}`)];
     }
     else {
         try {
@@ -66,7 +69,7 @@ function readFile(path, text) {
             return isGroup(v) ? { items: (Array.isArray(v) ? v : [v]).map((g) => readAcf(path, g)) } : undefined;
         }
         const id = posix.basename(path).replace(/\.ya?ml$/i, '');
-        return isObj(v) && looksLikeDrupal(id, v) ? { items: [readDrupal(path, id, v)] } : undefined;
+        return isObj(v) && looksLikeDrupal(id, v) ? { items: [readDrupal(path, id, v)], odd } : undefined;
     }
     catch (e) {
         if (e instanceof Unreadable)
@@ -593,14 +596,17 @@ function diffFields(was, now, of) {
 }
 /** `other` is the other revision: a file that should have been a content model there, and is not one here, is broken. */
 function read(files, other) {
-    const side = { items: new Map(), broken: new Map() };
+    const side = { items: new Map(), broken: new Map(), odd: new Map() };
     for (const [path, text] of Object.entries(files)) {
         const r = readFile(path, text);
         const there = Object.hasOwn(other, path) ? readFile(path, other[path]) : undefined;
         const expected = there !== undefined && 'items' in there;
-        if (r && 'items' in r)
+        if (r && 'items' in r) {
             for (const item of r.items)
                 side.items.set(item.id, [...(side.items.get(item.id) ?? []), item]);
+            if (r.odd && r.odd.length > 0)
+                side.odd.set(path, canon([r.odd, r.items.map((i) => i.raw)]));
+        }
         else if (r && (r.sure || expected))
             side.broken.set(path, r.broken);
         else if (!r && expected)
@@ -704,8 +710,20 @@ export function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed
             }
         }
     }
+    // A proof holds for one reading of a file. Where there are several, nothing is safe.
+    const doubtful = new Set();
+    for (const [file, odd] of now.odd)
+        if (old.odd.get(file) !== odd || out.some((c) => c.file === file))
+            doubtful.add(file);
+    for (const file of old.odd.keys())
+        if (Object.hasOwn(newFiles, file) && !now.odd.has(file))
+            doubtful.add(file);
+    for (const file of doubtful)
+        adder(file)('CM900', '', 'This file is YAML with something that YAML readers take in different ways, such as a date without quotes. The tool cannot judge what the change means to every reader.');
     const said = new Set();
     return out.filter((c) => {
+        if (c.class === 'safe' && doubtful.has(c.file))
+            return false;
         const key = JSON.stringify(c);
         return !said.has(key) && said.add(key);
     });
