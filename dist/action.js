@@ -8457,7 +8457,7 @@ function diffThing(sys, w, n, what, base, add) {
   const isLabels = (k) => sys === "acf" && k === "choices" && labels.length > 0 && canon(Object.keys(own(w.raw, k)).sort()) === canon(Object.keys(own(n.raw, k)).sort());
   const isName = (k) => sys === "acf" && k === "title" && [w, n].some((t) => own(t.raw, "show_in_graphql") && !own(t.raw, "graphql_field_name"));
   const defaults = left.filter((k) => DEFAULTS[sys].includes(k));
-  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) && !isName(k) || isLabels(k) || sys === "acf" && k === "display" && b.type === void 0 && a.type === void 0);
+  const cosmetic = left.filter((k) => COSMETIC[sys].includes(k) && !isName(k) && !(k === "layout" && b.type?.[1] === "clone") || isLabels(k) || sys === "acf" && k === "display" && b.type === void 0 && a.type === void 0);
   const unjudged = left.filter((k) => !defaults.includes(k) && !cosmetic.includes(k));
   take("CM020", defaults, `The default of ${what} changed, so content saved without a value gets another one.`);
   take("CM900", unjudged, `${Is} has settings that changed and that the tool cannot judge: ${named(unjudged)}.`);
@@ -8531,7 +8531,7 @@ var COPIED = "A clone field may already save a value under that name";
 var isCopied = (name, known) => known.copies === void 0 || known.copies.some((c) => saved(name) === c || saved(name).endsWith(`_${c}`));
 var hasClone = (fields) => allFields(fields).some((f) => f.facts.type?.[1] === "clone");
 var demands = (f) => f.facts.required?.[1] ? f : f.facts.type?.[1] === "group" ? (f.kids ?? []).map(demands).find(Boolean) : void 0;
-var counts = (f) => !["number", "range"].includes(f.facts.type?.[1] ?? "") && f.facts.many?.[1] === true && Number(f.facts.limits.min?.value ?? 0) > 0 || f.facts.type?.[1] === "group" && (f.kids ?? []).some(counts);
+var counts = (f) => !["number", "range"].includes(f.facts.type?.[1] ?? "") && f.facts.many?.[1] === true && Number(f.facts.limits.min?.value ?? 0) > 0 || (f.kids ?? []).some((k) => k.noun === "layout" ? Number(k.facts.limits.min?.value ?? 0) > 0 : f.facts.type?.[1] === "group" && counts(k));
 var COUNTS = "It asks for at least some entries, and content saved before has none";
 function addedField(g, siblings, of) {
   const { item, known, add } = of;

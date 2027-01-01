@@ -215,6 +215,7 @@ describe('Advanced Custom Fields', () => {
     const shown = (display: string): object => ({ key: 'field_3', name: 'body', type: 'flexible_content', layouts: [{ key: 'layout_a', name: 'a', display, sub_fields: [] }] });
     expect(brief(acf([shown('row')], [shown('block')]))).toEqual(['CM019 safe /fields/body/layouts/a/display']);
     // On a clone field it decides how the values are saved and given out.
+    expect(field({ type: 'clone', layout: 'table' }, { type: 'clone', layout: 'block' })).toEqual(['CM900 unknown /fields/title/layout']);
     expect(field({ type: 'clone', display: 'seamless' }, { type: 'clone', display: 'group' })).toEqual(['CM900 unknown /fields/title/display']);
   });
 
@@ -275,6 +276,8 @@ describe('Advanced Custom Fields', () => {
       expect(brief(acf([], [rows(t, 1)]))).toEqual(['CM900 unknown /fields/rows']);
       expect(brief(acf([], [rows(t, 0)]))).toEqual(['CM004 safe /fields/rows']);
     }
+    const flex = (min: number): object => ({ key: 'field_f', name: 'f', type: 'flexible_content', layouts: { a: { key: 'layout_a', name: 'a', min, sub_fields: [] } } });
+    expect([0, 1].map((n) => brief(acf([], [flex(n)])))).toEqual([['CM004 safe /fields/f'], ['CM900 unknown /fields/f']]);
     expect(brief(acf([], [rows('number', 1)]))).toEqual(['CM004 safe /fields/rows']);
     expect(brief(acf([], [{ key: 'field_g', name: 'g', type: 'group', sub_fields: [rows('repeater', 1)] }]))).toEqual(['CM900 unknown /fields/g']);
     expect(brief(diff({}, { [ACF]: group([rows('gallery', 2)]) }))).toEqual(['CM900 unknown']);

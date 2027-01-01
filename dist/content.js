@@ -533,7 +533,7 @@ function diffThing(sys, w, n, what, base, add) {
     const isName = (k) => sys === 'acf' && k === 'title' && [w, n].some((t) => own(t.raw, 'show_in_graphql') && !own(t.raw, 'graphql_field_name'));
     const defaults = left.filter((k) => DEFAULTS[sys].includes(k));
     // A layout has no type. Its `display` is how the editor shows it, and that of a clone field is how values are saved.
-    const cosmetic = left.filter((k) => (COSMETIC[sys].includes(k) && !isName(k)) || isLabels(k) || (sys === 'acf' && k === 'display' && b.type === undefined && a.type === undefined));
+    const cosmetic = left.filter((k) => (COSMETIC[sys].includes(k) && !isName(k) && !(k === 'layout' && b.type?.[1] === 'clone')) || isLabels(k) || (sys === 'acf' && k === 'display' && b.type === undefined && a.type === undefined));
     const unjudged = left.filter((k) => !defaults.includes(k) && !cosmetic.includes(k));
     take('CM020', defaults, `The default of ${what} changed, so content saved without a value gets another one.`);
     take('CM900', unjudged, `${Is} has settings that changed and that the tool cannot judge: ${named(unjudged)}.`);
@@ -636,7 +636,7 @@ const hasClone = (fields) => allFields(fields).some((f) => f.facts.type?.[1] ===
 /** Would an editor of existing content have to fill in something? Rows of a repeater or a layout do not exist yet. */
 const demands = (f) => (f.facts.required?.[1] ? f : f.facts.type?.[1] === 'group' ? (f.kids ?? []).map(demands).find(Boolean) : undefined);
 /** A field that asks for a number of entries also when it is not required. An editor may fill that in, or refuse to save. */
-const counts = (f) => (!['number', 'range'].includes(f.facts.type?.[1] ?? '') && f.facts.many?.[1] === true && Number(f.facts.limits.min?.value ?? 0) > 0) || (f.facts.type?.[1] === 'group' && (f.kids ?? []).some(counts));
+const counts = (f) => (!['number', 'range'].includes(f.facts.type?.[1] ?? '') && f.facts.many?.[1] === true && Number(f.facts.limits.min?.value ?? 0) > 0) || (f.kids ?? []).some((k) => (k.noun === 'layout' ? Number(k.facts.limits.min?.value ?? 0) > 0 : f.facts.type?.[1] === 'group' && counts(k)));
 const COUNTS = 'It asks for at least some entries, and content saved before has none';
 function addedField(g, siblings, of) {
     const { item, known, add } = of;
