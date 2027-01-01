@@ -253,6 +253,15 @@ describe('Drupal', () => {
 describe('check', () => {
   const check = async (repo: Repo): Promise<Json> => JSON.parse((await cli(repo.dir, 'check', '--base', 'HEAD~1', '--format', 'json')).out) as Json;
 
+  it('a uuid that looks like a long number is text', async () => {
+    const uuid = '12345678-1234-1234-1234-123456789012';
+    const at = `${D}/field.field.node.page.field_a.yml`;
+    const repo = new Repo().write(at, `uuid: ${uuid}\nfield_name: field_a\nbundle: page\nentity_type: node\n`);
+    repo.commit();
+    repo.write(at, `uuid: '${uuid}'\nfield_name: field_a\nbundle: page\nentity_type: node\n`).commit();
+    expect((await check(repo)).changes).toEqual([]);
+  });
+
   it('compares the three systems, and counts their files', async () => {
     const repo = new Repo().write(API, strapi({ t: title })).write(ACF, group([text])).write(S, storage());
     repo.commit();

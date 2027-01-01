@@ -16,7 +16,7 @@ export declare function isContent(path: string, text: string): boolean;
 export declare function unreadable(path: string, text: string): boolean;
 export interface ContentOptions {
     /** The numbers of a text that cannot be held exactly. */
-    numbers?: (text: string) => string[];
+    numbers?: (text: string, path: string) => string[];
     /** Some file that may be a content model could not be followed, so a name cannot be proven new. */
     unfollowed?: boolean;
 }

@@ -699,7 +699,7 @@ function addedItem(n: Item, known: Before, newBundle: boolean, add: Add): void {
 
 export interface ContentOptions {
   /** The numbers of a text that cannot be held exactly. */
-  numbers?: (text: string) => string[];
+  numbers?: (text: string, path: string) => string[];
   /** Some file that may be a content model could not be followed, so a name cannot be proven new. */
   unfollowed?: boolean;
 }
@@ -737,7 +737,7 @@ export function diffContent(oldFiles: Record<string, string>, newFiles: Record<s
         if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);
       } else if (n && w) {
         if (diffThing(n.system, w, n, what, '', add)) diffFields(w.fields, n.fields, { item: n, known, add, meta: '', around: [] });
-        if (canon(numbers(oldFiles[w.file] as string)) !== canon(numbers(newFiles[n.file] as string))) add('CM900', '', `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
+        if (canon(numbers(oldFiles[w.file] as string, w.file).sort()) !== canon(numbers(newFiles[n.file] as string, n.file).sort())) add('CM900', '', `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
       }
     }
   }

@@ -699,7 +699,7 @@ export function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed
             else if (n && w) {
                 if (diffThing(n.system, w, n, what, '', add))
                     diffFields(w.fields, n.fields, { item: n, known, add, meta: '', around: [] });
-                if (canon(numbers(oldFiles[w.file])) !== canon(numbers(newFiles[n.file])))
+                if (canon(numbers(oldFiles[w.file], w.file).sort()) !== canon(numbers(newFiles[n.file], n.file).sort()))
                     add('CM900', '', `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
             }
         }

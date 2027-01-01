@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, posix, resolve, sep } from 'node:path';
-import { visit } from 'yaml';
+import { parseDocument, visit } from 'yaml';
 import { Links } from './links.js';
 import { asJson, parseSchemaYaml } from './yaml-schema.js';
 import { contentPlace, diffContent, isContent, unreadable } from './content.js';
@@ -47,6 +47,8 @@ function inexactScalars(doc) {
     });
     return out;
 }
+/** In YAML a text without quotes can look like a number, such as a uuid, so the parser has to say which is which. */
+const inexact = (text, path) => (isYaml(path) ? inexactScalars(parseDocument(text, { uniqueKeys: false })) : inexactNumbers(text));
 /** The target of a `$ref`: JSON, or YAML when the file name says so. */
 function parseTarget(text, path) {
     const json = parseJson(text);
@@ -484,7 +486,7 @@ function checkRepo(git, opts) {
         if (r.skipped)
             skipped.push({ file: label, reason: r.skipped });
     }
-    changes.push(...diffContent(oldContent, newContent, { numbers: inexactNumbers, unfollowed }));
+    changes.push(...diffContent(oldContent, newContent, { numbers: inexact, unfollowed }));
     // dbt
     /** A dbt_project.yml in the current folder, below it, or above it. */
     const governs = (p) => inScope(p) || git.prefix.startsWith(posix.dirname(p) === '.' ? '' : `${posix.dirname(p)}/`);

@@ -7264,7 +7264,7 @@ var require_public_api = __commonJS({
         return docs2;
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
-    function parseDocument3(source, options = {}) {
+    function parseDocument4(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options);
@@ -7290,7 +7290,7 @@ var require_public_api = __commonJS({
       } else if (options === void 0 && reviver && typeof reviver === "object") {
         options = reviver;
       }
-      const doc = parseDocument3(src, options);
+      const doc = parseDocument4(src, options);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log.warn(doc.options.logLevel, warning));
@@ -7326,7 +7326,7 @@ var require_public_api = __commonJS({
     }
     exports.parse = parse;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument3;
+    exports.parseDocument = parseDocument4;
     exports.stringify = stringify;
   }
 });
@@ -9252,7 +9252,7 @@ function diffContent(oldFiles, newFiles, { numbers = () => [], unfollowed = fals
         if (!old.broken.has(n.file)) addedItem(n, known, newBundle, add);
       } else if (n && w) {
         if (diffThing(n.system, w, n, what, "", add)) diffFields(w.fields, n.fields, { item: n, known, add, meta: "", around: [] });
-        if (canon(numbers(oldFiles[w.file])) !== canon(numbers(newFiles[n.file]))) add("CM900", "", `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
+        if (canon(numbers(oldFiles[w.file], w.file).sort()) !== canon(numbers(newFiles[n.file], n.file).sort())) add("CM900", "", `${cap(what)} has numbers with more than 15 digits that changed. The tool cannot compare them exactly.`);
       }
     }
   }
@@ -10858,6 +10858,7 @@ function inexactScalars(doc) {
   });
   return out;
 }
+var inexact = (text, path) => isYaml(path) ? inexactScalars((0, import_yaml3.parseDocument)(text, { uniqueKeys: false })) : inexactNumbers(text);
 function parseTarget(text, path) {
   const json = parseJson(text);
   if (json.ok || !isYaml(path)) return json;
@@ -11219,7 +11220,7 @@ function checkRepo(git, opts) {
     }
     if (r.skipped) skipped.push({ file: label, reason: r.skipped });
   }
-  changes.push(...diffContent(oldContent, newContent, { numbers: inexactNumbers, unfollowed }));
+  changes.push(...diffContent(oldContent, newContent, { numbers: inexact, unfollowed }));
   const governs = (p) => inScope(p) || git.prefix.startsWith(posix5.dirname(p) === "." ? "" : `${posix5.dirname(p)}/`);
   const oldFiles = [];
   const newFiles = [];

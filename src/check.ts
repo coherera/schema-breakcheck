@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, posix, resolve, sep } from 'node:path';
-import { visit, type Document } from 'yaml';
+import { parseDocument, visit, type Document } from 'yaml';
 import { Links, type Seen } from './links.js';
 import { asJson, parseSchemaYaml } from './yaml-schema.js';
 import { contentPlace, diffContent, isContent, unreadable } from './content.js';
@@ -66,6 +66,9 @@ function inexactScalars(doc: Document): string[] {
   });
   return out;
 }
+
+/** In YAML a text without quotes can look like a number, such as a uuid, so the parser has to say which is which. */
+const inexact = (text: string, path: string): string[] => (isYaml(path) ? inexactScalars(parseDocument(text, { uniqueKeys: false })) : inexactNumbers(text));
 
 /** The target of a `$ref`: JSON, or YAML when the file name says so. */
 function parseTarget(text: string, path: string): Parsed {
@@ -500,7 +503,7 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
     if (r.skipped) skipped.push({ file: label, reason: r.skipped });
   }
 
-  changes.push(...diffContent(oldContent, newContent, { numbers: inexactNumbers, unfollowed }));
+  changes.push(...diffContent(oldContent, newContent, { numbers: inexact, unfollowed }));
 
   // dbt
   /** A dbt_project.yml in the current folder, below it, or above it. */
