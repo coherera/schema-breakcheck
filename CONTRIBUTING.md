@@ -28,3 +28,5 @@ The `gate` check sums up a run. A failed fuzz job prints the command that repeat
 - A file that is added to `dist/` or taken out of it goes into `scripts/package-files.txt` too.
 - When the tool cannot decide, it reports `unknown`. It must never report `safe` instead.
 - Sign off each commit with `git commit -s`. This certifies the [Developer Certificate of Origin](https://developercertificate.org/).
+
+This line is a test of the CI tiers.
