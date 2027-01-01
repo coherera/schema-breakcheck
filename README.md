@@ -53,7 +53,7 @@ Needs Node 20 or newer, and git. In a repository with JSON Schema files or a dbt
 npx schema-breakcheck check
 ```
 
-That compares your working tree with the point where your branch left the main one. To name the revisions, or to compare two files without git:
+That compares your working tree with the merge base of `origin/HEAD`, `origin/main` or `origin/master`, the first that exists. To name the revisions, or to compare two files without git:
 
 ```sh
 npx schema-breakcheck check --base v1.4.0 --head HEAD --strict   # fail on warnings too
@@ -141,7 +141,7 @@ It always writes the result to the job summary. It posts one comment on the pull
 | `strict` | `false` | fail on warnings and on `unknown` too |
 | `schemas`, `dbt` | the files listed above | globs, one per line |
 | `comment` | `true` | post and update the comment |
-| `coremodels-link` | `true` | end the comment with the line about CoreModels when something is breaking |
+| `coremodels-link` | `true` | end the comment with the line about the schema visualizer and CoreModels when something is breaking |
 | `github-token` | `${{ github.token }}` | used for the comment |
 | `working-directory` | `.` | only files under this folder are checked |
 
@@ -163,7 +163,7 @@ diffDbt({ 'models/orders.yml': oldText }, { 'models/orders.yml': newText });
 
 ## Help us make it better
 
-The most useful thing you can send is a wrong answer: [the two versions of the schema and the line the tool printed](https://github.com/coherera/schema-breakcheck/issues/new/choose). Each one becomes a permanent test. If you would like to write code, the [good first issues](https://github.com/coherera/schema-breakcheck/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) say where to start and how we both know it is done. You get a first answer within two business days.
+The most useful thing you can send is a wrong answer: [the two versions of the schema and the line the tool printed](https://github.com/coherera/schema-breakcheck/issues/new/choose). When the answer was wrong, your example becomes a test that every later change has to pass. If you would like to write code, the [good first issues](https://github.com/coherera/schema-breakcheck/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) say where to start and how we both know it is done. You get a first answer within two business days; [MAINTAINERS.md](https://github.com/coherera/schema-breakcheck/blob/main/MAINTAINERS.md) says who answers, and how.
 
 ## License
 
