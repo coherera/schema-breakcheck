@@ -25,6 +25,7 @@ export const RULES = {
     JS901: 'unknown',
     JS902: 'unknown',
     JS903: 'unknown',
+    JS904: 'unknown',
     DBT001: 'breaking',
     DBT002: 'warning',
     DBT003: 'breaking',

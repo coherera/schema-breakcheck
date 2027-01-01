@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, posix, resolve, sep } from 'node:path';
-import { parseDocument, visit, type Document } from 'yaml';
+import { visit, type Document } from 'yaml';
 import { Links, type Seen } from './links.js';
+import { asJson, parseSchemaYaml } from './yaml-schema.js';
 import { describesModels, diffDbt, isProjectFile, isYaml, parseYaml } from './dbt.js';
 import { Git, UserError, type Entry } from './git.js';
 import { diffSchemas, idsOf, type Finder, type SchemaDiffOptions } from './json-schema.js';
 import { change, CLASS_ORDER, summarize, type Change, type Summary } from './types.js';
-import { addressOf, fileUrl, globToRegExp, inSkippedDir, isUrl, own, readings, roughUrl } from './util.js';
+import { addressOf, canon, fileUrl, globToRegExp, inSkippedDir, isObj, isUrl, own, readings, roughUrl } from './util.js';
 
 export interface Report extends Summary {
   /** The most serious class, or `no-files` when there was nothing to check. */
@@ -29,12 +30,12 @@ export interface CheckOptions {
 
 const MAX_JSON = 20 * 1024 * 1024;
 
-type Parsed = { ok: true; value: unknown; bigNumbers: string[] } | { ok: false; reason: string };
+type Parsed = { ok: true; value: unknown; bigNumbers: string[]; odd: string[]; short?: Map<string, boolean> } | { ok: false; reason: string };
 
 export function parseJson(text: string): Parsed {
   try {
     const value: unknown = JSON.parse(text.replace(/^\ufeff/, ''));
-    return { ok: true, value, bigNumbers: inexactNumbers(text) };
+    return { ok: true, value, bigNumbers: inexactNumbers(text), odd: [] };
   } catch {
     // The engine's own message quotes the file, so it is not repeated here.
     return { ok: false, reason: text.trim() === '' ? 'the file is empty' : 'not valid JSON' };
@@ -69,12 +70,30 @@ function inexactScalars(doc: Document): string[] {
 function parseTarget(text: string, path: string): Parsed {
   const json = parseJson(text);
   if (json.ok || !isYaml(path)) return json;
+  const y = parseSchemaYaml(text);
+  return y.ok ? { ok: true, value: y.value, bigNumbers: inexactScalars(y.doc), odd: y.odd, short: y.short } : y;
+}
+
+/** A schema file, by its name: YAML, or else JSON. */
+export function parseSchema(text: string, path: string): Parsed {
+  if (!isYaml(path)) return parseJson(text);
+  const y = parseSchemaYaml(text);
+  if (!y.ok) return y;
+  const json = asJson(y.value);
+  return json.ok ? { ok: true, value: json.value, bigNumbers: inexactScalars(y.doc), odd: y.odd, short: y.short } : json;
+}
+
+/**
+ * One file that was read and that is not plainly JSON, with all it holds, so that a change of either one shows. Nothing
+ * for every other file.
+ */
+const oddness = (p: Parsed): string[] => (p.ok && p.odd.length > 0 ? [JSON.stringify([p.odd, cycleSafe(p.value)])] : []);
+
+function cycleSafe(value: unknown): string {
   try {
-    const doc = parseDocument(text, { merge: true, prettyErrors: false });
-    if (doc.errors.length > 0) return { ok: false, reason: 'not valid YAML' };
-    return { ok: true, value: doc.toJS({ maxAliasCount: 100 }) as unknown, bigNumbers: inexactScalars(doc) };
+    return canon(value);
   } catch {
-    return { ok: false, reason: 'not valid YAML' };
+    return 'goes round in a circle';
   }
 }
 
@@ -205,14 +224,16 @@ export class Targets implements Finder {
     return this.all;
   };
 
-  /** Numbers JavaScript would round, in the files read since the last call. */
-  takeBigNumbers(): string[] {
-    const out = [...this.used].flatMap((path) => {
+  /** Numbers JavaScript would round, and what is odd, in the files read since the last call. */
+  take(): { bigNumbers: string[]; odd: string[]; short: Map<string, boolean> } {
+    const read = [...this.used].map((path) => this.get(path) as Parsed);
+    const short = new Map<string, boolean>();
+    for (const path of this.used) {
       const p = this.get(path);
-      return p?.ok ? p.bigNumbers : [];
-    });
+      if (p?.ok) for (const [key, plain] of p.short ?? []) short.set(JSON.stringify([path, key]), plain);
+    }
     this.used.clear();
-    return out;
+    return { bigNumbers: read.flatMap((p) => (p.ok ? p.bigNumbers : [])), odd: read.flatMap(oddness), short };
   }
 }
 
@@ -223,21 +244,48 @@ function finish(changes: Change[], found: number, skipped: Report['skipped'], no
   return { result: found === 0 && sorted.length === 0 ? 'no-files' : s.class, ...s, changes: sorted, checked: found - skipped.length, found, skipped, notes };
 }
 
+const ODD = 'This file, or one that its $ref leads to, is YAML with something that JSON cannot hold or that YAML readers take in different ways, such as a date without quotes, yes or no, a key that is not text, a tag or a merge key. The tool cannot judge what the change means to every reader.';
+
 /** One JSON Schema file in two revisions, as text. */
-function compareSchema(oldText: string, newText: string | undefined, opts: SchemaDiffOptions & { label: string; old: Targets; now: Targets }): { changes: Change[]; skipped?: string } {
-  const o = parseJson(oldText);
+function compareSchema(oldText: string, newText: string | undefined, opts: SchemaDiffOptions & { file: string; oldFile: string; label: string; old: Targets; now: Targets }): { changes: Change[]; skipped?: string } {
   if (newText === undefined) return { changes: diffSchemas({}, undefined, opts) };
-  const n = parseJson(newText);
+  const o = parseSchema(oldText, opts.oldFile);
+  const n = parseSchema(newText, opts.file);
   if (!o.ok || !n.ok) {
     const reason = !n.ok ? `could not be parsed: ${n.reason}` : `the old revision could not be parsed: ${o.ok ? '' : o.reason}`;
-    if (oldText === newText) return { changes: [], skipped: isYaml(opts.label) ? 'it is not JSON. The tool reads YAML only where a $ref leads to it, so a change in what this file refers to is not seen' : `${reason} (the same in both revisions)` };
+    if (oldText === newText) return { changes: [], skipped: `${reason} (the same in both revisions)` };
     return { changes: [change('JS902', opts.label, '', `${n.ok ? reason.replace(/^t/, 'T') : `This file ${reason}`}.`)], skipped: reason };
   }
   const changes = diffSchemas(o.value, n.value, opts);
-  const big = (p: string[], t: Targets): string => [...p, ...t.takeBigNumbers()].sort().join(' ');
-  if (big(o.bigNumbers, opts.old) !== big(n.bigNumbers, opts.now)) changes.push(change('JS900', opts.label, '', 'Numbers with more than 15 digits changed. The tool cannot compare them exactly.'));
+  const [before, after] = [opts.old.take(), opts.now.take()];
+  const sorted = (a: string[], b: string[]): string => JSON.stringify([...a, ...b].sort());
+  if (sorted(o.bigNumbers, before.bigNumbers) !== sorted(n.bigNumbers, after.bigNumbers)) changes.push(change('JS900', opts.label, '', 'Numbers with more than 15 digits changed. The tool cannot compare them exactly.'));
+  const [was, is] = [sorted(oddness(o), before.odd), sorted(oddness(n), after.odd)];
+  // A key `y` or `n` that stays in its place and gains or loses its quotes.
+  const gained = (was: Map<string, boolean> | undefined, is: Map<string, boolean> | undefined): boolean => [...(is ?? [])].some(([key, plain]) => (was?.get(key) ?? plain) !== plain);
+  const requoted = gained(o.short, n.short) || gained(before.short, after.short);
+  if (requoted || ((was !== '[]' || is !== '[]') && (was !== is || changes.length > 0))) {
+    // A proof holds for one reading of the files, and there are several.
+    return { changes: [...changes.filter((c) => c.class !== 'safe'), change('JS904', opts.label, '', ODD)] };
+  }
   return { changes };
 }
+
+/** Top-level keys of dbt property files other than `models`. A file that has no other keys is no JSON Schema. */
+const DBT_KEYS = new Set(['version', 'sources', 'seeds', 'snapshots', 'macros', 'exposures', 'metrics', 'semantic_models', 'analyses', 'groups', 'saved_queries', 'unit_tests']);
+
+function topKeys(text: string): string[] {
+  const y = parseSchemaYaml(text);
+  return y.ok && isObj(y.value) ? Object.keys(y.value) : [];
+}
+
+/** Could this revision of a file have been a schema? Only what holds nothing but the keys of dbt files could not. */
+function maySaySomething(text: string): boolean {
+  const y = parseSchemaYaml(text);
+  return !(y.ok && isObj(y.value) && Object.keys(y.value).every((k) => k === 'models' || DBT_KEYS.has(k)));
+}
+
+const onlyDbtKeys = (keys: string[]): boolean => keys.some((k) => k !== 'version') && keys.every((k) => DBT_KEYS.has(k));
 
 /** Does this file name a draft? One that cannot be parsed is judged on its text, with the escapes in it resolved. */
 function saysSchema(text: string): boolean {
@@ -258,6 +306,9 @@ export function runCheck(opts: CheckOptions): Report {
 /** Files without an extension are searched for an `$id` when there are not too many of them, and not when they are big. */
 const MAX_BARE = 2000;
 const MAX_BARE_SIZE = 2 ** 20;
+
+/** The names of schema files when no `--schemas` is given. */
+const SCHEMA_NAME = /\.schema\.(json|ya?ml)$/;
 
 const NO_WAY = 'it is a symbolic link that does not lead to a file in the repository';
 const STRAYED = 'This file is a symbolic link that changed and that cannot be followed inside the repository, so it cannot be compared.';
@@ -302,8 +353,8 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
 
   const isLink = (e: Entry | undefined): boolean => e?.mode === '120000';
   const isFile = (e: Entry): boolean => e.mode.startsWith('100');
-  const namedSchema = (p: string): boolean => (schemaGlobs.length > 0 ? matches(schemaGlobs, p) : inScope(p) && p.endsWith('.schema.json'));
-  const maybeSchema = (e: Entry): boolean => e.mode !== '160000' && !inSkippedDir(e.path) && (namedSchema(e.path) || (schemaGlobs.length === 0 && inScope(e.path) && e.path.endsWith('.json')));
+  const namedSchema = (p: string): boolean => (schemaGlobs.length > 0 ? matches(schemaGlobs, p) : inScope(p) && SCHEMA_NAME.test(p));
+  const maybeSchema = (e: Entry): boolean => e.mode !== '160000' && !inSkippedDir(e.path) && !isProjectFile(e.path) && (namedSchema(e.path) || (schemaGlobs.length === 0 && inScope(e.path) && e.path.endsWith('.json')));
   const sizes = git.sizes([...oldTree.values(), ...newTree.values()].filter((e) => isFile(e) && maybeSchema(e)));
   const tooBig = (e: Entry): boolean => maybeSchema(e) && !namedSchema(e.path) && (sizes.get(e.oid) ?? 0) > MAX_JSON;
   const maybeDbt = (e: Entry): boolean => !inSkippedDir(e.path) && !isProjectFile(e.path) && (dbtGlobs.length > 0 ? matches(dbtGlobs, e.path) : inScope(e.path) && isYaml(e.path));
@@ -320,6 +371,17 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   const notes: string[] = [];
   let found = 0;
 
+  // Which files are dbt files
+  const projects = new Set<string>();
+  for (const e of [...oldTree.values(), ...newTree.values()]) if (isProjectFile(e.path) && !inSkippedDir(e.path)) projects.add(posix.dirname(e.path));
+  const inProject = (p: string): boolean => {
+    for (let d = posix.dirname(p); ; d = posix.dirname(d)) {
+      if (projects.has(d)) return true;
+      if (d === '.' || d === '/') return false;
+    }
+  };
+  const maybeModels = (e: Entry | undefined): e is Entry => !!e && maybeDbt(e) && (dbtGlobs.length > 0 || inProject(e.path));
+  const isDbt = (e: Entry | undefined): boolean => maybeModels(e) && describesModels(text(e));
   // JSON Schema
   const targets = (tree: Map<string, Entry>, links: Links): Targets => {
     return new Targets(
@@ -359,8 +421,23 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
     const [a, b] = [oldLinks.walk(e.via.link), newLinks.walk(e.via.link)];
     return !!a && !!b && 'path' in a && 'path' in b && a.path === b.path;
   };
+  /** Under a dbt project, a file with nothing but the keys of dbt property files. */
+  const isOtherDbt = (e: Entry | undefined): boolean => !!e && isFile(e) && isYaml(e.path) && inProject(e.path) && onlyDbtKeys(topKeys(content(e)));
+  let unreadDbt = 0;
   for (const { old, now } of pairs) {
     const label = (now ?? old)?.path as string;
+    if (isDbt(old) || isDbt(now)) {
+      // dbt files stay dbt files. One that was or becomes a JSON Schema is not compared as either.
+      const schema = [old, now].find((e) => e && !isDbt(e) && isSchema(e) && isFile(e) && maySaySomething(content(e)));
+      if (schema && old && now) changes.push(change('JS904', label, '', 'This file is a JSON Schema in one revision and a dbt file in the other, so it cannot be compared.'));
+      // A schema file that becomes a dbt file in another place is gone for whoever read it.
+      continue;
+    }
+    if ([old, now].some((e) => e && maybeSchema(e)) && [old, now].every((e) => !e || isOtherDbt(e))) {
+      // Not counted as found: a run that looked at nothing else has to say `no-files`, not `safe`.
+      if (old?.oid !== now?.oid) unreadDbt++;
+      continue;
+    }
     if ([old, now].every((e) => !e || seenElsewhere(e)) && (!old || !now || old.real === now.real)) continue;
     if (!isSchema(old) && !isSchema(now)) {
       if ([old, now].some((e) => e && maybeSchema(e)) && strayed(old, now)) {
@@ -384,7 +461,7 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
     }
     if (old && now && old.path !== now.path) changes.push(change('JS021', label, '', `The schema file moved here from ${old.path}. Anyone who reads it by its path has to follow.`));
     if (!old) {
-      const parsed = parseJson(text(now) ?? '');
+      const parsed = parseSchema(text(now) ?? '', now?.path as string);
       if (!parsed.ok) {
         skipped.push({ file: label, reason: `could not be parsed: ${parsed.reason}` });
         changes.push(change('JS902', label, '', `This file could not be parsed: ${parsed.reason}.`));
@@ -403,16 +480,6 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   }
 
   // dbt
-  const projects = new Set<string>();
-  for (const e of [...oldTree.values(), ...newTree.values()]) if (isProjectFile(e.path) && !inSkippedDir(e.path)) projects.add(posix.dirname(e.path));
-  const inProject = (p: string): boolean => {
-    for (let d = posix.dirname(p); ; d = posix.dirname(d)) {
-      if (projects.has(d)) return true;
-      if (d === '.' || d === '/') return false;
-    }
-  };
-  const maybeModels = (e: Entry | undefined): e is Entry => !!e && maybeDbt(e) && (dbtGlobs.length > 0 || inProject(e.path));
-  const isDbt = (e: Entry | undefined): boolean => maybeModels(e) && describesModels(text(e));
   /** A dbt_project.yml in the current folder, below it, or above it. */
   const governs = (p: string): boolean => inScope(p) || git.prefix.startsWith(posix.dirname(p) === '.' ? '' : `${posix.dirname(p)}/`);
   const oldFiles: [string, string][] = [];
@@ -467,8 +534,9 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
   }
   changes.push(...diffDbt(Object.fromEntries(oldFiles), Object.fromEntries(newFiles)).filter((c) => !isProjectFile(c.file) || governs(c.file)));
 
-  const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && p.endsWith('.schema.json')).length;
-  if (ignored > 0) notes.push(`Not looked at: ${ignored} *.schema.json file(s) inside node_modules, target, dbt_packages or dist.`);
+  const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && SCHEMA_NAME.test(p)).length;
+  if (ignored > 0) notes.push(`Not looked at: ${ignored} schema file(s) (*.schema.json, *.schema.yaml, *.schema.yml) inside node_modules, target, dbt_packages or dist.`);
+  if (unreadDbt > 0) notes.push(`Not looked at: ${unreadDbt} changed dbt property file(s) without models: that have the name of a schema file.`);
   if (described > 0 && described === found) notes.push('No JSON Schema or dbt model files were found, only dbt_project.yml.');
   if (git.treeId(mergeBase) === git.treeId(headTree)) notes.push('The base and the head have the same content, so there was nothing to compare.');
   return finish(changes, found, skipped, notes);

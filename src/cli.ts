@@ -5,11 +5,11 @@ import { exitCode, runCheck, runDiff, type Report } from './check.js';
 import { plain, toJson, toMarkdown, toText } from './format.js';
 import { UserError } from './git.js';
 
-const USAGE = `Report breaking changes in JSON Schema files and dbt property YAML.
+const USAGE = `Report breaking changes in JSON Schema files (JSON or YAML) and dbt property YAML.
 
 Usage:
   schema-breakcheck check [--base <git ref>] [--head <git ref>] [options]
-  schema-breakcheck diff <old.json> <new.json> [options]
+  schema-breakcheck diff <old> <new> [options]          (two JSON Schema files, .json or .yaml)
 
 Options:
   --base <ref>       compare with the merge base of this ref

@@ -67,6 +67,7 @@ Draft 6 is read like draft 7. In the drafts before 6 a schema can be named by `i
 | JS903 | `exclusiveMinimum` or `exclusiveMaximum` written as a boolean (draft 4), when it or its limit changed | unknown |
 | JS901 | a `$ref` that cannot be resolved inside the repository, when its text changed or only one revision can resolve it; a `$ref` to something in the repository that changed and cannot be read, or whose `$id` several different files have; a `$ref` that matches the name of a file only when case, or the way an accent is written, is ignored, when that file changed | unknown |
 | JS902 | a file that cannot be parsed, or a symbolic link that changed and cannot be followed inside the repository | unknown |
+| JS904 | a YAML file with something that JSON cannot hold or that YAML readers take in different ways, see [Schema files written in YAML](#schema-files-written-in-yaml); or a file that is a JSON Schema in one revision and a dbt file in the other | unknown |
 
 **JS900 is also reported when**
 
@@ -193,7 +194,17 @@ References, `$id`s and the paths of files are compared as addresses and not as t
 
 In the path of a file no character has a meaning of its own, so `b%40c.json` is `b@c.json`, and a query after it may be meant for that file. The second to fourth rows, and the sixth, count only for a reference that leads to nothing by the first.
 
-**What is not seen.** A schema file is read as JSON. One that is written in YAML and that you name with `--schemas` is listed as skipped, or is JS902 when its own text changed. When its text did not change but the target of a `$ref` in it did, nothing is reported apart from the line that it was skipped. YAML is read only as the target of a `$ref` in a JSON schema.
+### Schema files written in YAML
+
+A `*.schema.yaml` or `*.schema.yml` file, and a YAML file that `--schemas` matches, is compared like a JSON file: the same rules, the same classes, the same exit code. Which files are read as YAML goes by their name, `.yaml` or `.yml`.
+
+- **dbt files stay dbt files.** A file with a top-level `models:` in a dbt project is compared by the DBT rules. Below a dbt project, a file with no other top-level keys than those of dbt property files (`version`, `sources`, `seeds`, `snapshots`, `macros`, `exposures`, `metrics`, `semantic_models`, `analyses`, `groups`, `saved_queries`, `unit_tests`) is not read. When such a file has the name of a schema file and changed, a note says how many there are. `dbt_project.yml` is never a schema.
+- **A file that cannot be read** is JS902 when its text changed: no YAML, more than one document, a key twice, an empty file, more aliases than the parser expands, or an alias inside its own anchor.
+- **JS904** is reported when a file, or a YAML file that its `$ref` leads to, holds one of these, and either that file or what the tool found changed: a date or time without quotes; `yes`, `no`, `on`, `off` without quotes, and `true`, `false`, `null` in capitals that YAML does not name, such as `tRue`; `y` or `n` without quotes as a value; a number that YAML 1.1 and 1.2 do not both read as JSON would (`012`, `1_000`, `1,000`, `1:30`, `0x1F`, `+1`, `.5`, `1e3`, `.inf`, `.nan`); text that starts with `:`; a key that is not text, such as `200:`; a tag of its own, such as `!Ref` or `!!binary`; a merge key `<<`; a `%YAML` directive; or the characters U+0085, U+2028 and U+2029.
+- Beside JS904, what is `breaking` or a `warning` is still listed, as the tool's own reading of the file has it. **Nothing is `safe` there.**
+- `y` and `n` as keys are read as text, as most readers do. A key that gains or loses quotes there is JS904, also in a YAML file that a `$ref` leads to.
+
+**What is not seen.** A YAML file that has another name, and that `--schemas` does not match, is read only as the target of a `$ref`. A `$schema` inside it does not change that. A file that cannot be parsed and has the same text in both revisions is listed as skipped, also when the target of a `$ref` in it changed.
 
 **Symbolic links.** A link to a file or a folder in the repository is followed, and what it leads to is compared, for schemas and for dbt files. A relative `$ref` in a linked schema is looked up next to the link and next to the file. A link that leads out of the repository, into a submodule or nowhere is listed as skipped, and is JS902 or DBT902 when it changed.
 
