@@ -63,6 +63,7 @@ Draft 6 is read like draft 7. In the drafts before 6 a schema can be named by `i
 | JS019 | `anyOf`: branches only added | warning |
 | JS020 | `anyOf` or `allOf` where exactly one branch differs, in the same place, and every change inside it is `safe` or `warning`; `oneOf` where exactly one branch differs, in the same place, and only in JS017 keywords (a branch that accepts more can make data match twice) | the class of those changes |
 | JS021 | schema file moved, as git's rename detection sees it. Its content is compared with the new place as well | warning |
+| JS022 | definition in `$defs` or `definitions` removed while `--definitions public` is on (or the Action's `definitions: public` input) | breaking |
 | JS900 | any other change inside `allOf`, `anyOf` or `oneOf` (the order of the branches means nothing); a keyword such as `type`, `properties` or `items` that moved from a schema into one of them, or out of it; any change inside `not`, `if`/`then`/`else`, `propertyNames`, `contains`, `prefixItems`, `dependent*`, `unevaluated*`, or in a keyword not listed here. See also the list below | unknown |
 | JS903 | `exclusiveMinimum` or `exclusiveMaximum` written as a boolean (draft 4), when it or its limit changed | unknown |
 | JS901 | a `$ref` that cannot be resolved inside the repository, when its text changed or only one revision can resolve it; a `$ref` to something in the repository that changed and cannot be read, or whose `$id` several different files have; a `$ref` that matches the name of a file only when case, or the way an accent is written, is ignored, when that file changed | unknown |
@@ -73,7 +74,7 @@ Draft 6 is read like draft 7. In the drafts before 6 a schema can be named by `i
 
 - a property was added and the tool cannot prove that this is safe. The message says what stands in the way
 - a number with more than 15 digits changed, because JavaScript would round it. In YAML this includes numbers written like `0x1F` and `0o17` that are as large
-- a definition in `$defs` or `definitions` that nothing in its file uses was removed, or changed in a way that is not `safe`
+- a definition in `$defs` or `definitions` that nothing in its file uses was removed, or changed in a way that is not `safe` (unless `--definitions public` is on: then it is compared like any other schema, and a removal is JS022)
 - `additionalProperties`, `items` or a pattern was removed from a schema that uses `unevaluatedProperties` or `unevaluatedItems`
 - two keywords differ and no rule above says something about it
 - keywords beside a `$ref` changed in draft 7 or older (the draft ignores them, some validators do not), or overlap with the target in a way that cannot be compared

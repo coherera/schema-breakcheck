@@ -342,6 +342,82 @@ describe('$ref', () => {
     expect(diff(lib(props({})), lib(props({ a: str })))).toEqual(['JS002 /$defs/d/properties/a']);
     expect(diff({}, lib(str))).toEqual([]);
   });
+  it('compares unused definitions as public when asked, without duplicating used ones or hanging on circles', () => {
+    const pub = { file: 'a.schema.json', definitions: 'public' as const };
+    // Default stays JS900; public compares unused definitions and reports removals as JS022.
+    expect(diffJsonSchema({ $defs: { d: str } }, { $defs: { d: { type: 'integer' } } }, pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS005', '/$defs/d/type', 'breaking']]);
+    expect(diffJsonSchema({ $defs: { d: { type: 'integer' } } }, { $defs: { d: { type: 'number' } } }, pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS006', '/$defs/d/type', 'warning']]);
+    expect(diffJsonSchema({ $defs: { d: props({}) } }, { $defs: { d: props({ a: str }) } }, pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS002', '/$defs/d/properties/a', 'safe']]);
+    expect(diffJsonSchema({ $defs: { d: str } }, {}, pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS022', '/$defs/d', 'breaking']]);
+    // A definition moved from $defs to definitions is matched instead of reported removed.
+    expect(diffJsonSchema({ $defs: { d: str } }, { definitions: { d: { type: 'integer' } } }, pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS005', '/$defs/d/type', 'breaking']]);
+    // A definition used from the root is reported once.
+    const used = (t: string): S => ({ properties: { a: { $ref: '#/$defs/d' } }, $defs: { d: { type: t } } });
+    expect(diffJsonSchema(used('string'), used('integer'), pub).map((c) => [c.rule, c.pointer])).toEqual([['JS005', '/properties/a/type']]);
+    // Definitions referring to each other in a circle terminate cleanly.
+    const cycle = (maxLength: number): S => ({
+      $defs: {
+        a: { type: 'object', properties: { name: { type: 'string', maxLength }, b: { $ref: '#/$defs/b' } } },
+        b: { type: 'object', properties: { a: { $ref: '#/$defs/a' } } },
+      },
+    });
+    expect(diffJsonSchema(cycle(10), cycle(5), pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS009', '/$defs/a/properties/name/maxLength', 'breaking']]);
+    // 200 mutually-referencing unused definitions report one finding each without echo duplication.
+    const n = 200;
+    const big = (maxLength: number): S => ({
+      $defs: Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [
+          `d${i}`,
+          { type: 'object', properties: { v: { type: 'string', maxLength }, next: { $ref: `#/$defs/d${(i + 1) % n}` } } },
+        ]),
+      ),
+    });
+    const bigRes = diffJsonSchema(big(10), big(5), pub);
+    expect(bigRes).toHaveLength(n);
+    expect(bigRes.every((c) => c.rule === 'JS009')).toBe(true);
+    // Sibling constraint on a $ref site pointing to another unused definition is still checked.
+    const withSibling = (minLength: number): S => ({
+      $defs: {
+        a: { type: 'object', properties: { name: { $ref: '#/$defs/b', minLength } } },
+        b: { type: 'string' },
+      },
+    });
+    expect(diffJsonSchema(withSibling(1), withSibling(5), pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS009', '/$defs/a/properties/name/minLength', 'breaking']]);
+    // Adding a sibling constraint beside a $ref pointing to another unused definition is still checked.
+    const noSibling: S = { $defs: { a: { type: 'object', properties: { name: { $ref: '#/$defs/b' } } }, b: { type: 'string' } } };
+    expect(diffJsonSchema(noSibling, withSibling(5), pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS009', '/$defs/a/properties/name/minLength', 'breaking']]);
+    // Overlapping split sibling next to a $ref pointing to another unused definition reports the sibling without duplicating b.
+    const splitSibling = (aMin: number, bMin: number): S => ({
+      $defs: {
+        a: { type: 'object', properties: { name: { $ref: '#/$defs/b', minLength: aMin } } },
+        b: { type: 'string', minLength: bMin },
+      },
+    });
+    expect(diffJsonSchema(splitSibling(1, 2), splitSibling(5, 3), pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([
+      ['JS009', '/$defs/a/properties/name/minLength', 'breaking'],
+      ['JS009', '/$defs/b/minLength', 'breaking'],
+    ]);
+    // Unused alias retargeting from one unused definition to another is still compared.
+    const retarget = (target: string): S => ({
+      $defs: {
+        a: { $ref: `#/$defs/${target}` },
+        b: { type: 'string' },
+        c: { type: 'integer' },
+      },
+    });
+    expect(diffJsonSchema(retarget('b'), retarget('c'), pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS005', '/$defs/a/type', 'breaking']]);
+    // Draft-7 ignored sibling changed beside a $ref pointing to another unused definition is still reported.
+    const d7Sibling = (maxLength: number): S => ({
+      $schema: 'http://json-schema.org/draft-07/schema#',
+      $defs: {
+        a: { type: 'object', properties: { name: { $ref: '#/$defs/b', maxLength } } },
+        b: { type: 'string' },
+      },
+    });
+    expect(diffJsonSchema(d7Sibling(10), d7Sibling(5), pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS900', '/$defs/a/properties/name', 'unknown']]);
+    // Rejects unknown definitions modes.
+    expect(() => diffJsonSchema({}, {}, { definitions: 'bad' as 'public' })).toThrow(/Unknown definitions mode/);
+  });
 });
 
 it('summarize puts the most serious class first', () => {

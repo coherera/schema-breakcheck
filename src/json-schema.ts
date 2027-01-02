@@ -776,8 +776,10 @@ function sites(node: Node): unknown[] {
 }
 
 class Differ {
-  constructor(private prover: Prover) {}
+  constructor(private prover: Prover, private stopAt?: ReadonlySet<string>) {}
 
+  private topKey: string | undefined;
+  private raw = 0;
   private cache = new Map<string, Found[]>();
   private active = new Set<string>();
   /** Pairs `same` has settled, so each part of a large schema is walked once and not once per `anyOf`. */
@@ -797,12 +799,42 @@ class Differ {
     return `${placeOf(a)}:${placeOf(b)}`;
   }
 
+  diffDefinition(old: Node, now: Node): Found[] {
+    const o = old.ctx.side.enter(old.v, old.ctx);
+    const n = now.ctx.side.enter(now.v, now.ctx);
+    this.topKey = this.pair(o, n);
+    try {
+      return this.diff(old, now);
+    } finally {
+      this.topKey = undefined;
+    }
+  }
+
+  private stopsAtCovered(o: Node, n: Node, key: string): boolean {
+    if (!this.stopAt || this.raw !== 0) return false;
+    if (key !== this.topKey && this.stopAt.has(key)) return true;
+    const seen = new Set<string>([key]);
+    let [co, cn] = [o, n];
+    for (;;) {
+      const [so, sn] = [pureStep(co), pureStep(cn)];
+      if (!so && !sn) return false;
+      co = so ? so.ctx.side.enter(so.v, so.ctx) : co;
+      cn = sn ? sn.ctx.side.enter(sn.v, sn.ctx) : cn;
+      const k = this.pair(co, cn);
+      if (k !== this.topKey && this.stopAt.has(k)) return true;
+      if (seen.has(k)) return false;
+      seen.add(k);
+    }
+  }
+
   /** Pointers in the result are relative to this place. Recursion through `$ref` ends at a pair already being compared. */
   diff(old: Node, now: Node): Found[] {
     const o = old.ctx.side.enter(old.v, old.ctx);
     const n = now.ctx.side.enter(now.v, now.ctx);
     const key = this.pair(o, n);
-    const known = this.cache.get(key);
+    if (this.stopsAtCovered(o, n, key)) return [];
+    const cacheKey = this.stopAt && this.raw > 0 ? `r:${key}` : key;
+    const known = this.cache.get(cacheKey);
     if (known) return known;
     if (this.active.has(key)) return [];
     this.active.add(key);
@@ -813,7 +845,7 @@ class Differ {
       out = [...out].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_FOUND);
       out.push({ rule: 'JS900', pointer: '', message: `More than ${MAX_FOUND} changes here; the rest are not listed.` });
     }
-    this.cache.set(key, out);
+    this.cache.set(cacheKey, out);
     return out;
   }
 
@@ -873,7 +905,13 @@ class Differ {
     const [was, now] = [a[i] as Node, b[i] as Node];
     // In oneOf a branch that accepts more can make a value match twice, so nothing but annotations may differ.
     if (k === 'oneOf' && !this.equals(was, now, undefined, true)) return undefined;
-    const found = this.diff(was, now);
+    this.raw++;
+    let found: Found[];
+    try {
+      found = this.diff(was, now);
+    } finally {
+      this.raw--;
+    }
     const blocks = found.find((f) => classOf(f) === 'breaking' || classOf(f) === 'unknown' || (k === 'oneOf' && (f.inner ?? f.rule) !== 'JS017'));
     if (blocks) return `Branch ${i}: ${blocks.message}`;
     return found.map((f) => ({ ...f, rule: 'JS020', inner: f.inner ?? f.rule, cls: classOf(f), pointer: `/${i}${f.pointer}` }));
@@ -1126,7 +1164,14 @@ class Differ {
           continue;
         }
         const was = known.length > 0 ? known : covered === 'schema' || covered === 'bad' ? [rest as Node] : covered === 'open' && ra?.has(name) ? [ANY] : [];
-        const compared = was.map((w) => this.diff(w, node));
+        this.raw++;
+        const compared = (() => {
+          try {
+            return was.map((w) => this.diff(w, node));
+          } finally {
+            this.raw--;
+          }
+        })();
         const fits = compared.find((found) => found.every(wider));
         if (compared.length > 0 && !fits) {
           const judge = known.length > 0 ? 'A pattern in patternProperties' : covered === 'open' ? 'required' : `${a.has('additionalProperties') ? 'additionalProperties' : 'unevaluatedProperties'}`;
@@ -1289,6 +1334,12 @@ function constForm(v: Obj): Obj {
 
 const besidesRef = (o: Obj, loose: boolean): string[] => Object.keys(o).filter((k) => k !== '$ref' && !DEFS.includes(k) && !(loose && isAnnotation(k)));
 
+/** One `$ref` step only when the node has no sibling keywords (assertions, annotations, or Draft-7 ignored siblings). */
+function pureStep(n: Node): Node | undefined {
+  if (!isObj(n.v) || typeof n.v.$ref !== 'string' || besidesRef(n.v, false).length > 0) return undefined;
+  return n.ctx.side.resolve(n.v.$ref, n.ctx);
+}
+
 /** The schema behind a `$ref` that stands alone. Undefined when such `$ref`s only lead back to each other: that means nothing. */
 function follow(node: Node, loose: boolean): Node | undefined {
   const seen = new Set<string>();
@@ -1424,6 +1475,8 @@ export interface SchemaDiffOptions {
   now?: Finder;
   /** Name printed in the result, when it differs from the path used to resolve `$ref`. */
   label?: string;
+  /** Set to `public` to compare unused definitions as if external schemas refer to them. */
+  definitions?: 'public' | undefined;
 }
 
 /** For a schema of which the tool may not know everything that judges a value, with the reason. */
@@ -1456,6 +1509,8 @@ export function idsOf(schema: unknown, file: string): { ids: string[]; hidden: s
 }
 
 export function diffSchemas(oldSchema: unknown, newSchema: unknown, opts: SchemaDiffOptions = {}): Change[] {
+  if (opts.definitions !== undefined && opts.definitions !== 'public') throw new Error(`Unknown definitions mode ${JSON.stringify(opts.definitions)}. Use "public".`);
+  const publicDefs = opts.definitions === 'public';
   const file = opts.file ?? '';
   const label = opts.label ?? file;
   if (oldSchema === undefined) return [];
@@ -1468,19 +1523,35 @@ export function diffSchemas(oldSchema: unknown, newSchema: unknown, opts: Schema
     // Definitions nothing in this file uses may still be used from outside it.
     const used = reached(old);
     const unused = definitions(old).filter((d) => !used.has(placeOf(d.node)));
-    const differ = new Differ(new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated));
+    const prover = new Prover([old, ...unused.map((d) => d.node)], () => old.ctx.side.unevaluated);
+    const differ = new Differ(prover);
     let found = [...differ.diff(old, now)];
 
-    for (const { node, path } of unused) {
+    const nextOf = ({ path }: { path: string[] }): Node | undefined =>
+      locate(now, path) ?? locate(now, path.with(-2, path.at(-2) === '$defs' ? 'definitions' : '$defs'));
+    const pairKey = (a: Node, b: Node): string => `${placeOf(a.ctx.side.enter(a.v, a.ctx))}:${placeOf(b.ctx.side.enter(b.v, b.ctx))}`;
+    const stopAt = publicDefs
+      ? new Set(
+          unused.flatMap((d) => {
+            const next = nextOf(d);
+            return next === undefined ? [] : [pairKey(d.node, next)];
+          }),
+        )
+      : undefined;
+    const defDiffer = publicDefs ? new Differ(prover, stopAt) : differ;
+
+    for (const d of unused) {
+      const { node, path } = d;
       const at = ptr(...path);
       const name = path.at(-1) as string;
-      const next = locate(now, path) ?? locate(now, path.with(-2, path.at(-2) === '$defs' ? 'definitions' : '$defs'));
+      const next = nextOf(d);
       if (next === undefined) {
-        found.push({ rule: 'JS900', pointer: at, message: `Definition ${show(name)} was removed. Nothing in this file uses it, but another file might.` });
+        if (publicDefs) found.push({ rule: 'JS022', pointer: at, message: `Definition ${show(name)} was removed.` });
+        else found.push({ rule: 'JS900', pointer: at, message: `Definition ${show(name)} was removed. Nothing in this file uses it, but another file might.` });
         continue;
       }
-      const inside = differ.diff(node, next);
-      if (inside.every((f) => classOf(f) === 'safe')) found.push(...inside.map((f) => ({ ...f, pointer: at + f.pointer })));
+      const inside = publicDefs ? defDiffer.diffDefinition(node, next) : differ.diff(node, next);
+      if (publicDefs || inside.every((f) => classOf(f) === 'safe')) found.push(...inside.map((f) => ({ ...f, pointer: at + f.pointer })));
       else found.push({ rule: 'JS900', pointer: at, message: `Definition ${show(name)} changed. Nothing in this file uses it, but another file might.` });
     }
     if (differ.redrafted && !found.some((f) => ['breaking', 'unknown'].includes(classOf(f)))) found.push({ rule: 'JS900', pointer: '', message: 'A file is read by another draft than before, and the tool does not know what that changes.' });
@@ -1496,7 +1567,12 @@ export function diffSchemas(oldSchema: unknown, newSchema: unknown, opts: Schema
 export function diffJsonSchema(
   oldSchema: unknown,
   newSchema: unknown,
-  opts: { file?: string; resolveOld?: RefResolver; resolveNew?: RefResolver } = {},
+  opts: { file?: string; resolveOld?: RefResolver; resolveNew?: RefResolver; definitions?: 'public' } = {},
 ): Change[] {
-  return diffSchemas(oldSchema, newSchema, { ...(opts.file === undefined ? {} : { file: opts.file }), old: { resolve: opts.resolveOld }, now: { resolve: opts.resolveNew } });
+  return diffSchemas(oldSchema, newSchema, {
+    ...(opts.file === undefined ? {} : { file: opts.file }),
+    old: { resolve: opts.resolveOld },
+    now: { resolve: opts.resolveNew },
+    ...(opts.definitions === undefined ? {} : { definitions: opts.definitions }),
+  });
 }

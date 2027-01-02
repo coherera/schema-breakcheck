@@ -19,6 +19,9 @@ inputs:
   dbt:
     description: Globs for dbt property files, one per line, relative to working-directory. Replaces the default search.
     required: false
+  definitions:
+    description: Set to public to compare unused definitions as if other schemas refer to them (removed definitions are breaking).
+    required: false
   comment:
     description: Keep one comment on the pull request. It is posted when there is something to look at, and updated after that.
     required: false

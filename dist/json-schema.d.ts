@@ -141,6 +141,8 @@ export interface SchemaDiffOptions {
     now?: Finder;
     /** Name printed in the result, when it differs from the path used to resolve `$ref`. */
     label?: string;
+    /** Set to `public` to compare unused definitions as if external schemas refer to them. */
+    definitions?: 'public' | undefined;
 }
 /**
  * Every URL a document is known by. `hidden`: those of schemas in it that the tool does not find there by name. `top`:
@@ -158,5 +160,6 @@ export declare function diffJsonSchema(oldSchema: unknown, newSchema: unknown, o
     file?: string;
     resolveOld?: RefResolver;
     resolveNew?: RefResolver;
+    definitions?: 'public';
 }): Change[];
 export {};

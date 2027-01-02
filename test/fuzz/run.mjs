@@ -96,14 +96,37 @@ function shrink(hit, still) {
   return { ...hit, old, now };
 }
 
-export function fuzz({ diffJsonSchema, summarize }, { pairs, seed, show = 10, until = Infinity }) {
+export function fuzz({ diffJsonSchema, summarize }, { pairs, seed, show = 10, until = Infinity, definitions }) {
   const names = conditions();
   const compile = judges();
   const verdict = (o, n) => {
     const from = performance.now();
-    const says = summarize(diffJsonSchema(o, n)).class;
+    const says = summarize(definitions === undefined ? diffJsonSchema(o, n) : diffJsonSchema(o, n, { definitions })).class;
     stats.slowest = Math.max(stats.slowest, performance.now() - from);
     return says;
+  };
+  const wrapDef = (doc, sec, key) => ({
+    ...(doc.$schema !== undefined ? { $schema: doc.$schema } : {}),
+    ...(doc.$id !== undefined ? { $id: doc.$id } : {}),
+    ...(doc.$defs !== undefined ? { $defs: doc.$defs } : {}),
+    ...(doc.definitions !== undefined ? { definitions: doc.definitions } : {}),
+    $ref: `#/${sec}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`,
+  });
+  const checkPublicDefs = (draft, old, now, g, external, says, added) => {
+    for (const sec of ['$defs', 'definitions']) {
+      if (typeof old[sec] !== 'object' || old[sec] === null || Array.isArray(old[sec])) continue;
+      for (const key of Object.keys(old[sec])) {
+        const targetOld = Object.getOwnPropertyDescriptor(old[sec], key)?.value;
+        const targetNow = typeof now[sec] === 'object' && now[sec] !== null ? Object.getOwnPropertyDescriptor(now[sec], key)?.value : undefined;
+        if (targetOld === undefined || targetNow === undefined) continue;
+        const [db, da] = [compile(draft, wrapDef(old, sec, key), external), compile(draft, wrapDef(now, sec, key), external)];
+        if (!db || !da) continue;
+        const defData = [...Array.from({ length: 12 }, () => g.data(old, targetOld)), ...Array.from({ length: 4 }, () => g.data(now, targetNow))].map((d) => JSON.parse(JSON.stringify(d)));
+        const hit = wrong(says, db, da, defData, added, names);
+        if (hit) return { ...hit, why: `def ${sec}/${key}: ${hit.why}` };
+      }
+    }
+    return undefined;
   };
   const stats = { pairs: 0, skipped: 0, verdicts: {}, judged: 0, broke: 0, excused: 0, wrong: 0, inert: 0, guess: 0, cut: 0, slowest: 0, keywords: {}, kinds: {}, hits: [] };
   for (let n = 0; stats.pairs < pairs && Date.now() < until; n++) {
@@ -131,7 +154,10 @@ export function fuzz({ diffJsonSchema, summarize }, { pairs, seed, show = 10, un
       const broke = all.some((d) => before(d) === true && after(d) === false);
       if (broke) stats.broke++;
       let bad;
-      try { bad = wrong(says, before, after, all, added, names); } catch (e) { if (!(e instanceof TooSlow)) throw e; }
+      try {
+        bad = wrong(says, before, after, all, added, names);
+        if (!bad && definitions === 'public') bad = checkPublicDefs(draft, old, now, g, external, says, added);
+      } catch (e) { if (!(e instanceof TooSlow)) throw e; }
       if (before.spent > BUDGET || after.spent > BUDGET) stats.cut++;
       if (!bad) { if (broke) stats.excused++; continue; }
       stats.wrong++;
@@ -170,14 +196,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let total;
   if (args.worker) {
     const tool = await import(pathToFileURL(resolve(args.tool, 'index.js')).href);
-    process.send(fuzz(tool, { pairs, seed, show, ...(args.seconds ? { until: started + Number(args.seconds) * 1000 } : {}) }), () => process.exit(0));
+    process.send(fuzz(tool, { pairs, seed, show, ...(args.definitions ? { definitions: args.definitions } : {}), ...(args.seconds ? { until: started + Number(args.seconds) * 1000 } : {}) }), () => process.exit(0));
   } else {
     // One process for each part: ajv keeps all it ever compiled, so a long run in one process ends without memory.
     const parts = Math.ceil(pairs / PART);
     const part = (i) => new Promise((done, fail) => {
       const left = args.seconds ? Number(args.seconds) - (Date.now() - started) / 1000 : undefined;
       if (left !== undefined && left < 1) { done({}); return; }
-      const child = fork(fileURLToPath(import.meta.url), ['--worker', '--tool', args.tool ?? 'dist', '--pairs', String(Math.min(PART, pairs - i * PART)), '--seed', String(seed + i * STEP), '--show', String(show), ...(left ? ['--seconds', String(left)] : [])]);
+      const child = fork(fileURLToPath(import.meta.url), ['--worker', '--tool', args.tool ?? 'dist', '--pairs', String(Math.min(PART, pairs - i * PART)), '--seed', String(seed + i * STEP), '--show', String(show), ...(args.definitions ? ['--definitions', args.definitions] : []), ...(left ? ['--seconds', String(left)] : [])]);
       child.once('message', done);
       child.once('exit', (code) => { if (code !== 0) fail(new Error(`part ${i} ended with ${code}`)); });
     });

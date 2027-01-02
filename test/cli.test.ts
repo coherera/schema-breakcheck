@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { runDiff } from '../src/check.js';
 import { check, CLI, cli, Repo, ROOT, run } from './helpers.js';
 
 const S7 = 'http://json-schema.org/draft-07/schema#';
@@ -184,4 +185,29 @@ it('is JS904 when a YAML schema has a value that JSON cannot hold', async () => 
   r.write('a.schema.yaml', 'const: 2020-01-01\n').commit();
   const got = await check(r.dir, '--base', 'HEAD~1');
   expect([got.rules, got.code]).toEqual([['JS904 a.schema.yaml'], 2]);
+});
+
+it('compares unused definitions with --definitions public and says so in the output', async () => {
+  const r = new Repo();
+  r.write('a.schema.json', { $defs: { keep: { type: 'string' }, drop: { type: 'string' } } });
+  const base = r.commit();
+  r.write('a.schema.json', { $defs: { keep: { type: 'integer' } } });
+  expect((await cli(r.dir, 'check', '--base', base)).code).toBe(2);
+  const pub = await cli(r.dir, 'check', '--base', base, '--definitions', 'public');
+  expect(pub.code).toBe(1);
+  expect(pub.out).toContain('JS005');
+  expect(pub.out).toContain('JS022');
+  expect(pub.out).toContain('Definitions are treated as public (--definitions public)');
+  expect((await cli(r.dir, 'check', '--base', base, '--definitions', 'nope')).code).toBe(3);
+  expect((await cli(r.dir, 'check', '--base', base, '--definitions', '')).code).toBe(3);
+
+  r.write('old.json', { $defs: { d: { type: 'string' } } }).write('new.json', { $defs: { d: { type: 'integer' } } });
+  const d = await cli(r.dir, 'diff', 'old.json', 'new.json', '--definitions', 'public');
+  expect(d.code).toBe(1);
+  expect(d.out).toContain('JS005');
+  expect(d.out).toContain('--definitions public');
+  expect((await cli(r.dir, 'diff', 'old.json', 'new.json', '--definitions', 'nope')).code).toBe(3);
+  expect((await cli(r.dir, 'diff', 'old.json', 'new.json', '--definitions', '')).code).toBe(3);
+  expect(() => runDiff('old.json', 'new.json', r.dir, 'nope')).toThrow(/Unknown --definitions/);
+  expect(() => runDiff('old.json', 'new.json', r.dir, '')).toThrow(/Unknown --definitions/);
 });
