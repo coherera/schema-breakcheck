@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
-import { COMMENT_LIMIT, COREMODELS_LINE, MARKER } from '../src/format.js';
+import { ANNOTATION_LIMIT, COMMENT_LIMIT, COREMODELS_LINE, MARKER, toAnnotations } from '../src/format.js';
 import { ACTION, Repo, run, type Result } from './helpers.js';
 
 interface Posted {
@@ -131,6 +131,7 @@ it('a refused comment leaves the result unchanged', async () => {
   const got = await act(r, base, gh.url);
   expect(got.code).toBe(1);
   expect(got.out).toMatch(/^::notice::.*403/m);
+  expect(got.out).toMatch(/^::error file=a\.schema\.json,title=schema-breakcheck JS001::JS001 \/properties\/x: Property "x" was removed\.$/m);
   expect(got.outputs).toContain('result=breaking');
   const offline = await act(r, base, 'http://127.0.0.1:1');
   expect([offline.code, offline.outputs]).toEqual([1, got.outputs]);
@@ -218,4 +219,48 @@ it('a shallow clone exits 3 and names fetch-depth: 0', async () => {
   expect(got.code).toBe(3);
   expect(got.out).toMatch(/^::error::.*fetch-depth: 0/m);
   expect(got.outputs).toBe('result=error\n');
+});
+
+it('caps file annotations when the comment is refused and escapes hostile file names and values', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', props(...Array.from({ length: ANNOTATION_LIMIT + 3 }, (_, i) => `p${i}`))).commit();
+  r.write('a.schema.json', props()).commit();
+  const gh = await github(403);
+  const got = await act(r, base, gh.url);
+  expect(got.code).toBe(1);
+  const errors = got.out.split('\n').filter((l) => l.startsWith('::error file=a.schema.json,'));
+  expect(errors).toHaveLength(ANNOTATION_LIMIT);
+  expect(got.out).toContain(`schema-breakcheck found ${ANNOTATION_LIMIT + 3} breaking changes; showing the first ${ANNOTATION_LIMIT} as file annotations.`);
+
+  const hostile = toAnnotations({
+    result: 'breaking',
+    class: 'breaking',
+    counts: { breaking: 1, unknown: 0, warning: 0, safe: 0 },
+    checked: 1,
+    found: 1,
+    skipped: [],
+    notes: [],
+    changes: [
+      {
+        rule: 'JS001',
+        class: 'breaking',
+        file: 'dir/a\n::error::pwned,col=1.schema.json',
+        pointer: '/properties/x%20::y',
+        message: 'Property "x\r\n::error::boom\n##[error]bad" was removed.',
+      },
+      {
+        rule: 'JS013',
+        class: 'warning',
+        file: 'ignored.schema.json',
+        pointer: '/format',
+        message: 'format changed',
+      },
+    ],
+  });
+  expect(hostile).toHaveLength(1);
+  expect(hostile[0]).toBe(
+    '::error file=dir/a%0A%3A%3Aerror%3A%3Apwned%2Ccol=1.schema.json,title=schema-breakcheck JS001::JS001 /properties/x%2520:\\:y: Property "x\\u000d\\u000a:\\:error:\\:boom\\u000a##\\[error]bad" was removed.',
+  );
+  expect(hostile[0]).not.toMatch(/[\r\n]/);
+  expect(hostile[0]).not.toContain('##[');
 });

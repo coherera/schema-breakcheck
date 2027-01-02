@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { exitCode, runCheck } from './check.js';
-import { MARKER, toComment, toMarkdown, toText, worthAComment } from './format.js';
+import { escapeCommandData, MARKER, toAnnotations, toComment, toMarkdown, toText, worthAComment } from './format.js';
 import { UserError } from './git.js';
 
 const env = process.env;
@@ -20,8 +20,7 @@ function flag(name: string, fallback: boolean): boolean {
 
 /** A workflow command. The data is escaped the way the runner expects, so it cannot start another one. */
 function say(level: 'notice' | 'warning' | 'error', message: string): void {
-  const data = message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A').replaceAll('##[', '##\\[');
-  process.stdout.write(`::${level}::${data}\n`);
+  process.stdout.write(`::${level}::${escapeCommandData(message)}\n`);
 }
 
 interface Event {
@@ -106,6 +105,7 @@ async function main(): Promise<number> {
       await comment(event, toComment(report, coremodelsLink), worthAComment(report));
     } catch (e) {
       say('notice', `schema-breakcheck could not comment on the pull request (${e instanceof Error ? e.message : String(e)}). A pull request from a fork has a read-only token. The check result is not affected.`);
+      for (const line of toAnnotations(report)) process.stdout.write(`${line}\n`);
     }
   }
   const code = exitCode(report, strict);

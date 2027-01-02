@@ -2,6 +2,7 @@ import { CLASS_ORDER } from './types.js';
 import { clip } from './util.js';
 export const MARKER = '<!-- schema-breakcheck -->';
 export const COMMENT_LIMIT = 60_000;
+export const ANNOTATION_LIMIT = 10;
 export const COREMODELS_LINE = "Meant to make this change? You can see a JSON Schema as a diagram in the free [schema visualizer](https://www.schematica.io/app/json-schema-visualizer?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment). CoreModels keeps a schema's version history, with review and approval on team plans. (Both are made by the company behind this tool.)";
 const hex = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
 /** Spells out control characters, line separators, and characters that hide or reorder text. */
@@ -13,6 +14,28 @@ function visible(s) {
 /** Safe in a terminal and in a CI log, where `##[...]` and `::...::` can be commands. */
 export function plain(s) {
     return visible(s).replaceAll('##[', '##\\[').replaceAll('::', ':\\:');
+}
+/** Escapes workflow-command data so text from a pull request cannot start another command. */
+export function escapeCommandData(s) {
+    return s.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A').replaceAll('##[', '##\\[').replaceAll('::', ':\\:');
+}
+/** Escapes workflow-command property values (such as `file` and `title`). */
+export function escapeCommandProperty(s) {
+    return s.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A').replaceAll(':', '%3A').replaceAll(',', '%2C').replaceAll('##[', '##\\[');
+}
+/** GitHub workflow commands for breaking changes, capped so a large diff stays within step annotation limits. */
+export function toAnnotations(r, limit = ANNOTATION_LIMIT) {
+    const breaking = r.changes.filter((c) => c.class === 'breaking');
+    const out = breaking.slice(0, limit).map((c) => {
+        const props = [...(c.file === '' ? [] : [`file=${escapeCommandProperty(c.file)}`]), `title=${escapeCommandProperty(`schema-breakcheck ${c.rule}`)}`].join(',');
+        const where = c.pointer === '' ? '' : ` ${plain(c.pointer)}`;
+        const message = escapeCommandData(`${c.rule}${where}: ${plain(c.message)}`);
+        return `::error ${props}::${message}`;
+    });
+    if (breaking.length > limit) {
+        out.push(`::notice::${escapeCommandData(`schema-breakcheck found ${breaking.length} breaking changes; showing the first ${limit} as file annotations. See the job summary or run schema-breakcheck check for the full list.`)}`);
+    }
+    return out;
 }
 /** A code span: nothing from the pull request can become a link, a mention, HTML or a new line. */
 export function code(s, max = 400) {
