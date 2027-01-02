@@ -30,10 +30,14 @@ export interface CheckOptions {
   definitions?: string | undefined;
 }
 
+interface ResolvedCheckOptions extends Omit<CheckOptions, 'definitions'> {
+  definitions: 'public' | undefined;
+}
+
 const PUBLIC_DEFS_NOTE = 'Definitions are treated as public (--definitions public): unused definitions are compared as if other files refer to them.';
 
 function validateDefinitions(value: string | undefined): 'public' | undefined {
-  if (value === undefined || value === '') return undefined;
+  if (value === undefined) return undefined;
   if (value === 'public') return 'public';
   throw new UserError(`Unknown --definitions ${JSON.stringify(value)}. Use public.`);
 }
@@ -338,7 +342,7 @@ const SCHEMA_NAME = /\.schema\.(json|ya?ml)$/;
 const NO_WAY = 'it is a symbolic link that does not lead to a file in the repository';
 const STRAYED = 'This file is a symbolic link that changed and that cannot be followed inside the repository, so it cannot be compared.';
 
-function checkRepo(git: Git, opts: CheckOptions): Report {
+function checkRepo(git: Git, opts: ResolvedCheckOptions): Report {
   const schemaGlobs = (opts.schemas ?? []).map(globToRegExp);
   const dbtGlobs = (opts.dbt ?? []).map(globToRegExp);
   const inScope = (p: string): boolean => p.startsWith(git.prefix);
@@ -519,7 +523,7 @@ function checkRepo(git: Git, opts: CheckOptions): Report {
       }
       continue;
     }
-    const compare = (oldFile: string, file: string): ReturnType<typeof compareSchema> => compareSchema(text(old) ?? '', text(now), { file, oldFile, label, old: oldTargets, now: newTargets, definitions: opts.definitions as 'public' | undefined });
+    const compare = (oldFile: string, file: string): ReturnType<typeof compareSchema> => compareSchema(text(old) ?? '', text(now), { file, oldFile, label, old: oldTargets, now: newTargets, definitions: opts.definitions });
     const r = compare(old.path, now?.path ?? old.path);
     changes.push(...r.changes);
     // Some readers look up a relative $ref next to the link, others next to the file it leads to.

@@ -230,6 +230,11 @@ it('definitions: public compares unused definitions and notes it in the summary'
   expect(pub.outputs).toBe('result=breaking\nbreaking=1\nwarnings=0\nunknown=0\n');
   expect(pub.summary).toContain('JS022');
   expect(pub.summary).toContain('Definitions are treated as public (--definitions public)');
+  const unset = await act(r, base, gh.url, { INPUT_DEFINITIONS: '' });
+  expect(unset.code).toBe(0);
+  expect(unset.outputs).toBe('result=unknown\nbreaking=0\nwarnings=0\nunknown=1\n');
+  expect(unset.summary).toContain('JS900');
+  expect(unset.summary).not.toContain('--definitions public');
   const bad = await act(r, base, gh.url, { INPUT_DEFINITIONS: 'invalid' });
   expect(bad.code).toBe(3);
   expect(bad.out).toMatch(/^::error::.*Unknown --definitions/m);

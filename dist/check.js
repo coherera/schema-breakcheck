@@ -12,7 +12,7 @@ import { change, CLASS_ORDER, summarize } from './types.js';
 import { addressOf, canon, fileUrl, globToRegExp, inSkippedDir, isObj, isUrl, own, readings, roughUrl } from './util.js';
 const PUBLIC_DEFS_NOTE = 'Definitions are treated as public (--definitions public): unused definitions are compared as if other files refer to them.';
 function validateDefinitions(value) {
-    if (value === undefined || value === '')
+    if (value === undefined)
         return undefined;
     if (value === 'public')
         return 'public';

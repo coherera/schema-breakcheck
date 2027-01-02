@@ -10976,7 +10976,7 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
 // src/check.ts
 var PUBLIC_DEFS_NOTE = "Definitions are treated as public (--definitions public): unused definitions are compared as if other files refer to them.";
 function validateDefinitions(value) {
-  if (value === void 0 || value === "") return void 0;
+  if (value === void 0) return void 0;
   if (value === "public") return "public";
   throw new UserError(`Unknown --definitions ${JSON.stringify(value)}. Use public.`);
 }

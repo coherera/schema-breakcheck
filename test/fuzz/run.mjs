@@ -110,8 +110,24 @@ export function fuzz({ diffJsonSchema, summarize }, { pairs, seed, show = 10, un
     ...(doc.$id !== undefined ? { $id: doc.$id } : {}),
     ...(doc.$defs !== undefined ? { $defs: doc.$defs } : {}),
     ...(doc.definitions !== undefined ? { definitions: doc.definitions } : {}),
-    $ref: `#/${sec}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`,
+    $ref: `#/${sec}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`,
   });
+  const checkPublicDefs = (draft, old, now, g, external, says, added) => {
+    for (const sec of ['$defs', 'definitions']) {
+      if (typeof old[sec] !== 'object' || old[sec] === null || Array.isArray(old[sec])) continue;
+      for (const key of Object.keys(old[sec])) {
+        const targetOld = Object.getOwnPropertyDescriptor(old[sec], key)?.value;
+        const targetNow = typeof now[sec] === 'object' && now[sec] !== null ? Object.getOwnPropertyDescriptor(now[sec], key)?.value : undefined;
+        if (targetOld === undefined || targetNow === undefined) continue;
+        const [db, da] = [compile(draft, wrapDef(old, sec, key), external), compile(draft, wrapDef(now, sec, key), external)];
+        if (!db || !da) continue;
+        const defData = [...Array.from({ length: 12 }, () => g.data(old, targetOld)), ...Array.from({ length: 4 }, () => g.data(now, targetNow))].map((d) => JSON.parse(JSON.stringify(d)));
+        const hit = wrong(says, db, da, defData, added, names);
+        if (hit) return { ...hit, why: `def ${sec}/${key}: ${hit.why}` };
+      }
+    }
+    return undefined;
+  };
   const stats = { pairs: 0, skipped: 0, verdicts: {}, judged: 0, broke: 0, excused: 0, wrong: 0, inert: 0, guess: 0, cut: 0, slowest: 0, keywords: {}, kinds: {}, hits: [] };
   for (let n = 0; stats.pairs < pairs && Date.now() < until; n++) {
     const r = random((seed + Math.imul(n, 0x9e3779b1)) | 0);
@@ -140,22 +156,7 @@ export function fuzz({ diffJsonSchema, summarize }, { pairs, seed, show = 10, un
       let bad;
       try {
         bad = wrong(says, before, after, all, added, names);
-        if (!bad && definitions === 'public') {
-          for (const sec of ['$defs', 'definitions']) {
-            if (typeof old[sec] !== 'object' || old[sec] === null || Array.isArray(old[sec])) continue;
-            for (const key of Object.keys(old[sec])) {
-              const targetOld = Object.getOwnPropertyDescriptor(old[sec], key)?.value;
-              const targetNow = typeof now[sec] === 'object' && now[sec] !== null ? Object.getOwnPropertyDescriptor(now[sec], key)?.value : undefined;
-              if (targetOld === undefined || targetNow === undefined) continue;
-              const [db, da] = [compile(draft, wrapDef(old, sec, key), external), compile(draft, wrapDef(now, sec, key), external)];
-              if (!db || !da) continue;
-              const defData = [...Array.from({ length: 12 }, () => g.data(old, targetOld)), ...Array.from({ length: 4 }, () => g.data(now, targetNow))].map((d) => JSON.parse(JSON.stringify(d)));
-              bad = wrong(says, db, da, defData, added, names);
-              if (bad) { bad = { ...bad, why: `def ${sec}/${key}: ${bad.why}` }; break; }
-            }
-            if (bad) break;
-          }
-        }
+        if (!bad && definitions === 'public') bad = checkPublicDefs(draft, old, now, g, external, says, added);
       } catch (e) { if (!(e instanceof TooSlow)) throw e; }
       if (before.spent > BUDGET || after.spent > BUDGET) stats.cut++;
       if (!bad) { if (broke) stats.excused++; continue; }
