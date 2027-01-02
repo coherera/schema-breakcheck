@@ -10327,11 +10327,27 @@ var Differ = class {
   diffDefinition(old, now) {
     const o = old.ctx.side.enter(old.v, old.ctx);
     const n = now.ctx.side.enter(now.v, now.ctx);
-    this.topKey = this.pair(follow(o, false) ?? o, follow(n, false) ?? n);
+    this.topKey = this.pair(o, n);
     try {
       return this.diff(old, now);
     } finally {
       this.topKey = void 0;
+    }
+  }
+  stopsAtCovered(o, n, key) {
+    if (!this.stopAt || this.raw !== 0) return false;
+    if (key !== this.topKey && this.stopAt.has(key)) return true;
+    const seen = /* @__PURE__ */ new Set([key]);
+    let [co, cn] = [o, n];
+    for (; ; ) {
+      const [so, sn] = [pureStep(co), pureStep(cn)];
+      if (!so && !sn) return false;
+      co = so ? so.ctx.side.enter(so.v, so.ctx) : co;
+      cn = sn ? sn.ctx.side.enter(sn.v, sn.ctx) : cn;
+      const k = this.pair(co, cn);
+      if (k !== this.topKey && this.stopAt.has(k)) return true;
+      if (seen.has(k)) return false;
+      seen.add(k);
     }
   }
   /** Pointers in the result are relative to this place. Recursion through `$ref` ends at a pair already being compared. */
@@ -10339,8 +10355,7 @@ var Differ = class {
     const o = old.ctx.side.enter(old.v, old.ctx);
     const n = now.ctx.side.enter(now.v, now.ctx);
     const key = this.pair(o, n);
-    const targetKey = this.stopAt && this.raw === 0 ? this.pair(follow(o, false) ?? o, follow(n, false) ?? n) : key;
-    if (this.stopAt && this.raw === 0 && targetKey !== this.topKey && this.stopAt.has(targetKey)) return [];
+    if (this.stopsAtCovered(o, n, key)) return [];
     const cacheKey = this.stopAt && this.raw > 0 ? `r:${key}` : key;
     const known = this.cache.get(cacheKey);
     if (known) return known;
@@ -10795,6 +10810,10 @@ function constForm(v) {
   return Object.fromEntries([...Object.entries(v).filter(([k]) => k !== "enum"), ["const", e[0]]]);
 }
 var besidesRef = (o, loose) => Object.keys(o).filter((k) => k !== "$ref" && !DEFS.includes(k) && !(loose && isAnnotation(k)));
+function pureStep(n) {
+  if (!isObj(n.v) || typeof n.v.$ref !== "string" || besidesRef(n.v, false).length > 0) return void 0;
+  return n.ctx.side.resolve(n.v.$ref, n.ctx);
+}
 function follow(node, loose) {
   const seen = /* @__PURE__ */ new Set();
   let n = node.ctx.side.enter(node.v, node.ctx);
@@ -10941,7 +10960,7 @@ function diffSchemas(oldSchema, newSchema, opts = {}) {
     const differ = new Differ(prover);
     let found = [...differ.diff(old, now)];
     const nextOf = ({ path }) => locate(now, path) ?? locate(now, path.with(-2, path.at(-2) === "$defs" ? "definitions" : "$defs"));
-    const pairKey = (a, b) => `${placeOf(follow(a, false) ?? a)}:${placeOf(follow(b, false) ?? b)}`;
+    const pairKey = (a, b) => `${placeOf(a.ctx.side.enter(a.v, a.ctx))}:${placeOf(b.ctx.side.enter(b.v, b.ctx))}`;
     const stopAt = publicDefs ? new Set(
       unused.flatMap((d) => {
         const next = nextOf(d);

@@ -802,11 +802,28 @@ class Differ {
   diffDefinition(old: Node, now: Node): Found[] {
     const o = old.ctx.side.enter(old.v, old.ctx);
     const n = now.ctx.side.enter(now.v, now.ctx);
-    this.topKey = this.pair(follow(o, false) ?? o, follow(n, false) ?? n);
+    this.topKey = this.pair(o, n);
     try {
       return this.diff(old, now);
     } finally {
       this.topKey = undefined;
+    }
+  }
+
+  private stopsAtCovered(o: Node, n: Node, key: string): boolean {
+    if (!this.stopAt || this.raw !== 0) return false;
+    if (key !== this.topKey && this.stopAt.has(key)) return true;
+    const seen = new Set<string>([key]);
+    let [co, cn] = [o, n];
+    for (;;) {
+      const [so, sn] = [pureStep(co), pureStep(cn)];
+      if (!so && !sn) return false;
+      co = so ? so.ctx.side.enter(so.v, so.ctx) : co;
+      cn = sn ? sn.ctx.side.enter(sn.v, sn.ctx) : cn;
+      const k = this.pair(co, cn);
+      if (k !== this.topKey && this.stopAt.has(k)) return true;
+      if (seen.has(k)) return false;
+      seen.add(k);
     }
   }
 
@@ -815,8 +832,7 @@ class Differ {
     const o = old.ctx.side.enter(old.v, old.ctx);
     const n = now.ctx.side.enter(now.v, now.ctx);
     const key = this.pair(o, n);
-    const targetKey = this.stopAt && this.raw === 0 ? this.pair(follow(o, false) ?? o, follow(n, false) ?? n) : key;
-    if (this.stopAt && this.raw === 0 && targetKey !== this.topKey && this.stopAt.has(targetKey)) return [];
+    if (this.stopsAtCovered(o, n, key)) return [];
     const cacheKey = this.stopAt && this.raw > 0 ? `r:${key}` : key;
     const known = this.cache.get(cacheKey);
     if (known) return known;
@@ -1318,6 +1334,12 @@ function constForm(v: Obj): Obj {
 
 const besidesRef = (o: Obj, loose: boolean): string[] => Object.keys(o).filter((k) => k !== '$ref' && !DEFS.includes(k) && !(loose && isAnnotation(k)));
 
+/** One `$ref` step only when the node has no sibling keywords (assertions, annotations, or Draft-7 ignored siblings). */
+function pureStep(n: Node): Node | undefined {
+  if (!isObj(n.v) || typeof n.v.$ref !== 'string' || besidesRef(n.v, false).length > 0) return undefined;
+  return n.ctx.side.resolve(n.v.$ref, n.ctx);
+}
+
 /** The schema behind a `$ref` that stands alone. Undefined when such `$ref`s only lead back to each other: that means nothing. */
 function follow(node: Node, loose: boolean): Node | undefined {
   const seen = new Set<string>();
@@ -1507,7 +1529,7 @@ export function diffSchemas(oldSchema: unknown, newSchema: unknown, opts: Schema
 
     const nextOf = ({ path }: { path: string[] }): Node | undefined =>
       locate(now, path) ?? locate(now, path.with(-2, path.at(-2) === '$defs' ? 'definitions' : '$defs'));
-    const pairKey = (a: Node, b: Node): string => `${placeOf(follow(a, false) ?? a)}:${placeOf(follow(b, false) ?? b)}`;
+    const pairKey = (a: Node, b: Node): string => `${placeOf(a.ctx.side.enter(a.v, a.ctx))}:${placeOf(b.ctx.side.enter(b.v, b.ctx))}`;
     const stopAt = publicDefs
       ? new Set(
           unused.flatMap((d) => {
