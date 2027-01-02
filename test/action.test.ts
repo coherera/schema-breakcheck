@@ -219,3 +219,18 @@ it('a shallow clone exits 3 and names fetch-depth: 0', async () => {
   expect(got.out).toMatch(/^::error::.*fetch-depth: 0/m);
   expect(got.outputs).toBe('result=error\n');
 });
+
+it('definitions: public compares unused definitions and notes it in the summary', async () => {
+  const r = new Repo();
+  const base = r.write('a.schema.json', { $defs: { d: { type: 'string' } } }).commit();
+  r.write('a.schema.json', {}).commit();
+  const gh = await github();
+  const pub = await act(r, base, gh.url, { INPUT_DEFINITIONS: 'public' });
+  expect(pub.code).toBe(1);
+  expect(pub.outputs).toBe('result=breaking\nbreaking=1\nwarnings=0\nunknown=0\n');
+  expect(pub.summary).toContain('JS022');
+  expect(pub.summary).toContain('Definitions are treated as public (--definitions public)');
+  const bad = await act(r, base, gh.url, { INPUT_DEFINITIONS: 'invalid' });
+  expect(bad.code).toBe(3);
+  expect(bad.out).toMatch(/^::error::.*Unknown --definitions/m);
+});

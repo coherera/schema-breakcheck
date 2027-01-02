@@ -21,6 +21,12 @@ describe('random pairs', () => {
     expect(got.judged).toBeGreaterThan(1500);
     expect(got.broke).toBeGreaterThan(50);
   });
+  it('nothing is called safe that ajv rejects with definitions: public', () => {
+    const got = fuzz({ diffJsonSchema, summarize }, { pairs: 3000, seed: 44, show: 3, definitions: 'public' });
+    expect(got.hits).toEqual([]);
+    expect(got.wrong).toBe(0);
+    expect(got.judged).toBeGreaterThan(800);
+  });
   it('a tool that calls what it does not know safe is caught', () => {
     const careless = ((o, n) => diffJsonSchema(o, n).filter((c) => c.class !== 'unknown')) as typeof diffJsonSchema;
     expect(fuzz({ diffJsonSchema: careless, summarize }, { pairs: 5000, seed: 11, show: 0 }).wrong).toBeGreaterThan(20);

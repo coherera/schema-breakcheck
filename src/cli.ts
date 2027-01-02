@@ -17,6 +17,8 @@ Options:
   --head <ref>       the new revision (default: the working tree)
   --schemas <glob>   JSON Schema files, instead of the default ones; repeatable
   --dbt <glob>       dbt property files, instead of the default ones; repeatable
+  --definitions <mode>
+                     public: compare unused definitions as if other files use them
   --strict           exit 1 on warnings too
   --format <format>  text, json or markdown (default: text)
   --help, --version
@@ -45,6 +47,7 @@ function parse(args: string[]) {
         head: { type: 'string' },
         schemas: { type: 'string', multiple: true },
         dbt: { type: 'string', multiple: true },
+        definitions: { type: 'string' },
         strict: { type: 'boolean', default: false },
         format: { type: 'string', default: 'text' },
         help: { type: 'boolean', short: 'h' },
@@ -73,12 +76,12 @@ function main(argv: string[]): number {
   let report: Report;
   if (command === 'check') {
     if (rest.length > 0) throw new UserError(`Unexpected argument ${JSON.stringify(rest[0])}. Quote globs so the shell does not expand them.`);
-    report = runCheck({ cwd: process.cwd(), base: v.base, head: v.head, schemas: v.schemas, dbt: v.dbt });
+    report = runCheck({ cwd: process.cwd(), base: v.base, head: v.head, schemas: v.schemas, dbt: v.dbt, definitions: v.definitions });
   } else if (command === 'diff') {
     if (v.base !== undefined || v.head !== undefined || v.schemas || v.dbt) throw new UserError('--base, --head, --schemas and --dbt belong to the check command.');
     const [a, b] = rest;
     if (a === undefined || b === undefined || rest.length > 2) throw new UserError('diff needs exactly two files: schema-breakcheck diff <old.json> <new.json>');
-    report = runDiff(a, b, process.cwd());
+    report = runDiff(a, b, process.cwd(), v.definitions);
   } else throw new UserError(command === undefined ? USAGE : `Unknown command ${JSON.stringify(command)}.\nRun schema-breakcheck --help.`);
   process.stdout.write(format(report));
   return exitCode(report, v.strict);

@@ -342,6 +342,42 @@ describe('$ref', () => {
     expect(diff(lib(props({})), lib(props({ a: str })))).toEqual(['JS002 /$defs/d/properties/a']);
     expect(diff({}, lib(str))).toEqual([]);
   });
+  it('compares unused definitions as public when asked, without duplicating used ones or hanging on circles', () => {
+    const pub = { file: 'a.schema.json', definitions: 'public' as const };
+    // Default stays JS900; public compares unused definitions and reports removals as JS022.
+    expect(diffJsonSchema({ $defs: { d: str } }, { $defs: { d: { type: 'integer' } } }, pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS005', '/$defs/d/type', 'breaking']]);
+    expect(diffJsonSchema({ $defs: { d: { type: 'integer' } } }, { $defs: { d: { type: 'number' } } }, pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS006', '/$defs/d/type', 'warning']]);
+    expect(diffJsonSchema({ $defs: { d: props({}) } }, { $defs: { d: props({ a: str }) } }, pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS002', '/$defs/d/properties/a', 'safe']]);
+    expect(diffJsonSchema({ $defs: { d: str } }, {}, pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS022', '/$defs/d', 'breaking']]);
+    // A definition used from the root is reported once.
+    const used = (t: string): S => ({ properties: { a: { $ref: '#/$defs/d' } }, $defs: { d: { type: t } } });
+    expect(diffJsonSchema(used('string'), used('integer'), pub).map((c) => [c.rule, c.pointer])).toEqual([['JS005', '/properties/a/type']]);
+    // Definitions referring to each other in a circle terminate cleanly.
+    const cycle = (maxLength: number): S => ({
+      $defs: {
+        a: { type: 'object', properties: { name: { type: 'string', maxLength }, b: { $ref: '#/$defs/b' } } },
+        b: { type: 'object', properties: { a: { $ref: '#/$defs/a' } } },
+      },
+    });
+    expect(diffJsonSchema(cycle(10), cycle(5), pub).map((c) => [c.rule, c.pointer, c.class])).toEqual([['JS009', '/$defs/a/properties/name/maxLength', 'breaking']]);
+    // 200 mutually-referencing unused definitions stay fast.
+    const n = 200;
+    const big = (maxLength: number): S => ({
+      $defs: Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [
+          `d${i}`,
+          { type: 'object', properties: { v: { type: 'string', maxLength }, next: { $ref: `#/$defs/d${(i + 1) % n}` } } },
+        ]),
+      ),
+    });
+    const start = performance.now();
+    const bigRes = diffJsonSchema(big(10), big(5), pub);
+    expect(bigRes).toHaveLength(n);
+    expect(bigRes.every((c) => c.rule === 'JS009')).toBe(true);
+    expect(performance.now() - start).toBeLessThan(5_000);
+    // Rejects unknown definitions modes.
+    expect(() => diffJsonSchema({}, {}, { definitions: 'bad' as 'public' })).toThrow(/Unknown definitions mode/);
+  });
 });
 
 it('summarize puts the most serious class first', () => {

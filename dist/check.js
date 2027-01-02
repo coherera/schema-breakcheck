@@ -10,6 +10,14 @@ import { Git, UserError } from './git.js';
 import { diffSchemas, idsOf, LISTED } from './json-schema.js';
 import { change, CLASS_ORDER, summarize } from './types.js';
 import { addressOf, canon, fileUrl, globToRegExp, inSkippedDir, isObj, isUrl, own, readings, roughUrl } from './util.js';
+const PUBLIC_DEFS_NOTE = 'Definitions are treated as public (--definitions public): unused definitions are compared as if other files refer to them.';
+function validateDefinitions(value) {
+    if (value === undefined || value === '')
+        return undefined;
+    if (value === 'public')
+        return 'public';
+    throw new UserError(`Unknown --definitions ${JSON.stringify(value)}. Use public.`);
+}
 const MAX_JSON = 20 * 1024 * 1024;
 export function parseJson(text) {
     try {
@@ -282,9 +290,10 @@ function saysSchema(text) {
     return /"\$schema"\s*:\s*"[^"]*json-schema\.org/i.test(text.replace(/\\u([0-9a-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))));
 }
 export function runCheck(opts) {
+    const definitions = validateDefinitions(opts.definitions);
     const git = new Git(opts.cwd);
     try {
-        return checkRepo(git, opts);
+        return checkRepo(git, { ...opts, definitions });
     }
     finally {
         git.close();
@@ -494,7 +503,7 @@ function checkRepo(git, opts) {
             }
             continue;
         }
-        const compare = (oldFile, file) => compareSchema(text(old) ?? '', text(now), { file, oldFile, label, old: oldTargets, now: newTargets });
+        const compare = (oldFile, file) => compareSchema(text(old) ?? '', text(now), { file, oldFile, label, old: oldTargets, now: newTargets, definitions: opts.definitions });
         const r = compare(old.path, now?.path ?? old.path);
         changes.push(...r.changes);
         // Some readers look up a relative $ref next to the link, others next to the file it leads to.
@@ -576,6 +585,8 @@ function checkRepo(git, opts) {
     const ignored = [...newTree.keys()].filter((p) => inSkippedDir(p) && inScope(p) && SCHEMA_NAME.test(p)).length;
     if (ignored > 0)
         notes.push(`Not looked at: ${ignored} schema file(s) (*.schema.json, *.schema.yaml, *.schema.yml) inside node_modules, target, dbt_packages or dist.`);
+    if (opts.definitions === 'public')
+        notes.push(PUBLIC_DEFS_NOTE);
     if (unreadDbt > 0)
         notes.push(`Not looked at: ${unreadDbt} changed dbt property file(s) without models: that have the name of a schema file.`);
     if (described > 0 && described === found)
@@ -585,7 +596,8 @@ function checkRepo(git, opts) {
     return finish(changes, found, skipped, notes);
 }
 /** Two files on disk, outside git. */
-export function runDiff(oldPath, newPath, cwd) {
+export function runDiff(oldPath, newPath, cwd, definitions) {
+    const mode = validateDefinitions(definitions);
     const load = (p) => {
         try {
             return readFileSync(resolve(cwd, p), 'utf8');
@@ -608,8 +620,8 @@ export function runDiff(oldPath, newPath, cwd) {
         return readdirSync(dir).filter((f) => /\.(json|ya?ml|jsonschema|schema)$/i.test(f)).map((f) => posix.join(dir, f));
     });
     const abs = (p) => resolve(cwd, p).split(sep).join('/');
-    const r = compareSchema(load(oldPath), load(newPath), { file: abs(newPath), oldFile: abs(oldPath), label: newPath, old: beside(abs(oldPath)), now: beside(abs(newPath)) });
-    return finish(r.changes, 1, r.skipped ? [{ file: newPath, reason: r.skipped }] : [], []);
+    const r = compareSchema(load(oldPath), load(newPath), { file: abs(newPath), oldFile: abs(oldPath), label: newPath, old: beside(abs(oldPath)), now: beside(abs(newPath)), definitions: mode });
+    return finish(r.changes, 1, r.skipped ? [{ file: newPath, reason: r.skipped }] : [], mode === 'public' ? [PUBLIC_DEFS_NOTE] : []);
 }
 export function exitCode(r, strict) {
     if ((r.counts.breaking ?? 0) > 0 || (strict && (r.counts.warning ?? 0) > 0))

@@ -21,6 +21,7 @@ export const RULES = {
     JS017: 'safe',
     JS019: 'warning',
     JS021: 'warning',
+    JS022: 'breaking',
     JS900: 'unknown',
     JS901: 'unknown',
     JS902: 'unknown',
