@@ -11401,6 +11401,7 @@ function exitCode(r, strict) {
 // src/format.ts
 var MARKER = "<!-- schema-breakcheck -->";
 var COMMENT_LIMIT = 6e4;
+var ANNOTATION_LIMIT = 10;
 var COREMODELS_LINE = "Meant to make this change? You can see a JSON Schema as a diagram in the free [schema visualizer](https://www.schematica.io/app/json-schema-visualizer?utm_source=schema-breakcheck&utm_medium=oss&utm_campaign=pr-comment). CoreModels keeps a schema's version history, with review and approval on team plans. (Both are made by the company behind this tool.)";
 var hex = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
 function visible(s) {
@@ -11408,6 +11409,25 @@ function visible(s) {
 }
 function plain(s) {
   return visible(s).replaceAll("##[", "##\\[").replaceAll("::", ":\\:");
+}
+function escapeCommandData(s) {
+  return s.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A").replaceAll("##[", "##\\[").replaceAll("::", ":\\:");
+}
+function escapeCommandProperty(s) {
+  return s.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A").replaceAll(":", "%3A").replaceAll(",", "%2C").replaceAll("##[", "##\\[");
+}
+function toAnnotations(r, limit2 = ANNOTATION_LIMIT) {
+  const breaking = r.changes.filter((c) => c.class === "breaking");
+  const out = breaking.slice(0, limit2).map((c) => {
+    const props = [...c.file === "" ? [] : [`file=${escapeCommandProperty(c.file)}`], `title=${escapeCommandProperty(`schema-breakcheck ${c.rule}`)}`].join(",");
+    const where = c.pointer === "" ? "" : ` ${plain(c.pointer)}`;
+    const message = escapeCommandData(`${c.rule}${where}: ${plain(c.message)}`);
+    return `::error ${props}::${message}`;
+  });
+  if (breaking.length > limit2) {
+    out.push(`::notice::${escapeCommandData(`schema-breakcheck found ${breaking.length} breaking changes; showing the first ${limit2} as file annotations. See the job summary or run schema-breakcheck check for the full list.`)}`);
+  }
+  return out;
 }
 function code(s, max = 400) {
   const t = visible(clip(s, max));
@@ -11501,8 +11521,7 @@ function flag(name, fallback) {
   throw new UserError(`Input ${name} must be true or false.`);
 }
 function say(level, message) {
-  const data = message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A").replaceAll("##[", "##\\[");
-  process.stdout.write(`::${level}::${data}
+  process.stdout.write(`::${level}::${escapeCommandData(message)}
 `);
 }
 function readEvent() {
@@ -11571,6 +11590,8 @@ async function main() {
       await comment(event, toComment(report, coremodelsLink), worthAComment(report));
     } catch (e) {
       say("notice", `schema-breakcheck could not comment on the pull request (${e instanceof Error ? e.message : String(e)}). A pull request from a fork has a read-only token. The check result is not affected.`);
+      for (const line of toAnnotations(report)) process.stdout.write(`${line}
+`);
     }
   }
   const code2 = exitCode(report, strict);
