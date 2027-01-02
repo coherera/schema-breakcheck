@@ -10369,11 +10369,15 @@ var Differ = class {
     }
     return out;
   }
-  /** anyOf, oneOf and allOf: JS019, JS020, or else JS900. A string is what stands in the way in the one branch that changed. */
+  /** anyOf, oneOf and allOf: JS019, JS020, or else JS900. A string is what stands in the way in the branch that changed. */
   combinator(k, x, y) {
     if (!x || !y || !Array.isArray(x.v) || !Array.isArray(y.v) || x.v.length === 0) return void 0;
     const branches = (n) => n.v.map((v) => ({ v, ctx: n.ctx }));
     const [a, b] = [branches(x), branches(y)];
+    if (k === "anyOf") {
+      const refs = this.anyOfRefs(a, b);
+      if (refs !== void 0) return refs;
+    }
     const free = (n) => n.map((_, i2) => i2).filter((i2) => !(a[i2] && b[i2] && this.equals(a[i2], b[i2])));
     const [left, right] = [free(a), free(b)];
     if (left.length * right.length > 1e4) return void 0;
@@ -10393,6 +10397,33 @@ var Differ = class {
     const blocks = found.find((f) => classOf(f) === "breaking" || classOf(f) === "unknown" || k === "oneOf" && (f.inner ?? f.rule) !== "JS017");
     if (blocks) return `Branch ${i}: ${blocks.message}`;
     return found.map((f) => ({ ...f, rule: "JS020", inner: f.inner ?? f.rule, cls: classOf(f), pointer: `/${i}${f.pointer}` }));
+  }
+  /** Pairs `anyOf` branches by `$ref` when every branch on both sides is a unique `$ref` and none is removed. */
+  anyOfRefs(a, b) {
+    const index = (list2) => {
+      const map = /* @__PURE__ */ new Map();
+      for (const [i, n] of list2.entries()) {
+        if (!isObj(n.v) || typeof n.v.$ref !== "string" || Object.keys(n.v).length !== 1 || map.has(n.v.$ref)) return void 0;
+        map.set(n.v.$ref, i);
+      }
+      return map;
+    };
+    const [oldRefs, newRefs] = [index(a), index(b)];
+    if (!oldRefs || !newRefs) return void 0;
+    for (const ref of oldRefs.keys()) if (!newRefs.has(ref)) return void 0;
+    const out = [];
+    for (const [ref, i] of oldRefs) {
+      const j = newRefs.get(ref);
+      const [was, now] = [a[i], b[j]];
+      if (this.equals(was, now)) continue;
+      const found = this.diff(was, now);
+      const blocks = found.find((f) => classOf(f) === "breaking" || classOf(f) === "unknown");
+      if (blocks) return `Branch ${i} (${show(ref)}): ${blocks.message}`;
+      out.push(...found.map((f) => ({ ...f, rule: "JS020", inner: f.inner ?? f.rule, cls: classOf(f), pointer: `/${i}${f.pointer}` })));
+    }
+    const added = b.length - a.length;
+    if (added > 0) out.push({ rule: "JS019", pointer: "", message: `${added} branch(es) added to anyOf; more values are allowed now.` });
+    return out;
   }
   /** Takes out what moved between this schema and its combinators, and reports it as unknown. */
   moves(a, b, add) {

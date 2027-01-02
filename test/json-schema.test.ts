@@ -365,3 +365,88 @@ it('a reference back to the whole schema, inside a keyword that can turn the ans
   const anchors = (b: object): object => ({ $schema: 'https://json-schema.org/draft/2020-12/schema', properties: { q: { $ref: '#/$defs/b' } }, not: { $dynamicRef: '#x' }, $defs: { a: { $dynamicAnchor: 'x' }, b: { $dynamicAnchor: 'x', ...b } } });
   expect(diffJsonSchema(anchors({ type: 'object' }), anchors({ type: ['object', 'null'] })).map((c) => c.class)).toEqual(['warning', 'unknown']);
 });
+
+describe('anyOf with $ref branches', () => {
+  const ref = (name: string): S => ({ $ref: `#/$defs/${name}` });
+
+  it('compares several changed branches by $ref, including added and reordered branches', () => {
+    const old = {
+      anyOf: [ref('Sample'), ref('Study')],
+      $defs: {
+        Sample: { type: 'object', properties: { id: str } },
+        Study: { type: 'object', title: 'v1', properties: { name: str } },
+      },
+    };
+    const bothSafe = {
+      anyOf: [ref('Study'), ref('Sample')],
+      $defs: {
+        Sample: { type: 'object', properties: { id: str, note: str } },
+        Study: { type: 'object', title: 'v2', properties: { name: str } },
+      },
+    };
+    const safeRes = diffJsonSchema(old, bothSafe);
+    expect(safeRes.map((c) => [c.rule, c.pointer, c.class, c.proof])).toEqual([
+      ['JS020', '/anyOf/0/properties/note', 'safe', 'convention'],
+      ['JS020', '/anyOf/1/title', 'safe', 'annotation'],
+    ]);
+    expect(summarize(safeRes).class).toBe('safe');
+
+    const withWarningAndNew = {
+      anyOf: [ref('Study'), ref('Project'), ref('Sample')],
+      $defs: {
+        Sample: { type: 'object', properties: { id: str, note: str } },
+        Study: { type: 'object', title: 'v2', properties: { name: { type: ['string', 'null'] } } },
+        Project: { type: 'object' },
+      },
+    };
+    const mixed = diffJsonSchema(old, withWarningAndNew);
+    expect(mixed.map((c) => [c.rule, c.pointer, c.class])).toEqual([
+      ['JS020', '/anyOf/0/properties/note', 'safe'],
+      ['JS020', '/anyOf/1/properties/name/type', 'warning'],
+      ['JS020', '/anyOf/1/title', 'safe'],
+      ['JS019', '/anyOf', 'warning'],
+    ]);
+    expect(summarize(mixed).class).toBe('warning');
+  });
+
+  it('handles 103 changed $ref branches plus a new branch without hitting the quadratic cap', () => {
+    const names = Array.from({ length: 103 }, (_, i) => `T${i}`);
+    const old = {
+      anyOf: names.map(ref),
+      $defs: Object.fromEntries(names.map((n, i) => [n, { type: 'object', title: `v1-${i}` }])),
+    };
+    const now = {
+      anyOf: [...names.map(ref), ref('Extra')],
+      $defs: {
+        ...Object.fromEntries(names.map((n, i) => [n, { type: 'object', title: `v2-${i}` }])),
+        Extra: { type: 'object' },
+      },
+    };
+    const res = diffJsonSchema(old, now);
+    expect(res.filter((c) => c.rule === 'JS020')).toHaveLength(103);
+    expect(res.filter((c) => c.rule === 'JS019')).toHaveLength(1);
+    expect(summarize(res).class).toBe('warning');
+  });
+
+  it('stays unknown when a branch is removed, a branch breaks, a $ref repeats, a sibling exists, or in oneOf', () => {
+    const baseDefs = {
+      Sample: { type: 'object', title: 'a', properties: { id: str } },
+      Study: { type: 'object', title: 'a', properties: { name: str } },
+    };
+    const nextDefs = {
+      Sample: { type: 'object', title: 'b', properties: { id: str } },
+      Study: { type: 'object', title: 'b', properties: { name: str } },
+    };
+    // Branch removed (Study is now unused and only changed title, so /anyOf is JS900 unknown)
+    expect(diffJsonSchema({ anyOf: [ref('Sample'), ref('Study')], $defs: baseDefs }, { anyOf: [ref('Sample')], $defs: nextDefs }).filter((c) => c.pointer === '/anyOf').map((c) => [c.rule, c.class])).toEqual([['JS900', 'unknown']]);
+    // Breaking change inside one branch
+    const broken = { Sample: { type: 'object', properties: {} }, Study: { type: 'object', title: 'b', properties: { name: str } } };
+    expect(diffJsonSchema({ anyOf: [ref('Sample'), ref('Study')], $defs: baseDefs }, { anyOf: [ref('Sample'), ref('Study')], $defs: broken }).map((c) => [c.rule, c.class])).toEqual([['JS900', 'unknown']]);
+    // Duplicate $ref on either side (Study is unused so it also emits JS017; /anyOf stays JS900 unknown)
+    expect(diffJsonSchema({ anyOf: [ref('Sample'), ref('Sample')], $defs: baseDefs }, { anyOf: [ref('Sample'), ref('Sample')], $defs: nextDefs }).filter((c) => c.pointer === '/anyOf').map((c) => [c.rule, c.class])).toEqual([['JS900', 'unknown']]);
+    // Sibling keyword next to $ref
+    expect(diffJsonSchema({ anyOf: [{ ...ref('Sample'), description: 'x' }, ref('Study')], $defs: baseDefs }, { anyOf: [{ ...ref('Sample'), description: 'x' }, ref('Study')], $defs: nextDefs }).map((c) => [c.rule, c.class])).toEqual([['JS900', 'unknown']]);
+    // oneOf stays unknown
+    expect(diffJsonSchema({ oneOf: [ref('Sample'), ref('Study')], $defs: baseDefs }, { oneOf: [ref('Sample'), ref('Study')], $defs: nextDefs }).map((c) => [c.rule, c.class])).toEqual([['JS900', 'unknown']]);
+  });
+});
